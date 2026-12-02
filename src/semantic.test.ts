@@ -32,15 +32,16 @@ test('a definition still needs its space at all', () => {
   assert.equal(defRef.exec('[a]:/u'), null)
 })
 
-test('a bare empty link definition has a marker and no destination token', () => {
+// An empty link definition has no spelling in 0.2 (writer.md CARVE-P11-070): `[r]:` is a paragraph.
+test('a bare `[r]:` is prose, not an empty link definition', () => {
   const match = defRef.exec('[r]:')
   assert.equal(match?.[4], '')
-  assert.ok(kinds('[r]:').includes('type'))
+  assert.ok(!kinds('[r]:').includes('type'))
 })
 
-test('a trailing tab is trimmed only for empty link definitions', () => {
+test('a trailing tab after a bare `[r]:` stays prose', () => {
   assert.equal(defRef.exec('[r]:\t')?.[4], '')
-  assert.ok(kinds('[r]:\t').includes('type'))
+  assert.ok(!kinds('[r]:\t').includes('type'))
   assert.equal(new RegExp(DEF_SEPARATOR).exec(']:\t'), null)
 })
 
@@ -299,4 +300,20 @@ test('braced table alignment symbols are keywords (carve#5091 D3)', () => {
 test('an escaped pipe before braces is text, not braced alignment', () => {
   const tokens = semanticTokens('| a | \\|{>} text |\n')
   assert.ok(!tokens.some((token) => token.type === 'keyword'))
+})
+
+const spans = (source: string) => semanticTokens(source).map((t) => [t.line, t.character, t.length, t.type])
+
+test('a leaf extension line colors its marker, brackets and attributes (C2-B-238)', () => {
+  assert.deepEqual(spans('::youtube[ID]{width=640}'), [[0, 0, 2, 'keyword'], [0, 9, 1, 'keyword'], [0, 12, 1, 'keyword'], [0, 13, 11, 'property']])
+  assert.deepEqual(spans('::youtube[ID] trailing'), [])
+  assert.deepEqual(spans('Para\n::youtube[ID]'), [])
+})
+
+test('a glued div name opens the div like the spaced form (C2-B-119)', () => {
+  assert.deepEqual(spans(':::note\nx\n:::'), [[0, 0, 3, 'operator'], [0, 3, 4, 'type'], [2, 0, 3, 'operator']])
+})
+
+test('no inline extension directly after a colon (C2-I-129)', () => {
+  assert.deepEqual(spans('std::vec[0]'), [])
 })
