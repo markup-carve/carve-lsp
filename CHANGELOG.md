@@ -10,8 +10,7 @@ The server reads Carve 0.2 documents, offers a 0.1 to 0.2 upgrade action, and st
 
 ### Breaking
 
-- The server runs on the Carve 0.2 engine (`@markup-carve/carve` 0.2): diagnostics use the 0.2 lint ids, positions and node shapes, and documents are read as 0.2 reads them (#650, #653).
-- The "Escape the `+`" quick fix is gone with the 0.2 removal of the continuation marker (#650).
+- The server runs on the Carve 0.2 engine (`@markup-carve/carve` 0.2): diagnostics use the 0.2 lint ids, positions and node shapes, and documents are read as 0.2 reads them. The "Escape the `+`" quick fix is gone with the 0.2 removal of the continuation marker (#650, #653).
 
 ### Fixed
 
