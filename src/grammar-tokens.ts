@@ -18,21 +18,70 @@ interface LineGrammar {
   tokenizeLine(line: string, state: LineState | null): { tokens: { startIndex: number; endIndex: number; scopes: string[] }[]; ruleStack: LineState }
 }
 
+// Pure JavaScript: the regex engine compiles Oniguruma patterns to RegExp, so no WASM
+// and no Node.js built-in is reached. Compiled patterns are cached by their source.
+const engine = createJavaScriptRegexEngine({ forgiving: true })
+
+/** While set, scanners record their patterns here and match nothing. */
+let recording: Set<string> | undefined
+
+/** Scanners compile on their first search, so that `warmGrammar` can list the patterns first. */
+const lazyEngine: typeof engine = {
+  createString: engine.createString,
+  createScanner(patterns) {
+    let scanner: ReturnType<typeof engine.createScanner> | undefined
+    return {
+      findNextMatchSync(string, start, options) {
+        if (recording) {
+          for (const pattern of patterns) if (typeof pattern === 'string') recording.add(pattern)
+          return null
+        }
+        scanner ??= engine.createScanner(patterns)
+        return scanner.findNextMatchSync(string, start, options)
+      },
+    }
+  },
+}
+
 let grammar: LineGrammar | undefined
 
 function carveGrammar(): LineGrammar {
   if (!grammar) {
-    // Pure JavaScript: the regex engine compiles Oniguruma patterns to RegExp, so no WASM
-    // and no Node.js built-in is reached. Embedded fence languages are not loaded: a code
-    // body carries no semantic token anyway.
+    // Embedded fence languages are not loaded: a code body carries no semantic token anyway.
     const highlighter = createHighlighterCoreSync({
       langs: [{ ...JSON.parse(carveGrammarSource), name: 'carve' }],
       themes: [],
-      engine: createJavaScriptRegexEngine({ forgiving: true }),
+      engine: lazyEngine,
     })
     grammar = highlighter.getLanguage('carve') as unknown as LineGrammar
   }
   return grammar
+}
+
+const WARM_SLICE_MS = 10
+const nextTask = () => new Promise<void>((resolve) => { setTimeout(resolve, 0) })
+
+/** Compiles the patterns a first line needs, yielding between short slices so requests are answered meanwhile. */
+export async function warmGrammar(): Promise<void> {
+  await nextTask()
+  const grammar = carveGrammar()
+  await nextTask()
+  const patterns = new Set<string>()
+  recording = patterns
+  try {
+    grammar.tokenizeLine('', null)
+  } finally {
+    recording = undefined
+  }
+  let sliceEnd = 0
+  for (const pattern of patterns) {
+    if (Date.now() >= sliceEnd) {
+      await nextTask()
+      sliceEnd = Date.now() + WARM_SLICE_MS
+    }
+    // The search makes the JavaScript engine compile the RegExp too.
+    engine.createScanner([pattern]).findNextMatchSync('\n', 0, 0)
+  }
 }
 
 type LineTokens = { start: number; end: number; scopes: string[] }[]

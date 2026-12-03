@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { CARVE_GRAMMARS_REV, carveGrammarSource } from './carve-grammar.js'
-import { clearGrammarCache, grammarTokens } from './grammar-tokens.js'
+import { clearGrammarCache, grammarTokens, warmGrammar } from './grammar-tokens.js'
 import { tokenTypeOf } from './semantic.js'
 
 test('the vendored grammar names the carve-grammars commit it came from', () => {
@@ -65,4 +65,17 @@ test('an edit re-tokenized from the recent sources equals a fresh run', () => {
     for (const other of edits) grammarTokens(other.join('\n'))
     assert.deepEqual(incremental, fresh, source)
   }
+})
+
+test('warming the grammar lets other work run and leaves the tokens alone', async () => {
+  let ticks = 0
+  const timer = setInterval(() => { ticks++ }, 0)
+  const warm = warmGrammar()
+  const during = grammarTokens('= Title\n\n*bold*')
+  await warm
+  clearInterval(timer)
+  assert.ok(ticks > 0, 'the warm-up never yielded')
+  assert.ok(during.some((token) => token.scopes.some((scope) => scope.startsWith('markup.heading'))))
+  clearGrammarCache()
+  assert.deepEqual(grammarTokens('= Title\n\n*bold*'), during)
 })
