@@ -3,3 +3,5 @@
 562: reverts #558, which no release shipped
 561: reverted by #563 before any release; re-lands after v0.1.12 (next-major)
 563: reverts #561, which no release shipped
+676: comment and docs only: the next2 branch became main
+688: tests and tooling of the engine drift check, nothing shipped
