@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-04
+
 The server reads Carve 0.2 documents, offers a 0.1 to 0.2 upgrade action, and stays responsive on large files.
 
 ### Breaking
@@ -35,7 +37,10 @@ The server reads Carve 0.2 documents, offers a 0.1 to 0.2 upgrade action, and st
 - `lint.upgrade` (default off) runs the 0.1 migration rules and their quick fixes (#666).
 - `render.headingShift` (0 to 5) shifts heading levels in the HTML preview and the HTML and Markdown exports (#685).
 - Named snippets: go to definition, references, rename and expansion diagnostics, completion after `{{ $`, hover with the snippet value, outline symbols and semantic tokens (#683, #684).
-- Semantic tokens come from the carve-grammars 0.2 TextMate grammar, and an edit re-tokenizes only from its first changed line (#663).
+- Semantic tokens come from the compact carve-grammars 0.2 TextMate grammar, including leaf extension lines and glued div names. Grammar compilation is spread across short tasks so the first diagnostics pull stays responsive (#663, #692).
+
+**Full Changelog**: https://github.com/markup-carve/carve-lsp/compare/v0.1.17...v0.2.0
+
 
 ## [0.1.17] - 2026-11-26
 
