@@ -6,14 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-11-27
+## [0.2.0] - 2026-12-04
 
 The server reads Carve 0.2 documents, offers a 0.1 to 0.2 upgrade action, and stays responsive on large files.
 
 ### Breaking
 
-- The server runs on the Carve 0.2 engine (`@markup-carve/carve` 0.2): diagnostics use the 0.2 lint ids, positions and node shapes, and documents are read as 0.2 reads them (#650).
-- The "Escape the `+`" quick fix is gone with the 0.2 removal of the continuation marker (#650).
+- The server runs on the Carve 0.2 engine (`@markup-carve/carve` 0.2): diagnostics use the 0.2 lint ids, positions and node shapes, and documents are read as 0.2 reads them. The "Escape the `+`" quick fix is gone with the 0.2 removal of the continuation marker (#650, #653).
 
 ### Fixed
 
@@ -30,7 +29,6 @@ The server reads Carve 0.2 documents, offers a 0.1 to 0.2 upgrade action, and st
 ### Changed
 
 - A `severities` entry also turns an opt-in 0.2 lint rule on, or off with `"off"` (#650).
-- The engine pin follows the carve-js `next2` rename: the 0.2 API is the package root (markup-carve/carve-js#5064).
 - Include diagnostics come from the 0.2 engine's include pass and carry its rule ids: a missing target is `include-not-found`, a target outside the root `include-outside-root`, a resolver that throws `include-unreadable`, and an invalid option `include-option-invalid`. Ids and footnote labels are no longer renamed across includes, and a directive inside a sentence is text.
 - Migration quick fixes and *Fix all Carve migration collisions* apply the rewrites of `carve lint --fix`, so a bare strike becomes `{~x~}`. The `carve-legacy` 0.1.17 alias is gone (markup-carve/carve-js#5086).
 - *Export as Markdown* writes through the engine's `markdown` export writer again (markup-carve/carve-js#5057).
@@ -39,9 +37,10 @@ The server reads Carve 0.2 documents, offers a 0.1 to 0.2 upgrade action, and st
 - `lint.upgrade` (default off) runs the 0.1 migration rules and their quick fixes (#666).
 - `render.headingShift` (0 to 5) shifts heading levels in the HTML preview and the HTML and Markdown exports (#685).
 - Named snippets: go to definition, references, rename and expansion diagnostics, completion after `{{ $`, hover with the snippet value, outline symbols and semantic tokens (#683, #684).
-- Semantic tokens come from the carve-grammars 0.2 TextMate grammar, and an edit re-tokenizes only from its first changed line (#663).
+- Semantic tokens come from the compact carve-grammars 0.2 TextMate grammar, including leaf extension lines and glued div names. Grammar compilation is spread across short tasks so the first diagnostics pull stays responsive (#663, #692).
 
 **Full Changelog**: https://github.com/markup-carve/carve-lsp/compare/v0.1.17...v0.2.0
+
 
 ## [0.1.17] - 2026-11-26
 
