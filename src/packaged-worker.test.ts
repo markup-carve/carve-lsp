@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -10,7 +9,7 @@ import { LspStdioClient } from './lsp-stdio-client.js'
 const root = fileURLToPath(new URL('..', import.meta.url))
 
 test('the packed npm server starts its analysis worker and keeps only current diagnostics', async () => {
-  const scratch = mkdtempSync(join(tmpdir(), 'carve-lsp-packed-worker-'))
+  const scratch = mkdtempSync(join(root, '_packed-worker-'))
   const archiveDir = join(scratch, 'archive')
   const consumer = join(scratch, 'consumer')
   mkdirSync(archiveDir)
@@ -48,7 +47,7 @@ test('the packed npm server starts its analysis worker and keeps only current di
     assert.equal(
       client.logMessages().some((message) => message.includes('Analyzing on the main thread')),
       false,
-      'the installed server fell back to synchronous analysis',
+      'the packed server fell back to synchronous analysis',
     )
   } finally {
     await client.stop()
