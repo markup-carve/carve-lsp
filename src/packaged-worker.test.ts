@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -9,7 +9,7 @@ import { LspStdioClient } from './lsp-stdio-client.js'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 
-test('the installed npm package starts its analysis worker and keeps only current diagnostics', async () => {
+test('the packed npm server starts its analysis worker and keeps only current diagnostics', async () => {
   const scratch = mkdtempSync(join(tmpdir(), 'carve-lsp-packed-worker-'))
   const archiveDir = join(scratch, 'archive')
   const consumer = join(scratch, 'consumer')
@@ -18,12 +18,13 @@ test('the installed npm package starts its analysis worker and keeps only curren
   execFileSync('npm', ['pack', '--ignore-scripts', '--pack-destination', archiveDir], { cwd: root, stdio: 'pipe' })
   const archive = readdirSync(archiveDir).find((file) => file.endsWith('.tgz'))
   assert.ok(archive, 'npm pack did not produce an archive')
-  execFileSync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--prefer-offline', join(archiveDir, archive)], {
-    cwd: consumer,
-    stdio: 'pipe',
-  })
-  const dist = join(consumer, 'node_modules', '@markup-carve', 'carve-lsp', 'dist')
-  assert.ok(existsSync(join(dist, 'analysis-worker.js')), 'the worker is missing from the installed package')
+  execFileSync('tar', ['-xzf', join(archiveDir, archive), '-C', consumer])
+  const packed = join(consumer, 'package')
+  // The tarball supplies the server and worker. Dependencies come from the
+  // checkout's existing install, avoiding a second 37 MB install per test.
+  symlinkSync(join(root, 'node_modules'), join(packed, 'node_modules'), 'dir')
+  const dist = join(packed, 'dist')
+  assert.ok(existsSync(join(dist, 'analysis-worker.js')), 'the worker is missing from the npm tarball')
 
   const client = LspStdioClient.spawnServer(join(dist, 'server.js'), consumer)
   try {
