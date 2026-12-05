@@ -11,6 +11,7 @@ import {
   CarveOptionError,
   lint,
   parse,
+  prepareLint,
   renderWithDiagnostics,
   semanticSpan,
   type BlockNode,
@@ -21,6 +22,7 @@ import {
   type IncludeConfig,
   type InlineNode,
   type LintOptions,
+  type PreparedLint,
 } from './engine.js'
 import { portableIncludePaths, type IncludePaths } from './include-paths.js'
 import { smartPunctuationText } from './inline-text.js'
@@ -40,7 +42,7 @@ import { colonFenceStructure } from './colon-fences.js'
 import { astOffsetToIndex, codepointOffsetToIndex, sourceLines } from './position.js'
 import { walkNodes } from './ast-walk.js'
 import { headingSections } from './folding.js'
-import { resolvedDocument } from './parse-cache.js'
+import { parsedSource, resolvedDocument } from './parse-cache.js'
 import { captionInlines, isFigure, ownStartLine } from './tree.js'
 
 export interface AnalyzeOptions {
@@ -80,25 +82,9 @@ export function analyzeCarve(source: string, options: AnalyzeOptions = {}): Anal
   sourceOfLastAnalysis = source
   linesOfLastAnalysis = undefined
   const diagnostics: Diagnostic[] = []
-  let doc: Document | null = null
-
-  try {
-    doc = resolvedDocument(source)
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    diagnostics.push({
-      severity: DiagnosticSeverity.Error,
-      range: parseErrorRange(source, message),
-      source: 'carve',
-      message,
-    })
-  }
-
   const norm = source.replace(/\r\n?/g, '\n')
-  const includes = resolveIncludes(norm, options.includes ?? {})
   const paths = options.includes?.paths ?? portableIncludePaths
   const includeConfig = v2IncludeConfig(options.includes ?? {})
-  let lintDiagnostics: EngineDiagnostic[] = []
   const lintOptions = {
     ...(options.lint?.platforms?.length ? { platforms: options.lint.platforms } : {}),
     ...(options.lint?.extensions?.includes('semantic-span') ? { extensions: semanticSpan().extensions } : {}),
@@ -106,8 +92,26 @@ export function analyzeCarve(source: string, options: AnalyzeOptions = {}): Anal
   }
   const rules = lintRules(options.lint?.severities)
   const engineOptions: LintOptions = rules ? { ...lintOptions, rules: rules as LintOptions['rules'] } : lintOptions
+  const preparedOptions: LintOptions = options.lint?.upgrade === true ? { ...engineOptions, upgrade: true } : engineOptions
+  let doc: Document | null = null
+  let prepared: PreparedLint | undefined
   try {
-    lintDiagnostics = lintWithUpgrade(source, engineOptions, options.lint?.upgrade === true)
+    prepared = Object.keys(preparedOptions).length === 0 ? parsedSource(source) : prepareLint(source, preparedOptions)
+    doc = prepared.document
+  } catch (error) {
+    // A bad lint option must not hide an otherwise valid document from the outline.
+    if (error instanceof CarveOptionError) {
+      try { doc = resolvedDocument(source) } catch { /* The parser error is reported by lint below. */ }
+    } else {
+      const message = error instanceof Error ? error.message : String(error)
+      diagnostics.push({ severity: DiagnosticSeverity.Error, range: parseErrorRange(source, message), source: 'carve', message })
+    }
+  }
+
+  const includes = resolveIncludes(norm, options.includes ?? {})
+  let lintDiagnostics: EngineDiagnostic[] = []
+  try {
+    lintDiagnostics = prepared ? lint(prepared) : lintWithUpgrade(source, engineOptions, options.lint?.upgrade === true)
   } catch (error) {
     if (!(error instanceof CarveOptionError)) throw error
   }
@@ -144,10 +148,10 @@ export function analyzeCarve(source: string, options: AnalyzeOptions = {}): Anal
     diagnostics.push(diagnostic)
   }
 
-  diagnostics.push(...tableDiagnostics(source))
+  diagnostics.push(...tableDiagnostics(source, doc ?? undefined))
   // Source intent has disappeared from the AST once a near closer becomes a
   // child div, so this structural source pass complements the engine lint.
-  for (const fenceDiagnostic of colonFenceStructure(source).diagnostics) {
+  for (const fenceDiagnostic of colonFenceStructure(source, prepared).diagnostics) {
     const duplicate = diagnostics.some((diagnostic) =>
       diagnostic.code === fenceDiagnostic.code &&
       diagnostic.range.start.line === fenceDiagnostic.range.start.line &&
