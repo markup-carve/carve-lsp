@@ -178,40 +178,101 @@ export function characterToAstColumn(lineText: string, character: number): numbe
  * a JavaScript string is sliced by. An offset past the end keeps its distance.
  */
 export function astOffsetToIndex(source: string, offset: number): number {
-  const { table, bytes } = byteIndex(source)
-  if (offset >= bytes) return source.length + (offset - bytes)
-  if (offset <= 0) return 0
-  return table === null ? offset : table[offset]!
+  if (source !== indexedSource) {
+    indexedBytes = indexedBytes?.patch(source) ?? new ByteOffsetIndex(source)
+    indexedSource = source
+  }
+  return indexedBytes!.indexAt(offset)
 }
 
-// Callers convert every node of one document in turn, so encoding and walking
-// the source per call made each document quadratic (seconds per large file).
 let indexedSource: string | undefined
-let indexedBytes: { table: Uint32Array | null; bytes: number } = { table: null, bytes: 0 }
+let indexedBytes: ByteOffsetIndex | undefined
 
-/** Byte offset to the string index of the character that byte falls in, as `stringOffsetOfByte` maps it. */
-function byteIndex(source: string): { table: Uint32Array | null; bytes: number } {
-  if (source === indexedSource) return indexedBytes
-  indexedSource = source
-  if (!/[^\x00-\x7f]/.test(source)) return (indexedBytes = { table: null, bytes: source.length })
+interface ByteSpan { byte: number; index: number; width: number; units: number }
 
-  const bytes = utf8LengthOf(source)
-  const table = new Uint32Array(bytes + 1)
-  let byte = 0
+/** Sparse UTF-8 boundaries. ASCII needs no entry; edits only decode the changed slice. */
+class ByteOffsetIndex {
+  readonly source: string
+  readonly spans: ByteSpan[]
+  readonly bytes: number
+
+  constructor(source: string, spans?: ByteSpan[], bytes?: number) {
+    this.source = source
+    const built = spans === undefined ? scanBytes(source, 0, 0) : undefined
+    this.spans = spans ?? built!.spans
+    this.bytes = bytes ?? built!.bytes
+  }
+
+  indexAt(offset: number): number {
+    if (offset <= 0) return 0
+    if (offset >= this.bytes) return this.source.length + offset - this.bytes
+    const at = upperBound(this.spans, offset, 'byte') - 1
+    if (at < 0) return offset
+    const span = this.spans[at]!
+    if (offset < span.byte + span.width) return span.index
+    return offset - (span.byte + span.width - span.index - span.units)
+  }
+
+  byteAt(index: number): number {
+    const at = upperBound(this.spans, index, 'index') - 1
+    if (at < 0) return index
+    const span = this.spans[at]!
+    if (index < span.index + span.units) return span.byte
+    return index + span.byte + span.width - span.index - span.units
+  }
+
+  patch(source: string): ByteOffsetIndex {
+    let start = 0
+    const limit = Math.min(this.source.length, source.length)
+    while (start < limit && this.source.charCodeAt(start) === source.charCodeAt(start)) start++
+    let oldEnd = this.source.length
+    let newEnd = source.length
+    while (oldEnd > start && newEnd > start && this.source.charCodeAt(oldEnd - 1) === source.charCodeAt(newEnd - 1)) {
+      oldEnd--
+      newEnd--
+    }
+    if (isLowSurrogate(this.source, start) || isLowSurrogate(source, start) ||
+      isLowSurrogate(this.source, oldEnd) || isLowSurrogate(source, newEnd)) return new ByteOffsetIndex(source)
+    const oldStartByte = this.byteAt(start)
+    const oldEndByte = this.byteAt(oldEnd)
+    const changed = scanBytes(source.slice(start, newEnd), start, oldStartByte)
+    const byteDelta = changed.bytes - oldEndByte
+    const indexDelta = newEnd - oldEnd
+    const before = this.spans.slice(0, upperBound(this.spans, start - 1, 'index'))
+    const after = this.spans.slice(upperBound(this.spans, oldEnd - 1, 'index'))
+      .map((span) => ({ ...span, byte: span.byte + byteDelta, index: span.index + indexDelta }))
+    return new ByteOffsetIndex(source, [...before, ...changed.spans, ...after], this.bytes + byteDelta)
+  }
+}
+
+function isLowSurrogate(source: string, at: number): boolean {
+  const unit = source.charCodeAt(at)
+  return unit >= 0xdc00 && unit <= 0xdfff && at > 0
+}
+
+function upperBound(spans: readonly ByteSpan[], offset: number, field: 'byte' | 'index'): number {
+  let low = 0
+  let high = spans.length
+  while (low < high) {
+    const middle = (low + high) >>> 1
+    if (spans[middle]![field] <= offset) low = middle + 1
+    else high = middle
+  }
+  return low
+}
+
+function scanBytes(source: string, startIndex: number, startByte: number): { spans: ByteSpan[]; bytes: number } {
+  const spans: ByteSpan[] = []
+  let byte = startByte
   for (let index = 0; index < source.length;) {
     const point = source.codePointAt(index)!
-    const pair = point > 0xffff
-    const width = pair ? 4 : point < 0x80 ? 1 : point < 0x800 ? 2 : 3
-    table.fill(index, byte, byte + width)
+    const units = point > 0xffff ? 2 : 1
+    const width = point < 0x80 ? 1 : point < 0x800 ? 2 : point > 0xffff ? 4 : 3
+    if (width !== units) spans.push({ byte, index: startIndex + index, width, units })
     byte += width
-    index += pair ? 2 : 1
+    index += units
   }
-  table[bytes] = source.length
-  return (indexedBytes = { table, bytes })
-}
-
-function utf8LengthOf(source: string): number {
-  return new TextEncoder().encode(source).length
+  return { spans, bytes: byte }
 }
 
 /**
