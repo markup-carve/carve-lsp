@@ -1,4 +1,23 @@
 import { parse } from './engine.js'
+import type { Position } from 'vscode-languageserver-types'
+
+export interface AnalysisTextEdit {
+  fromVersion: number
+  toVersion: number
+  start: number
+  end: number
+  text: string
+  startPosition: Position
+  endPosition: Position
+}
+
+export interface AppliedByteEdit {
+  firstByte: number
+  lastByte: number
+  byteDelta: number
+  endPosition: Position
+  newEndPosition: Position
+}
 
 /**
  * Converts between the units Carve positions and LSP positions count.
@@ -178,40 +197,147 @@ export function characterToAstColumn(lineText: string, character: number): numbe
  * a JavaScript string is sliced by. An offset past the end keeps its distance.
  */
 export function astOffsetToIndex(source: string, offset: number): number {
-  const { table, bytes } = byteIndex(source)
-  if (offset >= bytes) return source.length + (offset - bytes)
-  if (offset <= 0) return 0
-  return table === null ? offset : table[offset]!
+  return indexBytes(source).indexAt(offset)
 }
 
-// Callers convert every node of one document in turn, so encoding and walking
-// the source per call made each document quadratic (seconds per large file).
+/** A UTF-16 string index to its UTF-8 byte offset, used to patch cached ranges. */
+export function astIndexToOffset(source: string, index: number): number {
+  return indexBytes(source).byteAt(index)
+}
+
 let indexedSource: string | undefined
-let indexedBytes: { table: Uint32Array | null; bytes: number } = { table: null, bytes: 0 }
+let indexedBytes: ByteOffsetIndex | undefined
 
-/** Byte offset to the string index of the character that byte falls in, as `stringOffsetOfByte` maps it. */
-function byteIndex(source: string): { table: Uint32Array | null; bytes: number } {
-  if (source === indexedSource) return indexedBytes
-  indexedSource = source
-  if (!/[^\x00-\x7f]/.test(source)) return (indexedBytes = { table: null, bytes: source.length })
+function indexBytes(source: string): ByteOffsetIndex {
+  if (source !== indexedSource) {
+    indexedBytes = indexedBytes?.patch(source) ?? new ByteOffsetIndex(source)
+    indexedSource = source
+  }
+  return indexedBytes!
+}
 
-  const bytes = utf8LengthOf(source)
-  const table = new Uint32Array(bytes + 1)
-  let byte = 0
+export function activateByteIndex(index: ByteOffsetIndex): void {
+  indexedSource = index.source
+  indexedBytes = index
+}
+
+interface ByteSpan { byte: number; index: number; width: number; units: number }
+
+/** Sparse UTF-8 boundaries. ASCII needs no entry; edits only decode the changed slice. */
+export class ByteOffsetIndex {
+  readonly source: string
+  readonly spans: ByteSpan[]
+  readonly bytes: number
+
+  constructor(source: string, spans?: ByteSpan[], bytes?: number) {
+    this.source = source
+    const built = spans === undefined ? scanBytes(source, 0, 0) : undefined
+    this.spans = spans ?? built!.spans
+    this.bytes = bytes ?? built!.bytes
+  }
+
+  indexAt(offset: number): number {
+    if (offset <= 0) return 0
+    if (offset >= this.bytes) return this.source.length + offset - this.bytes
+    const at = upperBound(this.spans, offset, 'byte') - 1
+    if (at < 0) return offset
+    const span = this.spans[at]!
+    if (offset < span.byte + span.width) return span.index
+    return offset - (span.byte + span.width - span.index - span.units)
+  }
+
+  byteAt(index: number): number {
+    const at = upperBound(this.spans, index, 'index') - 1
+    if (at < 0) return index
+    const span = this.spans[at]!
+    if (index < span.index + span.units) return span.byte
+    return index + span.byte + span.width - span.index - span.units
+  }
+
+  patchEdit(source: string, edit: AnalysisTextEdit): { index: ByteOffsetIndex; applied: AppliedByteEdit } | undefined {
+    if (edit.start > edit.end || edit.end > this.source.length ||
+      !/^[\x00-\x7f]*$/.test(edit.text) || this.source.includes('\r') || edit.text.includes('\r') ||
+      isLowSurrogate(this.source, edit.start) || isLowSurrogate(this.source, edit.end) ||
+      joinsSurrogates(this.source, edit.start, edit.end)) return undefined
+    const firstByte = this.byteAt(edit.start)
+    const lastByte = this.byteAt(edit.end)
+    const byteDelta = edit.text.length - (lastByte - firstByte)
+    const indexDelta = edit.text.length - (edit.end - edit.start)
+    if (this.source.length + indexDelta !== source.length) return undefined
+    const before = this.spans.slice(0, upperBound(this.spans, edit.start - 1, 'index'))
+    const after = this.spans.slice(upperBound(this.spans, edit.end - 1, 'index'))
+      .map((span) => ({ ...span, byte: span.byte + byteDelta, index: span.index + indexDelta }))
+    const newEndPosition = positionAfter(edit.startPosition, edit.text)
+    return { index: new ByteOffsetIndex(source, [...before, ...after], this.bytes + byteDelta),
+      applied: { firstByte, lastByte, byteDelta, endPosition: edit.endPosition, newEndPosition } }
+  }
+
+  patch(source: string): ByteOffsetIndex {
+    let start = 0
+    const limit = Math.min(this.source.length, source.length)
+    while (start < limit && this.source.charCodeAt(start) === source.charCodeAt(start)) start++
+    let oldEnd = this.source.length
+    let newEnd = source.length
+    while (oldEnd > start && newEnd > start && this.source.charCodeAt(oldEnd - 1) === source.charCodeAt(newEnd - 1)) {
+      oldEnd--
+      newEnd--
+    }
+    if (isLowSurrogate(this.source, start) || isLowSurrogate(source, start) ||
+      isLowSurrogate(this.source, oldEnd) || isLowSurrogate(source, newEnd)) return new ByteOffsetIndex(source)
+    const oldStartByte = this.byteAt(start)
+    const oldEndByte = this.byteAt(oldEnd)
+    const changed = scanBytes(source.slice(start, newEnd), start, oldStartByte)
+    const byteDelta = changed.bytes - oldEndByte
+    const indexDelta = newEnd - oldEnd
+    const before = this.spans.slice(0, upperBound(this.spans, start - 1, 'index'))
+    const after = this.spans.slice(upperBound(this.spans, oldEnd - 1, 'index'))
+      .map((span) => ({ ...span, byte: span.byte + byteDelta, index: span.index + indexDelta }))
+    return new ByteOffsetIndex(source, [...before, ...changed.spans, ...after], this.bytes + byteDelta)
+  }
+}
+
+function joinsSurrogates(source: string, start: number, end: number): boolean {
+  const left = source.charCodeAt(start - 1)
+  const right = source.charCodeAt(end)
+  return left >= 0xd800 && left <= 0xdbff && right >= 0xdc00 && right <= 0xdfff
+}
+
+function positionAfter(start: Position, text: string): Position {
+  const lastBreak = text.lastIndexOf('\n')
+  if (lastBreak < 0) return { line: start.line, character: start.character + text.length }
+  let lines = 0
+  for (let at = text.indexOf('\n'); at >= 0; at = text.indexOf('\n', at + 1)) lines++
+  return { line: start.line + lines, character: text.length - lastBreak - 1 }
+}
+
+function isLowSurrogate(source: string, at: number): boolean {
+  const unit = source.charCodeAt(at)
+  return unit >= 0xdc00 && unit <= 0xdfff && at > 0
+}
+
+function upperBound(spans: readonly ByteSpan[], offset: number, field: 'byte' | 'index'): number {
+  let low = 0
+  let high = spans.length
+  while (low < high) {
+    const middle = (low + high) >>> 1
+    if (spans[middle]![field] <= offset) low = middle + 1
+    else high = middle
+  }
+  return low
+}
+
+function scanBytes(source: string, startIndex: number, startByte: number): { spans: ByteSpan[]; bytes: number } {
+  const spans: ByteSpan[] = []
+  let byte = startByte
   for (let index = 0; index < source.length;) {
     const point = source.codePointAt(index)!
-    const pair = point > 0xffff
-    const width = pair ? 4 : point < 0x80 ? 1 : point < 0x800 ? 2 : 3
-    table.fill(index, byte, byte + width)
+    const units = point > 0xffff ? 2 : 1
+    const width = point < 0x80 ? 1 : point < 0x800 ? 2 : point > 0xffff ? 4 : 3
+    if (width !== units) spans.push({ byte, index: startIndex + index, width, units })
     byte += width
-    index += pair ? 2 : 1
+    index += units
   }
-  table[bytes] = source.length
-  return (indexedBytes = { table, bytes })
-}
-
-function utf8LengthOf(source: string): number {
-  return new TextEncoder().encode(source).length
+  return { spans, bytes: byte }
 }
 
 /**

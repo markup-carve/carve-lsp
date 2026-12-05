@@ -40,7 +40,7 @@ import {
   LSPErrorCodes,
   ResponseError,
 } from 'vscode-languageserver/node.js'
-import { TextDocument } from 'vscode-languageserver-textdocument'
+import { TextDocument, type TextDocumentContentChangeEvent } from 'vscode-languageserver-textdocument'
 import { encodeTree, format, parse } from './engine.js'
 import type { Analysis } from './analyze.js'
 import { includesPossible, jobIncludeOptions, newAnalysisCaches, type IncludeGate, type OpenDocument } from './analysis-job.js'
@@ -92,17 +92,27 @@ import { VersionedCache } from './versioned-cache.js'
 import { includeCompletions } from './include-completion.js'
 import { carveSection, DEFAULT_CARVE_SETTINGS, mergeCarveSettings, readProjectSection, type CarveSettings } from './settings.js'
 import { colonFenceInlayHints, linkedColonFenceRanges } from './colon-fences.js'
+import type { AnalysisTextEdit } from './position.js'
 
 const connection = createConnection(ProposedFeatures.all)
 // The last line each document was edited on, from didChange ranges. The
 // bare-marker hint is scoped to it, since inlay requests carry no cursor.
 const editedLines = new Map<string, number>()
+const latestAnalysisEdits = new Map<string, AnalysisTextEdit>()
 const documents = new TextDocuments({
   create: TextDocument.create,
   update: (document, changes, version) => {
     const line = editedLine(changes)
     if (line === undefined) editedLines.delete(document.uri)
     else editedLines.set(document.uri, line)
+    const change = (changes.length === 1 ? changes[0] : undefined) as TextDocumentContentChangeEvent | undefined
+    if (change && 'range' in change && change.range) {
+      const start = document.offsetAt(change.range.start)
+      const end = document.offsetAt(change.range.end)
+      latestAnalysisEdits.set(document.uri, { fromVersion: document.version, toVersion: version,
+        start, end, text: change.text,
+        startPosition: document.positionAt(start), endPosition: document.positionAt(end) })
+    } else latestAnalysisEdits.delete(document.uri)
     return TextDocument.update(document, changes, version)
   },
 })
@@ -295,6 +305,7 @@ const diagnostics = new DiagnosticScheduler({
 // Open is not a burst, and waiting out a window nobody is typing in is pure
 // latency, so it runs straight away.
 documents.onDidOpen((event) => {
+  latestAnalysisEdits.delete(event.document.uri)
   workspaceIndex.update(event.document.uri, event.document.getText(), event.document.version)
   invalidateIncludedParse(event.document.uri)
   diagnostics.flush(event.document.uri, event.document.version)
@@ -306,6 +317,7 @@ documents.onDidChangeContent((event) => {
   revalidateIncludingDocuments(event.document.uri)
 })
 documents.onDidClose((event) => {
+  latestAnalysisEdits.delete(event.document.uri)
   editedLines.delete(event.document.uri)
   upgradePlans.delete(event.document.uri)
   diagnostics.cancel(event.document.uri)
@@ -809,6 +821,8 @@ function analysisFor(document: TextDocument): Promise<Analysis> {
   const analysis = analysisRunner.analyze({
     uri,
     source,
+    version,
+    edit: latestAnalysisEdits.get(uri),
     lint: {
       platforms: carveSettings.platforms,
       extensions: carveSettings.extensions,

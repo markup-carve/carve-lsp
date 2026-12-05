@@ -40,9 +40,11 @@ import {
 import type { IncludeParseCache } from './include-cache.js'
 import { tableDiagnostics } from './table-diagnostics.js'
 import { colonFenceStructure } from './colon-fences.js'
-import { astOffsetToIndex, codepointOffsetToIndex, sourceLines } from './position.js'
-import { walkNodes } from './ast-walk.js'
-import { headingSections } from './folding.js'
+import { astOffsetToIndex, codepointOffsetToIndex, sourceLines, type AppliedByteEdit } from './position.js'
+import { walkNodes, type AstNode } from './ast-walk.js'
+import { headingSections, type HeadingSite } from './folding.js'
+import { collectAnalysisTree, type AnalysisTreeFacts } from './analysis-tree.js'
+import type { FindingRangeCache } from './finding-ranges.js'
 import { parsedSource, resolvedDocument } from './parse-cache.js'
 import { captionInlines, isFigure, ownStartLine } from './tree.js'
 
@@ -66,6 +68,9 @@ export interface AnalyzeOptions {
   includedParseCache?: IncludeParseCache
   /** A worker-owned lint session for this document and effective rule settings. */
   incrementalLint?: (options: LintOptions) => IncrementalLintSession
+  /** Worker-owned ranges from the preceding analysis of this document. */
+  findingRanges?: FindingRangeCache
+  appliedByteEdit?: AppliedByteEdit
 }
 
 export interface Analysis {
@@ -82,20 +87,14 @@ export interface Analysis {
 }
 
 export function analyzeCarve(source: string, options: AnalyzeOptions = {}): Analysis {
+  options.findingRanges?.begin(source, options.appliedByteEdit)
   sourceOfLastAnalysis = source
   linesOfLastAnalysis = undefined
-  const diagnostics: Diagnostic[] = []
   const norm = source.replace(/\r\n?/g, '\n')
   const paths = options.includes?.paths ?? portableIncludePaths
+  const report = new AnalysisDiagnostics(source, norm, options, paths)
   const includeConfig = v2IncludeConfig(options.includes ?? {})
-  const lintOptions = {
-    ...(options.lint?.platforms?.length ? { platforms: options.lint.platforms } : {}),
-    ...(options.lint?.extensions?.includes('semantic-span') ? { extensions: semanticSpan().extensions } : {}),
-    ...(includeConfig ? { includes: includeConfig } : {}),
-  }
-  const rules = lintRules(options.lint?.severities)
-  const engineOptions: LintOptions = rules ? { ...lintOptions, rules: rules as LintOptions['rules'] } : lintOptions
-  const preparedOptions: LintOptions = options.lint?.upgrade === true ? { ...engineOptions, upgrade: true } : engineOptions
+  const { engineOptions, preparedOptions } = engineLintOptions(options, includeConfig)
   let doc: Document | null = null
   let prepared: PreparedLint | undefined
   let incrementalDiagnostics: EngineDiagnostic[] | undefined
@@ -113,7 +112,7 @@ export function analyzeCarve(source: string, options: AnalyzeOptions = {}): Anal
       try { doc = resolvedDocument(source) } catch { /* The parser error is reported by lint below. */ }
     } else {
       const message = error instanceof Error ? error.message : String(error)
-      diagnostics.push({ severity: DiagnosticSeverity.Error, range: parseErrorRange(source, message), source: 'carve', message })
+      report.diagnostics.push({ severity: DiagnosticSeverity.Error, range: parseErrorRange(source, message), source: 'carve', message })
     }
   }
 
@@ -129,79 +128,98 @@ export function analyzeCarve(source: string, options: AnalyzeOptions = {}): Anal
   const included = includeConfig && lintDiagnostics.some((entry) => entry.file !== undefined)
     ? safeParse(source, v2IncludeConfig(options.includes ?? {})!)
     : undefined
-  const declarations = new DeclarationIndex(norm)
-  for (const entry of lintDiagnostics) {
-    if (entry.code.startsWith('include-')) continue
-    const site = entry.file === undefined || !included ? undefined : includeSiteOf(included, entry.path)
-    const child = entry.file === undefined ? undefined : includes.documents.find((document) => document.id === entry.file)
-    const childName = entry.file === undefined ? undefined : safeChildName(entry.file, options.includes, paths)
-    const range = entry.range && entry.file === undefined
-      ? byteRange(source, entry.range.startOffset, entry.range.endOffset)
-      : site ?? rangeAt(source, 0, 0)
-    const diagnostic: Diagnostic = {
-      severity: ENGINE_SEVERITY[entry.severity] ?? DiagnosticSeverity.Warning,
-      range,
-      source: 'carve',
-      code: entry.code,
-      message: childName ? `${entry.message} (in ${childName}${childLineSuffix(child?.source, entry.range?.startOffset)})` : entry.message,
-    }
-    if (child?.watch !== undefined && entry.range) diagnostic.relatedInformation = [{
-      location: { uri: paths.toUri(child.watch), range: byteRange(child.source, entry.range.startOffset, entry.range.endOffset) },
-      message: entry.message,
-    }]
-    const related = entry.file === undefined && options.uri ? firstDuplicateDeclaration(declarations, entry.code, entry.message, range.start.line) : null
-    if (options.uri && related) diagnostic.relatedInformation = [{
-      location: { uri: options.uri, range: related },
-      message: 'First declaration is here.',
-    }]
-    diagnostics.push(diagnostic)
-  }
-
-  diagnostics.push(...tableDiagnostics(source, doc ?? undefined))
-  // Source intent has disappeared from the AST once a near closer becomes a
-  // child div, so this structural source pass complements the engine lint.
-  for (const fenceDiagnostic of colonFenceStructure(source, prepared).diagnostics) {
-    const duplicate = diagnostics.some((diagnostic) =>
-      diagnostic.code === fenceDiagnostic.code &&
-      diagnostic.range.start.line === fenceDiagnostic.range.start.line &&
-      diagnostic.range.start.character === fenceDiagnostic.range.start.character)
-    if (!duplicate) diagnostics.push(fenceDiagnostic)
-  }
-
-  // Include resolution (PART 9 §19). Inert without a resolver, so a document
-  // in an untrusted or unconfigured workspace keeps its `{{ … }}` literal and
-  // nothing on disk is touched.
-  for (const warning of includes.warnings) {
-    const child = childLocation(warning, includes.documents, paths)
-    diagnostics.push({
-      severity: DiagnosticSeverity.Warning,
-      range: {
-        start: positionAt(norm, codepointOffsetToIndex(norm, warning.start)),
-        end: positionAt(norm, codepointOffsetToIndex(norm, warning.end)),
-      },
-      source: 'carve',
-      // A refusal publishes its own code, so an author whose include was
-      // DENIED is not sent looking for a typo. The warning's rule id is left
-      // alone; `include-denial.ts` holds the mapping and why it is safe.
-      code: (warning.denial && includeDenialCode(warning.denial)) ?? warning.rule,
-      // `warning.detail` is deliberately not folded in: §19 I7 keeps a thrown
-      // resolver's own error out of author-visible text, and it routinely
-      // carries absolute host paths. The attributed child is named relative to
-      // the include root for the same reason - never as an absolute path.
-      message: attributeToChild(warning.message, warning.file, options.includes, paths),
-      // The child is NAMED in the message for a client that renders none of
-      // this, and LOCATED here for one that does. Both, because dropping the
-      // prose regresses every client without related information, and dropping
-      // the location leaves the author editing the parent to fix the child.
-      ...(child ? { relatedInformation: [{ location: child, message: warning.message }] } : {}),
-    })
-  }
+  report.engineFindings(lintDiagnostics, includes, included)
+  const tree = doc && prepared ? collectAnalysisTree(source, doc, prepared) : undefined
+  report.structure(tree, doc, prepared)
+  report.includeWarnings(includes)
 
   return {
-    diagnostics: configuredDiagnostics(diagnostics, options.lint?.severities),
-    symbols: doc ? documentSymbols(doc, source) : tolerantHeadingSymbols(source),
+    diagnostics: configuredDiagnostics(report.diagnostics, options.lint?.severities),
+    symbols: doc ? documentSymbols(doc, source, tree?.outline, tree?.headings) : tolerantHeadingSymbols(source),
     dependencies: includes.dependencies,
     includedSymbols: includedSymbols(includes.documents, options.includedParseCache, paths),
+  }
+}
+
+function engineLintOptions(options: AnalyzeOptions, includeConfig: IncludeConfig | undefined): {
+  engineOptions: LintOptions; preparedOptions: LintOptions
+} {
+  const lintOptions = {
+    ...(options.lint?.platforms?.length ? { platforms: options.lint.platforms } : {}),
+    ...(options.lint?.extensions?.includes('semantic-span') ? { extensions: semanticSpan().extensions } : {}),
+    ...(includeConfig ? { includes: includeConfig } : {}),
+  }
+  const rules = lintRules(options.lint?.severities)
+  const engineOptions: LintOptions = rules ? { ...lintOptions, rules: rules as LintOptions['rules'] } : lintOptions
+  const preparedOptions: LintOptions = options.lint?.upgrade === true ? { ...engineOptions, upgrade: true } : engineOptions
+  return { engineOptions, preparedOptions }
+}
+
+class AnalysisDiagnostics {
+  readonly diagnostics: Diagnostic[] = []
+
+  constructor(
+    private readonly source: string,
+    private readonly norm: string,
+    private readonly options: AnalyzeOptions,
+    private readonly paths: IncludePaths,
+  ) {}
+
+  engineFindings(findings: readonly EngineDiagnostic[], includes: IncludeResolution, included?: Document): void {
+    const declarations = new DeclarationIndex(this.norm)
+    for (const entry of findings) {
+      if (entry.code.startsWith('include-')) continue
+      const site = entry.file === undefined || !included ? undefined : includeSiteOf(included, entry.path)
+      const child = entry.file === undefined ? undefined : includes.documents.find((document) => document.id === entry.file)
+      const childName = entry.file === undefined ? undefined : safeChildName(entry.file, this.options.includes, this.paths)
+      const range = entry.range && entry.file === undefined
+        ? this.options.findingRanges?.range(entry.range.startOffset, entry.range.endOffset,
+          () => byteRange(this.source, entry.range!.startOffset, entry.range!.endOffset))
+          ?? byteRange(this.source, entry.range.startOffset, entry.range.endOffset)
+        : site ?? rangeAt(this.source, 0, 0)
+      const diagnostic: Diagnostic = {
+        severity: ENGINE_SEVERITY[entry.severity] ?? DiagnosticSeverity.Warning,
+        range, source: 'carve', code: entry.code,
+        message: childName ? `${entry.message} (in ${childName}${childLineSuffix(child?.source, entry.range?.startOffset)})` : entry.message,
+      }
+      if (child?.watch !== undefined && entry.range) diagnostic.relatedInformation = [{
+        location: { uri: this.paths.toUri(child.watch), range: byteRange(child.source, entry.range.startOffset, entry.range.endOffset) },
+        message: entry.message,
+      }]
+      const related = entry.file === undefined && this.options.uri
+        ? firstDuplicateDeclaration(declarations, entry.code, entry.message, range.start.line) : null
+      if (this.options.uri && related) diagnostic.relatedInformation = [{
+        location: { uri: this.options.uri, range: related }, message: 'First declaration is here.',
+      }]
+      this.diagnostics.push(diagnostic)
+    }
+  }
+
+  structure(tree: AnalysisTreeFacts | undefined, doc: Document | null, prepared?: PreparedLint): void {
+    this.diagnostics.push(...(tree?.tables ?? tableDiagnostics(this.source, doc ?? undefined)))
+    // The AST loses the source intent of a near closer, so this pass supplements lint.
+    for (const fence of (tree?.fences ?? colonFenceStructure(this.source, prepared)).diagnostics) {
+      const duplicate = this.diagnostics.some((entry) => entry.code === fence.code &&
+        entry.range.start.line === fence.range.start.line && entry.range.start.character === fence.range.start.character)
+      if (!duplicate) this.diagnostics.push(fence)
+    }
+  }
+
+  includeWarnings(includes: IncludeResolution): void {
+    for (const warning of includes.warnings) {
+      const child = childLocation(warning, includes.documents, this.paths)
+      this.diagnostics.push({
+        severity: DiagnosticSeverity.Warning,
+        range: {
+          start: positionAt(this.norm, codepointOffsetToIndex(this.norm, warning.start)),
+          end: positionAt(this.norm, codepointOffsetToIndex(this.norm, warning.end)),
+        },
+        source: 'carve',
+        code: (warning.denial && includeDenialCode(warning.denial)) ?? warning.rule,
+        message: attributeToChild(warning.message, warning.file, this.options.includes, this.paths),
+        ...(child ? { relatedInformation: [{ location: child, message: warning.message }] } : {}),
+      })
+    }
   }
 }
 
@@ -429,7 +447,7 @@ function safeChildName(file: string, includes: IncludeOptions | undefined, paths
   return /^(?:[a-z]:[\\/]|[\\/])/i.test(relative) ? paths.basename(relative) : relative
 }
 
-function documentSymbols(doc: Document, source: string): DocumentSymbol[] {
+function documentSymbols(doc: Document, source: string, outline?: readonly AstNode[], headings?: readonly HeadingSite[]): DocumentSymbol[] {
   const lines = sourceLines(source)
   const stack: Array<{ level: number; symbol: DocumentSymbol }> = []
   const roots: DocumentSymbol[] = []
@@ -446,8 +464,8 @@ function documentSymbols(doc: Document, source: string): DocumentSymbol[] {
     }
   }
 
-  const sections = new Map(headingSections(doc, lines).map((section) => [section.heading, section.endLine]))
-  for (const entry of walkOutline(doc)) {
+  const sections = new Map(headingSections(doc, lines, headings).map((section) => [section.heading, section.endLine]))
+  for (const entry of outline ? outline.map((node) => node as OutlineEntry) : walkOutline(doc)) {
     if (entry.type === 'figure_group') {
       // A composite figure is a structural landmark: one figure holding
       // ordered panels (PART 9 §4c). It takes NO level, so it never pops the

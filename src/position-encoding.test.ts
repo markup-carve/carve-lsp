@@ -300,6 +300,26 @@ test('offset conversion matches the engine byte walk across astral, lone-surroga
   }
 })
 
+test('byte offsets stay exact through generated Unicode edits', () => {
+  let seed = 0x670
+  const random = (limit: number): number => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return seed % limit
+  }
+  const fragments = ['a', '\n', 'é', '😀', '\ud83d', '\udc00', ':::', '| x |']
+  let source = 'first 😀 line\nlast é line\n'
+  for (let edit = 0; edit < 1000; edit++) {
+    const start = random(source.length + 1)
+    const end = start + random(Math.min(4, source.length - start) + 1)
+    source = source.slice(0, start) + fragments[random(fragments.length)] + source.slice(end)
+    const bytes = Buffer.byteLength(source)
+    for (let offset = 0; offset <= bytes + 1; offset++) {
+      const expected = offset > bytes ? source.length + offset - bytes : stringOffsetOfByte(source, offset)
+      assert.equal(astOffsetToIndex(source, offset), expected, `edit ${edit}, byte ${offset}`)
+    }
+  }
+})
+
 test('offset conversion stays linear on a large document', () => {
   const source = `${'😀 word '.repeat(50_000)}`
   try {
