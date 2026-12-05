@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Nest list item** and **Un-nest list item** refactor code actions on a list item line. They apply the same parser-checked edit as `carve.listIndent` and are offered only when that edit exists, so clients that cannot bind the command to Tab (Kate, Helix, Neovim, Emacs) reach it through their code action menu.
+
 ## [0.2.0] - 2026-12-04
 
 The server reads Carve 0.2 documents, offers a 0.1 to 0.2 upgrade action, and stays responsive on large files.
