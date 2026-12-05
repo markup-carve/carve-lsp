@@ -83,6 +83,9 @@ export class AnalysisRunner {
     this.#caches.sources.invalidate(path)
     this.#caches.parses.invalidate(path)
     this.#caches.lint.clear()
+    this.#caches.ranges.clear()
+    this.#caches.bytes.clear()
+    this.#caches.versions.clear()
     this.#worker?.postMessage({ type: 'invalidate', path } satisfies WorkerRequest)
   }
 

@@ -1,5 +1,5 @@
 import type { Position, Range } from 'vscode-languageserver-types'
-import { astIndexToOffset } from './position.js'
+import { astIndexToOffset, type AppliedByteEdit } from './position.js'
 
 interface CachedRange { start: number; end: number; range: Range }
 interface EditShift { endLine: number; endCharacter: number; newEndCharacter: number; lines: number }
@@ -10,11 +10,12 @@ export class FindingRangeCache {
   private current = new Map<string, CachedRange>()
   private reusable = new Map<string, CachedRange>()
 
-  begin(source: string): void {
+  begin(source: string, applied?: AppliedByteEdit): void {
     const previous = this.source
     this.source = source
     this.reusable = new Map()
     if (previous === source) this.reusable = this.current
+    else if (previous && applied) this.reuseAfterEdit(applied)
     else if (previous && !previous.includes('\r') && !source.includes('\r')) this.patch(previous, source)
     this.current = new Map()
   }
@@ -43,6 +44,16 @@ export class FindingRangeCache {
     const addedBytes = new TextEncoder().encode(source.slice(start, newEnd)).length
     const byteDelta = firstByte + addedBytes - lastByte
     const shift = editShift(previous, source, start, oldEnd, newEnd)
+    this.reuseRanges(firstByte, lastByte, byteDelta, shift)
+  }
+
+  private reuseAfterEdit(edit: AppliedByteEdit): void {
+    const shift: EditShift = { endLine: edit.endPosition.line, endCharacter: edit.endPosition.character,
+      newEndCharacter: edit.newEndPosition.character, lines: edit.newEndPosition.line - edit.endPosition.line }
+    this.reuseRanges(edit.firstByte, edit.lastByte, edit.byteDelta, shift)
+  }
+
+  private reuseRanges(firstByte: number, lastByte: number, byteDelta: number, shift: EditShift): void {
     for (const entry of this.current.values()) {
       if (entry.end <= firstByte && entry.start < firstByte) this.remember(entry)
       else if (entry.start >= lastByte) this.remember({ start: entry.start + byteDelta,

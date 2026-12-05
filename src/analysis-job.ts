@@ -4,6 +4,7 @@ import { includeOptionsFor, previewIncludeOptionsFor, type IncludeSettings } fro
 import type { IncludeOptions } from './includes.js'
 import { IncrementalLintSession, type LintOptions } from './engine.js'
 import { FindingRangeCache } from './finding-ranges.js'
+import { activateByteIndex, ByteOffsetIndex, type AnalysisTextEdit } from './position.js'
 
 /**
  * Everything one analysis needs, as plain data: it crosses into the analysis
@@ -13,6 +14,8 @@ import { FindingRangeCache } from './finding-ranges.js'
 export interface AnalysisJob {
   uri: string
   source: string
+  version?: number
+  edit?: AnalysisTextEdit
   lint: AnalyzeOptions['lint']
   includeGate: IncludeGate
 }
@@ -36,10 +39,13 @@ export interface AnalysisCaches {
   parses: IncludeParseCache
   lint: Map<string, { settings: string, session: IncrementalLintSession }>
   ranges: Map<string, FindingRangeCache>
+  bytes: Map<string, ByteOffsetIndex>
+  versions: Map<string, number>
 }
 
 export function newAnalysisCaches(): AnalysisCaches {
-  return { sources: new IncludeSourceCache(), parses: new IncludeParseCache(), lint: new Map(), ranges: new Map() }
+  return { sources: new IncludeSourceCache(), parses: new IncludeParseCache(), lint: new Map(),
+    ranges: new Map(), bytes: new Map(), versions: new Map() }
 }
 
 /** Could `gate` hand out an include capability at all? Cheap, so open buffers are collected only when it can. */
@@ -48,15 +54,33 @@ export function includesPossible(settings: IncludeSettings, workspaceTrusted: bo
 }
 
 export function runAnalysisJob(job: AnalysisJob, caches: AnalysisCaches): Analysis {
+  const previous = caches.bytes.get(job.uri)
+  const edit = job.edit
+  const patch = previous && edit && job.version === edit.toVersion && caches.versions.get(job.uri) === edit.fromVersion
+    ? previous.patchEdit(job.source, edit) : undefined
+  const byteIndex = patch?.index ?? (previous?.source === job.source ? previous : new ByteOffsetIndex(job.source))
+  caches.bytes.delete(job.uri)
+  caches.bytes.set(job.uri, byteIndex)
+  if (caches.bytes.size > 64) {
+    const oldest = caches.bytes.keys().next().value
+    if (oldest !== undefined) {
+      caches.bytes.delete(oldest)
+      caches.versions.delete(oldest)
+    }
+  }
+  activateByteIndex(byteIndex)
   const includes = jobIncludeOptions(job.uri, job.includeGate, caches, false)
-  return analyzeCarve(job.source, {
+  const result = analyzeCarve(job.source, {
     uri: job.uri,
     lint: job.lint,
     ...(includes ? { includes } : {}),
     includedParseCache: caches.parses,
     incrementalLint: (options) => lintSession(caches.lint, job.uri, options),
     findingRanges: findingRanges(caches.ranges, job.uri),
+    appliedByteEdit: patch?.applied,
   })
+  if (job.version !== undefined) caches.versions.set(job.uri, job.version)
+  return result
 }
 
 function findingRanges(caches: AnalysisCaches['ranges'], uri: string): FindingRangeCache {

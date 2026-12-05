@@ -11,6 +11,9 @@ parentPort?.on('message', (message: WorkerRequest) => {
     caches.sources.invalidate(message.path)
     caches.parses.invalidate(message.path)
     caches.lint.clear()
+    caches.ranges.clear()
+    caches.bytes.clear()
+    caches.versions.clear()
     return
   }
   let response: WorkerResponse

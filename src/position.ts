@@ -1,4 +1,23 @@
 import { parse } from './engine.js'
+import type { Position } from 'vscode-languageserver-types'
+
+export interface AnalysisTextEdit {
+  fromVersion: number
+  toVersion: number
+  start: number
+  end: number
+  text: string
+  startPosition: Position
+  endPosition: Position
+}
+
+export interface AppliedByteEdit {
+  firstByte: number
+  lastByte: number
+  byteDelta: number
+  endPosition: Position
+  newEndPosition: Position
+}
 
 /**
  * Converts between the units Carve positions and LSP positions count.
@@ -197,10 +216,15 @@ function indexBytes(source: string): ByteOffsetIndex {
   return indexedBytes!
 }
 
+export function activateByteIndex(index: ByteOffsetIndex): void {
+  indexedSource = index.source
+  indexedBytes = index
+}
+
 interface ByteSpan { byte: number; index: number; width: number; units: number }
 
 /** Sparse UTF-8 boundaries. ASCII needs no entry; edits only decode the changed slice. */
-class ByteOffsetIndex {
+export class ByteOffsetIndex {
   readonly source: string
   readonly spans: ByteSpan[]
   readonly bytes: number
@@ -230,6 +254,24 @@ class ByteOffsetIndex {
     return index + span.byte + span.width - span.index - span.units
   }
 
+  patchEdit(source: string, edit: AnalysisTextEdit): { index: ByteOffsetIndex; applied: AppliedByteEdit } | undefined {
+    if (edit.start > edit.end || edit.end > this.source.length ||
+      !/^[\x00-\x7f]*$/.test(edit.text) || this.source.includes('\r') || edit.text.includes('\r') ||
+      isLowSurrogate(this.source, edit.start) || isLowSurrogate(this.source, edit.end) ||
+      joinsSurrogates(this.source, edit.start, edit.end)) return undefined
+    const firstByte = this.byteAt(edit.start)
+    const lastByte = this.byteAt(edit.end)
+    const byteDelta = edit.text.length - (lastByte - firstByte)
+    const indexDelta = edit.text.length - (edit.end - edit.start)
+    if (this.source.length + indexDelta !== source.length) return undefined
+    const before = this.spans.slice(0, upperBound(this.spans, edit.start - 1, 'index'))
+    const after = this.spans.slice(upperBound(this.spans, edit.end - 1, 'index'))
+      .map((span) => ({ ...span, byte: span.byte + byteDelta, index: span.index + indexDelta }))
+    const newEndPosition = positionAfter(edit.startPosition, edit.text)
+    return { index: new ByteOffsetIndex(source, [...before, ...after], this.bytes + byteDelta),
+      applied: { firstByte, lastByte, byteDelta, endPosition: edit.endPosition, newEndPosition } }
+  }
+
   patch(source: string): ByteOffsetIndex {
     let start = 0
     const limit = Math.min(this.source.length, source.length)
@@ -252,6 +294,20 @@ class ByteOffsetIndex {
       .map((span) => ({ ...span, byte: span.byte + byteDelta, index: span.index + indexDelta }))
     return new ByteOffsetIndex(source, [...before, ...changed.spans, ...after], this.bytes + byteDelta)
   }
+}
+
+function joinsSurrogates(source: string, start: number, end: number): boolean {
+  const left = source.charCodeAt(start - 1)
+  const right = source.charCodeAt(end)
+  return left >= 0xd800 && left <= 0xdbff && right >= 0xdc00 && right <= 0xdfff
+}
+
+function positionAfter(start: Position, text: string): Position {
+  const lastBreak = text.lastIndexOf('\n')
+  if (lastBreak < 0) return { line: start.line, character: start.character + text.length }
+  let lines = 0
+  for (let at = text.indexOf('\n'); at >= 0; at = text.indexOf('\n', at + 1)) lines++
+  return { line: start.line + lines, character: text.length - lastBreak - 1 }
 }
 
 function isLowSurrogate(source: string, at: number): boolean {

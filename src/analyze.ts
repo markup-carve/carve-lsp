@@ -40,7 +40,7 @@ import {
 import type { IncludeParseCache } from './include-cache.js'
 import { tableDiagnostics } from './table-diagnostics.js'
 import { colonFenceStructure } from './colon-fences.js'
-import { astOffsetToIndex, codepointOffsetToIndex, sourceLines } from './position.js'
+import { astOffsetToIndex, codepointOffsetToIndex, sourceLines, type AppliedByteEdit } from './position.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { headingSections, type HeadingSite } from './folding.js'
 import { collectAnalysisTree } from './analysis-tree.js'
@@ -70,6 +70,7 @@ export interface AnalyzeOptions {
   incrementalLint?: (options: LintOptions) => IncrementalLintSession
   /** Worker-owned ranges from the preceding analysis of this document. */
   findingRanges?: FindingRangeCache
+  appliedByteEdit?: AppliedByteEdit
 }
 
 export interface Analysis {
@@ -86,7 +87,7 @@ export interface Analysis {
 }
 
 export function analyzeCarve(source: string, options: AnalyzeOptions = {}): Analysis {
-  options.findingRanges?.begin(source)
+  options.findingRanges?.begin(source, options.appliedByteEdit)
   sourceOfLastAnalysis = source
   linesOfLastAnalysis = undefined
   const diagnostics: Diagnostic[] = []
