@@ -61,7 +61,8 @@ node tools/bench-analysis.mjs --sizes 100,270,1000
 
 The input repeats the first 20 `.crv` files of `tests/spec` (or the files given with `--seed`) to each size, once with unique and once with duplicated ids. `--dist <dir>` measures another build, such as one of `origin/main`, on the same input. The numbers depend on the machine, so compare two builds in the same session.
 
-The analysis worker keeps one incremental lint session per open URI and effective lint settings. An edit still gets a
+The analysis worker keeps an incremental lint session per recently analyzed URI and effective lint settings, up to 64
+documents. An edit still gets a
 fresh full parse. The session reuses local lint findings for unchanged blocks, and the engine recomputes document-wide
 findings. An include invalidation clears the sessions; enabled includes use the full lint path so resolver changes cannot
 leave cached findings behind.
