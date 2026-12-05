@@ -44,6 +44,7 @@ import { astOffsetToIndex, codepointOffsetToIndex, sourceLines } from './positio
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { headingSections, type HeadingSite } from './folding.js'
 import { collectAnalysisTree } from './analysis-tree.js'
+import type { FindingRangeCache } from './finding-ranges.js'
 import { parsedSource, resolvedDocument } from './parse-cache.js'
 import { captionInlines, isFigure, ownStartLine } from './tree.js'
 
@@ -67,6 +68,8 @@ export interface AnalyzeOptions {
   includedParseCache?: IncludeParseCache
   /** A worker-owned lint session for this document and effective rule settings. */
   incrementalLint?: (options: LintOptions) => IncrementalLintSession
+  /** Worker-owned ranges from the preceding analysis of this document. */
+  findingRanges?: FindingRangeCache
 }
 
 export interface Analysis {
@@ -83,6 +86,7 @@ export interface Analysis {
 }
 
 export function analyzeCarve(source: string, options: AnalyzeOptions = {}): Analysis {
+  options.findingRanges?.begin(source)
   sourceOfLastAnalysis = source
   linesOfLastAnalysis = undefined
   const diagnostics: Diagnostic[] = []
@@ -137,7 +141,9 @@ export function analyzeCarve(source: string, options: AnalyzeOptions = {}): Anal
     const child = entry.file === undefined ? undefined : includes.documents.find((document) => document.id === entry.file)
     const childName = entry.file === undefined ? undefined : safeChildName(entry.file, options.includes, paths)
     const range = entry.range && entry.file === undefined
-      ? byteRange(source, entry.range.startOffset, entry.range.endOffset)
+      ? options.findingRanges?.range(entry.range.startOffset, entry.range.endOffset,
+        () => byteRange(source, entry.range!.startOffset, entry.range!.endOffset))
+        ?? byteRange(source, entry.range.startOffset, entry.range.endOffset)
       : site ?? rangeAt(source, 0, 0)
     const diagnostic: Diagnostic = {
       severity: ENGINE_SEVERITY[entry.severity] ?? DiagnosticSeverity.Warning,

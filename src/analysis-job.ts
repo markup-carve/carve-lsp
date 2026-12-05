@@ -3,6 +3,7 @@ import { IncludeParseCache, IncludeSourceCache } from './include-cache.js'
 import { includeOptionsFor, previewIncludeOptionsFor, type IncludeSettings } from './include-settings.js'
 import type { IncludeOptions } from './includes.js'
 import { IncrementalLintSession, type LintOptions } from './engine.js'
+import { FindingRangeCache } from './finding-ranges.js'
 
 /**
  * Everything one analysis needs, as plain data: it crosses into the analysis
@@ -34,10 +35,11 @@ export interface AnalysisCaches {
   sources: IncludeSourceCache
   parses: IncludeParseCache
   lint: Map<string, { settings: string, session: IncrementalLintSession }>
+  ranges: Map<string, FindingRangeCache>
 }
 
 export function newAnalysisCaches(): AnalysisCaches {
-  return { sources: new IncludeSourceCache(), parses: new IncludeParseCache(), lint: new Map() }
+  return { sources: new IncludeSourceCache(), parses: new IncludeParseCache(), lint: new Map(), ranges: new Map() }
 }
 
 /** Could `gate` hand out an include capability at all? Cheap, so open buffers are collected only when it can. */
@@ -53,7 +55,20 @@ export function runAnalysisJob(job: AnalysisJob, caches: AnalysisCaches): Analys
     ...(includes ? { includes } : {}),
     includedParseCache: caches.parses,
     incrementalLint: (options) => lintSession(caches.lint, job.uri, options),
+    findingRanges: findingRanges(caches.ranges, job.uri),
   })
+}
+
+function findingRanges(caches: AnalysisCaches['ranges'], uri: string): FindingRangeCache {
+  const cached = caches.get(uri)
+  caches.delete(uri)
+  const ranges = cached ?? new FindingRangeCache()
+  caches.set(uri, ranges)
+  if (caches.size > 64) {
+    const oldest = caches.keys().next().value
+    if (oldest !== undefined) caches.delete(oldest)
+  }
+  return ranges
 }
 
 const MAX_LINT_SESSIONS = 64

@@ -178,15 +178,24 @@ export function characterToAstColumn(lineText: string, character: number): numbe
  * a JavaScript string is sliced by. An offset past the end keeps its distance.
  */
 export function astOffsetToIndex(source: string, offset: number): number {
-  if (source !== indexedSource) {
-    indexedBytes = indexedBytes?.patch(source) ?? new ByteOffsetIndex(source)
-    indexedSource = source
-  }
-  return indexedBytes!.indexAt(offset)
+  return indexBytes(source).indexAt(offset)
+}
+
+/** A UTF-16 string index to its UTF-8 byte offset, used to patch cached ranges. */
+export function astIndexToOffset(source: string, index: number): number {
+  return indexBytes(source).byteAt(index)
 }
 
 let indexedSource: string | undefined
 let indexedBytes: ByteOffsetIndex | undefined
+
+function indexBytes(source: string): ByteOffsetIndex {
+  if (source !== indexedSource) {
+    indexedBytes = indexedBytes?.patch(source) ?? new ByteOffsetIndex(source)
+    indexedSource = source
+  }
+  return indexedBytes!
+}
 
 interface ByteSpan { byte: number; index: number; width: number; units: number }
 
