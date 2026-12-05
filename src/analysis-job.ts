@@ -56,13 +56,23 @@ export function runAnalysisJob(job: AnalysisJob, caches: AnalysisCaches): Analys
   })
 }
 
+const MAX_LINT_SESSIONS = 64
+
 function lintSession(caches: AnalysisCaches['lint'], uri: string, options: LintOptions): IncrementalLintSession {
   const settings = JSON.stringify(options)
   const existing = caches.get(uri)
-  if (existing?.settings === settings) return existing.session
-  const session = new IncrementalLintSession(options)
-  caches.set(uri, { settings, session })
-  return session
+  caches.delete(uri)
+  if (existing?.settings === settings) {
+    caches.set(uri, existing)
+    return existing.session
+  }
+  const entry = { settings, session: new IncrementalLintSession(options) }
+  caches.set(uri, entry)
+  if (caches.size > MAX_LINT_SESSIONS) {
+    const oldest = caches.keys().next().value
+    if (oldest !== undefined) caches.delete(oldest)
+  }
+  return entry.session
 }
 
 export function jobIncludeOptions(uri: string, gate: IncludeGate, caches: AnalysisCaches, preview: boolean): IncludeOptions | undefined {
