@@ -225,6 +225,10 @@ do: the first item of a list has nothing to nest under, a top-level item cannot
 be outdented, or the line is not a list item. On `null` the host should run its
 own Tab.
 
+Clients without a Tab binding get the same edits as the **Nest list item** and
+**Un-nest list item** refactor code actions on a list item line. Each is offered
+only when `carve.listIndent` would return edits for that direction.
+
 ## Language settings
 
 Clients can send these under `carve` in initialization options or
