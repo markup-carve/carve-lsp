@@ -58,7 +58,7 @@ export function runAnalysisJob(job: AnalysisJob, caches: AnalysisCaches): Analys
   const edit = job.edit
   const patch = previous && edit && job.version === edit.toVersion && caches.versions.get(job.uri) === edit.fromVersion
     ? previous.patchEdit(job.source, edit) : undefined
-  const byteIndex = patch?.index ?? (previous?.source === job.source ? previous : new ByteOffsetIndex(job.source))
+  const byteIndex = patch?.index ?? (previous?.source === job.source ? previous : previous?.patch(job.source) ?? new ByteOffsetIndex(job.source))
   caches.bytes.delete(job.uri)
   caches.bytes.set(job.uri, byteIndex)
   if (caches.bytes.size > 64) {
