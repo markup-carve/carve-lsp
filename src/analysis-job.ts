@@ -2,6 +2,7 @@ import { analyzeCarve, type Analysis, type AnalyzeOptions } from './analyze.js'
 import { IncludeParseCache, IncludeSourceCache } from './include-cache.js'
 import { includeOptionsFor, previewIncludeOptionsFor, type IncludeSettings } from './include-settings.js'
 import type { IncludeOptions } from './includes.js'
+import { IncrementalLintSession, type LintOptions } from './engine.js'
 
 /**
  * Everything one analysis needs, as plain data: it crosses into the analysis
@@ -32,10 +33,11 @@ export interface OpenDocument {
 export interface AnalysisCaches {
   sources: IncludeSourceCache
   parses: IncludeParseCache
+  lint: Map<string, { settings: string, session: IncrementalLintSession }>
 }
 
 export function newAnalysisCaches(): AnalysisCaches {
-  return { sources: new IncludeSourceCache(), parses: new IncludeParseCache() }
+  return { sources: new IncludeSourceCache(), parses: new IncludeParseCache(), lint: new Map() }
 }
 
 /** Could `gate` hand out an include capability at all? Cheap, so open buffers are collected only when it can. */
@@ -50,7 +52,27 @@ export function runAnalysisJob(job: AnalysisJob, caches: AnalysisCaches): Analys
     lint: job.lint,
     ...(includes ? { includes } : {}),
     includedParseCache: caches.parses,
+    incrementalLint: (options) => lintSession(caches.lint, job.uri, options),
   })
+}
+
+const MAX_LINT_SESSIONS = 64
+
+function lintSession(caches: AnalysisCaches['lint'], uri: string, options: LintOptions): IncrementalLintSession {
+  const settings = JSON.stringify(options)
+  const existing = caches.get(uri)
+  caches.delete(uri)
+  if (existing?.settings === settings) {
+    caches.set(uri, existing)
+    return existing.session
+  }
+  const entry = { settings, session: new IncrementalLintSession(options) }
+  caches.set(uri, entry)
+  if (caches.size > MAX_LINT_SESSIONS) {
+    const oldest = caches.keys().next().value
+    if (oldest !== undefined) caches.delete(oldest)
+  }
+  return entry.session
 }
 
 export function jobIncludeOptions(uri: string, gate: IncludeGate, caches: AnalysisCaches, preview: boolean): IncludeOptions | undefined {

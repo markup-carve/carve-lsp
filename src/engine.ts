@@ -14,6 +14,7 @@ export {
   formatWithDiagnostics,
   lint,
   prepareLint,
+  IncrementalLintSession,
   fix,
   fixEdits,
   fixableRules,

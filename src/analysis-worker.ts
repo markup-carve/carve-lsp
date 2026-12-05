@@ -10,6 +10,7 @@ parentPort?.on('message', (message: WorkerRequest) => {
   if (message.type === 'invalidate') {
     caches.sources.invalidate(message.path)
     caches.parses.invalidate(message.path)
+    caches.lint.clear()
     return
   }
   let response: WorkerResponse

@@ -23,6 +23,7 @@ import {
   type InlineNode,
   type LintOptions,
   type PreparedLint,
+  type IncrementalLintSession,
 } from './engine.js'
 import { portableIncludePaths, type IncludePaths } from './include-paths.js'
 import { smartPunctuationText } from './inline-text.js'
@@ -63,6 +64,8 @@ export interface AnalyzeOptions {
    */
   includes?: IncludeOptions
   includedParseCache?: IncludeParseCache
+  /** A worker-owned lint session for this document and effective rule settings. */
+  incrementalLint?: (options: LintOptions) => IncrementalLintSession
 }
 
 export interface Analysis {
@@ -95,8 +98,14 @@ export function analyzeCarve(source: string, options: AnalyzeOptions = {}): Anal
   const preparedOptions: LintOptions = options.lint?.upgrade === true ? { ...engineOptions, upgrade: true } : engineOptions
   let doc: Document | null = null
   let prepared: PreparedLint | undefined
+  let incrementalDiagnostics: EngineDiagnostic[] | undefined
   try {
-    prepared = Object.keys(preparedOptions).length === 0 ? parsedSource(source) : prepareLint(source, preparedOptions)
+    const session = includeConfig === undefined ? options.incrementalLint?.(preparedOptions) : undefined
+    if (session !== undefined) {
+      const result = session.analyze(source)
+      prepared = result.prepared
+      incrementalDiagnostics = result.diagnostics
+    } else prepared = Object.keys(preparedOptions).length === 0 ? parsedSource(source) : prepareLint(source, preparedOptions)
     doc = prepared.document
   } catch (error) {
     // A bad lint option must not hide an otherwise valid document from the outline.
@@ -111,7 +120,7 @@ export function analyzeCarve(source: string, options: AnalyzeOptions = {}): Anal
   const includes = resolveIncludes(norm, options.includes ?? {})
   let lintDiagnostics: EngineDiagnostic[] = []
   try {
-    lintDiagnostics = prepared ? lint(prepared) : lintWithUpgrade(source, engineOptions, options.lint?.upgrade === true)
+    lintDiagnostics = incrementalDiagnostics ?? (prepared ? lint(prepared) : lintWithUpgrade(source, engineOptions, options.lint?.upgrade === true))
   } catch (error) {
     if (!(error instanceof CarveOptionError)) throw error
   }
