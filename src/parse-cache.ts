@@ -1,6 +1,6 @@
-import { parseWithDiagnostics } from './engine.js'
+import { prepareLint } from './engine.js'
 
-type Parsed = ReturnType<typeof parseWithDiagnostics>
+type Parsed = ReturnType<typeof prepareLint>
 
 /**
  * The 0.2 tree of `source` with its parse diagnostics, memoized for the last
@@ -18,7 +18,7 @@ export function parsedSource(source: string): Parsed {
     entries.unshift(hit!)
     return hit!.parsed
   }
-  const parsed = parseWithDiagnostics(source)
+  const parsed = prepareLint(source)
   entries.unshift({ source, parsed })
   if (entries.length > LIMIT) entries.length = LIMIT
   return parsed

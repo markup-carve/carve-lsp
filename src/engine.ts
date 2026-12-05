@@ -13,6 +13,7 @@ export {
   format,
   formatWithDiagnostics,
   lint,
+  prepareLint,
   fix,
   fixEdits,
   fixableRules,
@@ -41,6 +42,7 @@ export type {
   IncludeConfig,
   IncludeOptions,
   LintOptions,
+  PreparedLint,
   ParseOptions,
   RenderOptions,
 } from '@markup-carve/carve'

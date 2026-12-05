@@ -2,6 +2,7 @@ import { DiagnosticSeverity, type Diagnostic } from 'vscode-languageserver-types
 import { walkNodes } from './ast-walk.js'
 import { ownStartLine, tableRows } from './tree.js'
 import { resolvedDocument } from './parse-cache.js'
+import type { Document } from './engine.js'
 
 /**
  * The draft #1344 table check the engine lint does not run: a positional
@@ -9,10 +10,10 @@ import { resolvedDocument } from './parse-cache.js'
  * arity, width totals and overlap come from the engine. Tables are read from
  * the AST, so fenced, commented and quoted text is handled as the parser reads it.
  */
-export function tableDiagnostics(source: string): Diagnostic[] {
+export function tableDiagnostics(source: string, parsed?: Document): Diagnostic[] {
   let document: unknown
   try {
-    document = resolvedDocument(source)
+    document = parsed ?? resolvedDocument(source)
   } catch {
     return []
   }
