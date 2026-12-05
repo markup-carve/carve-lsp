@@ -74,6 +74,8 @@ export interface HeadingSection {
   endLine: number
 }
 
+export interface HeadingSite { heading: Heading; ancestors: AstNode[] }
+
 /**
  * Each heading's section, in source order: from the heading down to the line
  * before the next heading of the same or shallower level, never past the end
@@ -83,8 +85,8 @@ export interface HeadingSection {
  * container opens, and attribute lines above the terminator (which belong to
  * it) are left out.
  */
-export function headingSections(doc: Document, lines: readonly string[]): HeadingSection[] {
-  const found: Array<{ heading: Heading; ancestors: AstNode[] }> = []
+export function headingSections(doc: Document, lines: readonly string[], sites?: readonly HeadingSite[]): HeadingSection[] {
+  const found: HeadingSite[] = sites ? [...sites] : []
   const collect = (root: unknown, outer: AstNode[]): void => {
     walkNodes(root, (node, ancestors) => {
       if (node.type === 'heading' && node.pos?.startLine !== undefined) {
@@ -93,9 +95,15 @@ export function headingSections(doc: Document, lines: readonly string[]): Headin
       return !INLINE_HOSTS.has(node.type!)
     })
   }
-  collect(doc.children, [])
+  if (!sites) collect(doc.children, [])
   for (const [label, body] of footnoteEntries(doc)) {
-    collect(body, [{ type: 'footnote_definition', pos: footnotePos(doc, label) }])
+    const footnote = doc.children.find((node) => node.type === 'footnote' && node.key === label)
+    const synthetic: AstNode = { type: 'footnote_definition', pos: footnotePos(doc, label) }
+    if (!sites) collect(body, [synthetic])
+    else for (const site of sites) {
+      const at = footnote ? site.ancestors.findIndex((ancestor) => Object.is(ancestor, footnote)) : -1
+      if (at >= 0) found.push({ heading: site.heading, ancestors: [synthetic, ...site.ancestors.slice(at + 1)] })
+    }
   }
   found.sort((a, b) => a.heading.pos!.startLine - b.heading.pos!.startLine)
 

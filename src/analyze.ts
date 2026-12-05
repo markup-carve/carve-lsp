@@ -41,8 +41,9 @@ import type { IncludeParseCache } from './include-cache.js'
 import { tableDiagnostics } from './table-diagnostics.js'
 import { colonFenceStructure } from './colon-fences.js'
 import { astOffsetToIndex, codepointOffsetToIndex, sourceLines } from './position.js'
-import { walkNodes } from './ast-walk.js'
-import { headingSections } from './folding.js'
+import { walkNodes, type AstNode } from './ast-walk.js'
+import { headingSections, type HeadingSite } from './folding.js'
+import { collectAnalysisTree } from './analysis-tree.js'
 import { parsedSource, resolvedDocument } from './parse-cache.js'
 import { captionInlines, isFigure, ownStartLine } from './tree.js'
 
@@ -157,10 +158,11 @@ export function analyzeCarve(source: string, options: AnalyzeOptions = {}): Anal
     diagnostics.push(diagnostic)
   }
 
-  diagnostics.push(...tableDiagnostics(source, doc ?? undefined))
+  const tree = doc && prepared ? collectAnalysisTree(source, doc, prepared) : undefined
+  diagnostics.push(...(tree?.tables ?? tableDiagnostics(source, doc ?? undefined)))
   // Source intent has disappeared from the AST once a near closer becomes a
   // child div, so this structural source pass complements the engine lint.
-  for (const fenceDiagnostic of colonFenceStructure(source, prepared).diagnostics) {
+  for (const fenceDiagnostic of (tree?.fences ?? colonFenceStructure(source, prepared)).diagnostics) {
     const duplicate = diagnostics.some((diagnostic) =>
       diagnostic.code === fenceDiagnostic.code &&
       diagnostic.range.start.line === fenceDiagnostic.range.start.line &&
@@ -199,7 +201,7 @@ export function analyzeCarve(source: string, options: AnalyzeOptions = {}): Anal
 
   return {
     diagnostics: configuredDiagnostics(diagnostics, options.lint?.severities),
-    symbols: doc ? documentSymbols(doc, source) : tolerantHeadingSymbols(source),
+    symbols: doc ? documentSymbols(doc, source, tree?.outline, tree?.headings) : tolerantHeadingSymbols(source),
     dependencies: includes.dependencies,
     includedSymbols: includedSymbols(includes.documents, options.includedParseCache, paths),
   }
@@ -429,7 +431,7 @@ function safeChildName(file: string, includes: IncludeOptions | undefined, paths
   return /^(?:[a-z]:[\\/]|[\\/])/i.test(relative) ? paths.basename(relative) : relative
 }
 
-function documentSymbols(doc: Document, source: string): DocumentSymbol[] {
+function documentSymbols(doc: Document, source: string, outline?: readonly AstNode[], headings?: readonly HeadingSite[]): DocumentSymbol[] {
   const lines = sourceLines(source)
   const stack: Array<{ level: number; symbol: DocumentSymbol }> = []
   const roots: DocumentSymbol[] = []
@@ -446,8 +448,8 @@ function documentSymbols(doc: Document, source: string): DocumentSymbol[] {
     }
   }
 
-  const sections = new Map(headingSections(doc, lines).map((section) => [section.heading, section.endLine]))
-  for (const entry of walkOutline(doc)) {
+  const sections = new Map(headingSections(doc, lines, headings).map((section) => [section.heading, section.endLine]))
+  for (const entry of outline ? outline.map((node) => node as OutlineEntry) : walkOutline(doc)) {
     if (entry.type === 'figure_group') {
       // A composite figure is a structural landmark: one figure holding
       // ordered panels (PART 9 §4c). It takes NO level, so it never pops the

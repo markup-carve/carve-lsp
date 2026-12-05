@@ -1,6 +1,7 @@
 import { DiagnosticSeverity, DocumentHighlightKind, InlayHintKind, type Diagnostic, type DocumentHighlight, type Hover, type InlayHint, type Position, type Range } from 'vscode-languageserver-types'
 import { astColumnToCharacter, astOffsetToIndex } from './position.js'
 import { parsedSource } from './parse-cache.js'
+import { walkNodes, type AstNode } from './ast-walk.js'
 import type { PreparedLint } from './engine.js'
 
 interface UnclosedContainer { kind: string; line: number; column: number; startOffset: number; endOffset: number; fenceWidth: number }
@@ -24,42 +25,59 @@ const OPAQUE_TYPES = new Set(['code_block', 'raw_block', 'comment'])
 const FENCE_KIND_LABELS: Record<string, string> = { hard_break_block: 'hard-break block' }
 
 export function colonFenceStructure(source: string, prepared?: PreparedLint): { openers: FenceSite[]; pairs: FencePair[]; diagnostics: Diagnostic[] } {
-  const lines = source.replace(/\r\n?/g, '\n').split('\n')
   const parsed = prepared ?? parsedSource(source)
-  const document = parsed.document
+  const collector = new ColonFenceCollector(source, parsed)
+  walkNodes(parsed.document.children, (node, ancestors) => collector.visit(node, ancestors))
+  return collector.finish()
+}
+
+/** Gather fence sites while another analysis pass visits the same AST nodes. */
+export class ColonFenceCollector {
+  private readonly lines: string[]
+  private readonly unclosedKeys: Set<string>
+  private readonly openers = new Map<number, FenceSite>()
+  private readonly opaque: Array<readonly [number, number]> = []
+  private readonly sites = new WeakMap<AstNode, FenceSite>()
+  readonly diagnostics: Diagnostic[] = []
+
+  constructor(source: string, parsed: PreparedLint) {
+    this.lines = source.replace(/\r\n?/g, '\n').split('\n')
   const unclosed = parsed.diagnostics.flatMap((entry) => entry.code === 'unclosed-container-fence' && entry.range
     ? [unclosedSite(source, entry.range.startOffset)]
     : [])
-  const key = (line: number, column: number, width: number) => `${line}:${column}:${width}`
-  // Keys use UTF-16 columns, the unit every FenceSite range carries.
-  const unclosedKeys = new Set(unclosed.map((site) => key(site.line, astColumnToCharacter(lines[site.line - 1] ?? '', site.column) + 1, site.fenceWidth)))
-  const openers = new Map<number, FenceSite>()
-  const opaque: Array<readonly [number, number]> = []
-  const diagnostics: Diagnostic[] = []
-  const walk = (value: unknown, parent: FenceSite | null): void => {
-    if (Array.isArray(value)) { for (const child of value) walk(child, parent); return }
-    if (!value || typeof value !== 'object') return
-    const node = value as Record<string, unknown>
-    if (OPAQUE_TYPES.has(String(node.type ?? ''))) { const span = lineSpan(node); if (span) opaque.push(span) }
-    const site = astFenceSite(node, lines)
-    const nextParent = site ?? parent
+    this.unclosedKeys = new Set(unclosed.map((site) => fenceKey(site.line, astColumnToCharacter(this.lines[site.line - 1] ?? '', site.column) + 1, site.fenceWidth)))
+  }
+
+  visit(node: AstNode, ancestors: readonly AstNode[]): void {
+    if (OPAQUE_TYPES.has(String(node.type ?? ''))) { const span = lineSpan(node); if (span) this.opaque.push(span) }
+    const site = astFenceSite(node, this.lines)
     if (site) {
       // A parent is walked before its children, so the innermost site on a line wins.
-      openers.set(site.range.start.line, site)
-      const siteKey = key(site.range.start.line + 1, site.range.start.character + 1, site.width)
-      const run = lineRun(lines[site.range.start.line] ?? '', site.range.start.character)
-      if (unclosedKeys.has(siteKey) && run?.bare && parent && site.width !== parent.width) {
-        diagnostics.push({ severity: DiagnosticSeverity.Warning, source: 'carve', code: 'colon-fence-length-mismatch', range: site.range,
+      this.openers.set(site.range.start.line, site)
+      this.sites.set(node, site)
+      let parent: FenceSite | undefined
+      for (let index = ancestors.length - 1; index >= 0; index--) {
+        parent = this.sites.get(ancestors[index]!)
+        if (parent) break
+      }
+      const siteKey = fenceKey(site.range.start.line + 1, site.range.start.character + 1, site.width)
+      const run = lineRun(this.lines[site.range.start.line] ?? '', site.range.start.character)
+      if (this.unclosedKeys.has(siteKey) && run?.bare && parent && site.width !== parent.width) {
+        this.diagnostics.push({ severity: DiagnosticSeverity.Warning, source: 'carve', code: 'colon-fence-length-mismatch', range: site.range,
           message: `Bare ${site.width}-colon fence does not close the innermost ${parent.width}-colon ${parent.kind} opened at ${parent.range.start.line + 1}:${parent.range.start.character + 1}; it currently opens a nested container.`,
           data: { authoredWidth: site.width, expectedWidth: parent.width, openerLine: parent.range.start.line + 1, openerColumn: parent.range.start.character + 1, outcome: 'nested container' } })
       }
     }
-    for (const [name, child] of Object.entries(node)) if (name !== 'pos' && name !== 'attrs') walk(child, nextParent)
   }
-  // The whole document, not just `children`: footnote bodies hang off
-  // `footnoteDefs`, and a colon fence inside one is a container like any other.
-  walk(document, null)
-  return { openers: [...openers.values()].sort((a, b) => a.range.start.line - b.range.start.line), pairs: pairFences(lines, openers, opaque, unclosedKeys), diagnostics }
+
+  finish(): { openers: FenceSite[]; pairs: FencePair[]; diagnostics: Diagnostic[] } {
+    return { openers: [...this.openers.values()].sort((a, b) => a.range.start.line - b.range.start.line),
+      pairs: pairFences(this.lines, this.openers, this.opaque, this.unclosedKeys), diagnostics: this.diagnostics }
+  }
+}
+
+function fenceKey(line: number, column: number, width: number): string {
+  return `${line}:${column}:${width}`
 }
 
 /** Every colon-fence opener the server recognizes, closed or not. */
