@@ -355,7 +355,7 @@ export function resolveIncludes(source: string, options: IncludeOptions = {}): I
     // parse error itself is already published by the caller.
     return inert
   }
-  const tree = parsed.document
+  const tree = parsed.tree
 
   // A target is recorded at the RESOLVER seam, before the engine decides
   // whether it becomes part of the document (a cycle, a spent budget, a
