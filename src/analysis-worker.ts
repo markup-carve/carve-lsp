@@ -1,8 +1,9 @@
 // Worker entry: runs analyses off the server's event loop, one at a time, in
 // the order the AnalysisRunner posts them.
 import { parentPort } from 'node:worker_threads'
-import { newAnalysisCaches, runAnalysisJob } from './analysis-job.js'
+import { newAnalysisCaches, runAnalysisJob, type AnalysisJob } from './analysis-job.js'
 import { diffAnalysis } from './analysis-delta.js'
+import { expandAnalysisJob } from './analysis-transport.js'
 import type { Analysis } from './analyze.js'
 import type { WorkerRequest, WorkerResponse } from './analysis-runner.js'
 
@@ -23,23 +24,30 @@ parentPort?.on('message', (message: WorkerRequest) => {
   let response: WorkerResponse
   try {
     const old = previous.get(message.job.uri)
-    if (message.delta && (old === undefined || message.job.edit === undefined ||
-      old.version !== message.job.edit.fromVersion || message.job.version !== message.job.edit.toVersion ||
-      message.job.edit.start < 0 || message.job.edit.start > message.job.edit.end ||
-      message.job.edit.end > old.source.length)) {
+    let job: AnalysisJob | undefined
+    if (message.delta) {
+      if (old === undefined || old.version !== message.job.edit.fromVersion) {
+        parentPort!.postMessage({ id: message.id, retry: true } satisfies WorkerResponse)
+        return
+      }
+      job = expandAnalysisJob(message.job, old.source)
+    } else job = message.job
+    if (job === undefined) {
       parentPort!.postMessage({ id: message.id, retry: true } satisfies WorkerResponse)
       return
     }
-    const source = message.delta ? old!.source.slice(0, message.job.edit!.start) + message.job.edit!.text +
-      old!.source.slice(message.job.edit!.end) : message.job.source
-    const analysis = runAnalysisJob({ ...message.job, source }, caches)
-    if (message.job.version !== undefined) {
-      previous.delete(message.job.uri)
-      previous.set(message.job.uri, { source, version: message.job.version, analysis })
-      if (previous.size > 64) previous.delete(previous.keys().next().value!)
+    const analysis = runAnalysisJob(job, caches)
+    if (job.version !== undefined) {
+      previous.delete(job.uri)
+      previous.set(job.uri, { source: job.source, version: job.version, analysis })
+      if (previous.size > 64) {
+        const oldest = previous.keys().next().value
+        if (oldest !== undefined) previous.delete(oldest)
+      }
     }
     const delta = message.delta && old !== undefined ? diffAnalysis(old.analysis, analysis) : undefined
-    response = delta === undefined ? { id: message.id, analysis } : { id: message.id, delta, baseVersion: old!.version }
+    response = delta === undefined || old === undefined ? { id: message.id, analysis }
+      : { id: message.id, delta, baseVersion: old.version }
   } catch (error) {
     response = { id: message.id, error: error instanceof Error ? (error.stack ?? error.message) : String(error) }
   }

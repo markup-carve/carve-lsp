@@ -3,11 +3,12 @@ import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import type { Analysis } from './analyze.js'
 import { applyAnalysisDelta, type AnalysisDelta } from './analysis-delta.js'
+import { compactAnalysisJob, type DeltaAnalysisJob } from './analysis-transport.js'
 import { newAnalysisCaches, runAnalysisJob, type AnalysisJob } from './analysis-job.js'
 
 export type WorkerRequest =
   | { type: 'analyze'; id: number; job: AnalysisJob; delta: false }
-  | { type: 'analyze'; id: number; job: Omit<AnalysisJob, 'source'>; delta: true }
+  | { type: 'analyze'; id: number; job: DeltaAnalysisJob; delta: true }
   | { type: 'invalidate'; path: string }
 
 export type WorkerResponse =
@@ -114,13 +115,13 @@ export class AnalysisRunner {
     const id = this.#nextId++
     this.#inFlight = { id, pending }
     if (this.#worker) {
-      const { source, ...rest } = pending.job
       const prior = this.#workerResults.get(pending.job.uri)
       const edit = pending.job.edit
       const incremental = prior !== undefined && edit !== undefined && pending.job.version === edit.toVersion &&
         prior.version === edit.fromVersion
-      this.#worker.postMessage(incremental
-        ? { type: 'analyze', id, job: rest, delta: true } satisfies WorkerRequest
+      const compact = incremental ? compactAnalysisJob(pending.job) : undefined
+      this.#worker.postMessage(compact !== undefined
+        ? { type: 'analyze', id, job: compact, delta: true } satisfies WorkerRequest
         : { type: 'analyze', id, job: pending.job, delta: false } satisfies WorkerRequest)
       return
     }
@@ -154,7 +155,10 @@ export class AnalysisRunner {
       if (this.#worker !== undefined && version !== undefined) {
         this.#workerResults.delete(inFlight.pending.job.uri)
         this.#workerResults.set(inFlight.pending.job.uri, { version, analysis: response.analysis })
-        if (this.#workerResults.size > 64) this.#workerResults.delete(this.#workerResults.keys().next().value!)
+        if (this.#workerResults.size > 64) {
+          const oldest = this.#workerResults.keys().next().value
+          if (oldest !== undefined) this.#workerResults.delete(oldest)
+        }
       }
       inFlight.pending.resolve(response.analysis)
     }

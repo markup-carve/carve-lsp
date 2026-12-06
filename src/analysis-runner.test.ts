@@ -75,6 +75,11 @@ test('versioned edit jobs keep worker results identical to fresh analysis', asyn
       startPosition: { line: 0, character: 0 }, endPosition: { line: 0, character: 0 } }
     const retried = await runner.analyze({ ...job(uri, source), version: 21, edit: invalidEdit })
     assert.deepEqual(retried, JSON.parse(JSON.stringify(runAnalysisJob(job(uri, source), newAnalysisCaches()))))
+    source = source.replace('# One', '# Three')
+    const inaccurate = { fromVersion: 21, toVersion: 22, start: 2, end: 3, text: 'T',
+      startPosition: { line: 0, character: 2 }, endPosition: { line: 0, character: 3 } }
+    const corrected = await runner.analyze({ ...job(uri, source), version: 22, edit: inaccurate })
+    assert.deepEqual(corrected, JSON.parse(JSON.stringify(runAnalysisJob(job(uri, source), newAnalysisCaches()))))
   } finally {
     runner.dispose()
   }
