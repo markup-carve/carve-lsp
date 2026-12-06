@@ -44,7 +44,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@markup-carve/carve": "github:markup-carve/carve-js#397c59bf4752601218bcd45bdd6b9e7238198d60",
+    "@markup-carve/carve": "github:markup-carve/carve-js#067c2edd13710763678b60546a6e6c8b2ec0fb44",
     "@shikijs/core": "^4.6.0",
     "@shikijs/engine-javascript": "^4.6.0",
     "vscode-languageserver": "^9.0.1",
