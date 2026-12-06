@@ -22,7 +22,3 @@ carve-lsp --stdio
 - [Guide](docs/guide.md)
 - [Documentation index](docs/README.md)
 - [Contributing and development](docs/development.md)
-
-## License
-
-[MIT](LICENSE).
