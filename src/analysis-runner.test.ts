@@ -85,6 +85,33 @@ test('versioned edit jobs keep worker results identical to fresh analysis', asyn
   }
 })
 
+test('large edits send exact unchanged and changed result deltas', async () => {
+  const runner = new AnalysisRunner({ workerUrl })
+  const uri = 'file:///large-delta.crv'
+  let source = bigDocument(70_000)
+  const paragraphStart = source.indexOf('Paragraph') + 1
+  try {
+    await runner.analyze({ ...job(uri, source), version: 1 })
+    for (let version = 2; version <= 4; version++) {
+      const start = version < 4 ? paragraphStart : source.indexOf('Section')
+      const startPosition = version < 4 ? { line: 2, character: 1 } : { line: 0, character: 3 }
+      const edit = { fromVersion: version - 1, toVersion: version, start, end: start, text: 'x',
+        startPosition, endPosition: startPosition }
+      source = `${source.slice(0, start)}x${source.slice(start)}`
+      const actual = await runner.analyze({ ...job(uri, source), version, edit })
+      const fresh = runAnalysisJob(job(uri, source), newAnalysisCaches())
+      assert.deepEqual(actual, JSON.parse(JSON.stringify(fresh)), `version ${version}`)
+    }
+    source = source.replace('Section', 'Heading')
+    const inaccurate = { fromVersion: 4, toVersion: 5, start: 3, end: 4, text: 'X',
+      startPosition: { line: 0, character: 3 }, endPosition: { line: 0, character: 4 } }
+    const retried = await runner.analyze({ ...job(uri, source), version: 5, edit: inaccurate })
+    assert.deepEqual(retried, JSON.parse(JSON.stringify(runAnalysisJob(job(uri, source), newAnalysisCaches()))))
+  } finally {
+    runner.dispose()
+  }
+})
+
 test('a queued job is replaced by a newer one for the same document', async () => {
   const runner = new AnalysisRunner({ workerUrl })
   try {

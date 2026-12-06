@@ -14,6 +14,16 @@ export interface AnalysisDelta {
   includedSymbols: ArrayPatch<Analysis['includedSymbols'][number]>
 }
 
+/** An unchanged analysis needs only four array lengths on the wire. */
+export function identicalAnalysisDelta(analysis: Analysis): AnalysisDelta {
+  return {
+    diagnostics: { prefix: analysis.diagnostics.length, removed: 0, inserted: [] },
+    symbols: { prefix: analysis.symbols.length, removed: 0, inserted: [] },
+    dependencies: { prefix: analysis.dependencies.length, removed: 0, inserted: [] },
+    includedSymbols: { prefix: analysis.includedSymbols.length, removed: 0, inserted: [] },
+  }
+}
+
 function patchArray<T>(before: readonly T[], after: readonly T[]): ArrayPatch<T> {
   let prefix = 0
   while (prefix < before.length && prefix < after.length && isDeepStrictEqual(before[prefix], after[prefix])) prefix++

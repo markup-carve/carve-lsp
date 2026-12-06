@@ -15,11 +15,11 @@ test('delta jobs verify the exact source and reuse matching open-buffer content'
     includeGate: { settings: DEFAULT_INCLUDE_SETTINGS, workspaceTrusted: true, workspaceRoots: ['/'],
       openDocuments: [{ path: '/doc.crv', version: 2, source }, { path: '/other.crv', version: 4, source: '# Other\n' }] },
   }
-  const compact = compactAnalysisJob(job)
+  const compact = compactAnalysisJob(job, before)
   assert.ok(compact)
   const first = compact.includeGate.openDocuments[0]
   assert.ok(first)
   assert.equal('source' in first, false)
   assert.deepEqual(expandAnalysisJob(compact, before), job)
-  assert.equal(expandAnalysisJob(compact, 'X Old\n'), undefined)
+  assert.equal(compactAnalysisJob(job, 'X Old\n'), undefined)
 })

@@ -45,7 +45,7 @@ export interface AnalysisRunnerOptions {
 export class AnalysisRunner {
   readonly #queue = new Map<string, Pending>()
   readonly #caches = newAnalysisCaches()
-  readonly #workerResults = new Map<string, { version: number; analysis: Analysis }>()
+  readonly #workerResults = new Map<string, { version: number; source: string; analysis: Analysis }>()
   readonly #onFallback: ((reason: string) => void) | undefined
   #worker: Worker | undefined
   #inFlight: { id: number; pending: Pending } | undefined
@@ -115,11 +115,15 @@ export class AnalysisRunner {
     const id = this.#nextId++
     this.#inFlight = { id, pending }
     if (this.#worker) {
+      if (pending.job.source.length < 64 * 1024) {
+        this.#worker.postMessage({ type: 'analyze', id, job: pending.job, delta: false } satisfies WorkerRequest)
+        return
+      }
       const prior = this.#workerResults.get(pending.job.uri)
       const edit = pending.job.edit
-      const incremental = prior !== undefined && edit !== undefined && pending.job.version === edit.toVersion &&
-        prior.version === edit.fromVersion
-      const compact = incremental ? compactAnalysisJob(pending.job) : undefined
+      const incremental = pending.job.source.length >= 64 * 1024 && prior !== undefined && edit !== undefined &&
+        pending.job.version === edit.toVersion && prior.version === edit.fromVersion
+      const compact = incremental ? compactAnalysisJob(pending.job, prior.source) : undefined
       this.#worker.postMessage(compact !== undefined
         ? { type: 'analyze', id, job: compact, delta: true } satisfies WorkerRequest
         : { type: 'analyze', id, job: pending.job, delta: false } satisfies WorkerRequest)
@@ -152,9 +156,10 @@ export class AnalysisRunner {
     this.#inFlight = undefined
     if ('analysis' in response) {
       const version = inFlight.pending.job.version
-      if (this.#worker !== undefined && version !== undefined) {
+      if (this.#worker !== undefined && version !== undefined && inFlight.pending.job.source.length >= 64 * 1024) {
         this.#workerResults.delete(inFlight.pending.job.uri)
-        this.#workerResults.set(inFlight.pending.job.uri, { version, analysis: response.analysis })
+        this.#workerResults.set(inFlight.pending.job.uri, { version, source: inFlight.pending.job.source,
+          analysis: response.analysis })
         if (this.#workerResults.size > 64) {
           const oldest = this.#workerResults.keys().next().value
           if (oldest !== undefined) this.#workerResults.delete(oldest)
