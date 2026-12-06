@@ -2,14 +2,18 @@ import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import type { Analysis } from './analyze.js'
+import { applyAnalysisDelta, type AnalysisDelta } from './analysis-delta.js'
 import { newAnalysisCaches, runAnalysisJob, type AnalysisJob } from './analysis-job.js'
 
 export type WorkerRequest =
-  | { type: 'analyze'; id: number; job: AnalysisJob }
+  | { type: 'analyze'; id: number; job: AnalysisJob; delta: false }
+  | { type: 'analyze'; id: number; job: Omit<AnalysisJob, 'source'>; delta: true }
   | { type: 'invalidate'; path: string }
 
 export type WorkerResponse =
   | { id: number; analysis: Analysis }
+  | { id: number; delta: AnalysisDelta; baseVersion: number }
+  | { id: number; retry: true }
   | { id: number; error: string }
 
 /** A queued analysis replaced by a newer job for the same document before it started. */
@@ -40,6 +44,7 @@ export interface AnalysisRunnerOptions {
 export class AnalysisRunner {
   readonly #queue = new Map<string, Pending>()
   readonly #caches = newAnalysisCaches()
+  readonly #workerResults = new Map<string, { version: number; analysis: Analysis }>()
   readonly #onFallback: ((reason: string) => void) | undefined
   #worker: Worker | undefined
   #inFlight: { id: number; pending: Pending } | undefined
@@ -86,6 +91,7 @@ export class AnalysisRunner {
     this.#caches.ranges.clear()
     this.#caches.bytes.clear()
     this.#caches.versions.clear()
+    this.#workerResults.clear()
     this.#worker?.postMessage({ type: 'invalidate', path } satisfies WorkerRequest)
   }
 
@@ -108,7 +114,14 @@ export class AnalysisRunner {
     const id = this.#nextId++
     this.#inFlight = { id, pending }
     if (this.#worker) {
-      this.#worker.postMessage({ type: 'analyze', id, job: pending.job } satisfies WorkerRequest)
+      const { source, ...rest } = pending.job
+      const prior = this.#workerResults.get(pending.job.uri)
+      const edit = pending.job.edit
+      const incremental = prior !== undefined && edit !== undefined && pending.job.version === edit.toVersion &&
+        prior.version === edit.fromVersion
+      this.#worker.postMessage(incremental
+        ? { type: 'analyze', id, job: rest, delta: true } satisfies WorkerRequest
+        : { type: 'analyze', id, job: pending.job, delta: false } satisfies WorkerRequest)
       return
     }
     setImmediate(() => {
@@ -123,8 +136,28 @@ export class AnalysisRunner {
   #settle(response: WorkerResponse): void {
     const inFlight = this.#inFlight
     if (inFlight?.id !== response.id) return
+    if ('retry' in response) {
+      this.#worker?.postMessage({ type: 'analyze', id: response.id, job: inFlight.pending.job, delta: false } satisfies WorkerRequest)
+      return
+    }
+    if ('delta' in response) {
+      const prior = this.#workerResults.get(inFlight.pending.job.uri)
+      if (prior?.version !== response.baseVersion) {
+        this.#worker?.postMessage({ type: 'analyze', id: response.id, job: inFlight.pending.job, delta: false } satisfies WorkerRequest)
+        return
+      }
+      response = { id: response.id, analysis: applyAnalysisDelta(prior.analysis, response.delta) }
+    }
     this.#inFlight = undefined
-    if ('analysis' in response) inFlight.pending.resolve(response.analysis)
+    if ('analysis' in response) {
+      const version = inFlight.pending.job.version
+      if (this.#worker !== undefined && version !== undefined) {
+        this.#workerResults.delete(inFlight.pending.job.uri)
+        this.#workerResults.set(inFlight.pending.job.uri, { version, analysis: response.analysis })
+        if (this.#workerResults.size > 64) this.#workerResults.delete(this.#workerResults.keys().next().value!)
+      }
+      inFlight.pending.resolve(response.analysis)
+    }
     else inFlight.pending.reject(new Error(response.error))
     this.#pump()
   }
@@ -132,6 +165,7 @@ export class AnalysisRunner {
   #fail(worker: Worker, reason: string): void {
     if (this.#worker !== worker) return
     this.#worker = undefined
+    this.#workerResults.clear()
     this.#onFallback?.(reason)
     // The job the worker died on runs again inline, ahead of anything queued.
     const inFlight = this.#inFlight

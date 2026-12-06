@@ -55,6 +55,31 @@ test('the worker reports what an inline analysis reports', async () => {
   }
 })
 
+test('versioned edit jobs keep worker results identical to fresh analysis', async () => {
+  const runner = new AnalysisRunner({ workerUrl })
+  const uri = 'file:///versioned.crv'
+  let source = '# One\n\nA plain line.\n\n# Two\n\nA <span> tag.\n'
+  try {
+    await runner.analyze({ ...job(uri, source), version: 1 })
+    for (let version = 2; version <= 20; version++) {
+      const start = source.indexOf('A plain') + 1
+      const edit = { fromVersion: version - 1, toVersion: version, start, end: start, text: 'x',
+        startPosition: { line: 2, character: 1 }, endPosition: { line: 2, character: 1 } }
+      source = `${source.slice(0, start)}x${source.slice(start)}`
+      const actual = await runner.analyze({ ...job(uri, source), version, edit })
+      const expected = runAnalysisJob(job(uri, source), newAnalysisCaches())
+      assert.deepEqual(actual, JSON.parse(JSON.stringify(expected)), `version ${version}`)
+    }
+    source += 'z'
+    const invalidEdit = { fromVersion: 20, toVersion: 21, start: 0, end: 1_000_000, text: 'z',
+      startPosition: { line: 0, character: 0 }, endPosition: { line: 0, character: 0 } }
+    const retried = await runner.analyze({ ...job(uri, source), version: 21, edit: invalidEdit })
+    assert.deepEqual(retried, JSON.parse(JSON.stringify(runAnalysisJob(job(uri, source), newAnalysisCaches()))))
+  } finally {
+    runner.dispose()
+  }
+})
+
 test('a queued job is replaced by a newer one for the same document', async () => {
   const runner = new AnalysisRunner({ workerUrl })
   try {
