@@ -1,5 +1,9 @@
 # carve-lsp
 
+[![CI](https://img.shields.io/github/actions/workflow/status/markup-carve/carve-lsp/ci.yml?branch=main&label=CI)](https://github.com/markup-carve/carve-lsp/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/@markup-carve/carve-lsp)](https://www.npmjs.com/package/@markup-carve/carve-lsp)
+[![License](https://img.shields.io/github/license/markup-carve/carve-lsp)](LICENSE)
+
 Language server for Carve 0.2 documents. It uses the Carve 0.2 JavaScript engine (`@markup-carve/carve`) to provide diagnostics, navigation, completion, and formatting. The [guide](docs/guide.md#carve-02) lists what changed from 0.1. See the [Carve documentation](https://markup-carve.github.io/carve/).
 
 Editor support includes diagnostics, completion, navigation, rename, formatting, and quick fixes.
