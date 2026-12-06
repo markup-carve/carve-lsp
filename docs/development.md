@@ -51,7 +51,7 @@ The scope-to-token mapping is `tokenTypeOf` in `src/semantic.ts`.
 
 ## Diagnostics benchmark
 
-`tools/bench-analysis.mjs` measures diagnostics on large documents. It reports the median and p95 of one `analyzeCarve` run, then drives the built server over stdio with a typing burst from a pulling client. For the burst it reports how long after the last keystroke the final pull is answered, and the longest the server's event loop stayed blocked.
+`tools/bench-analysis.mjs` measures diagnostics on large documents. It reports the median and p95 of one `analyzeCarve` run, then drives the built server over stdio with a typing burst from a pulling client. The 300 ms latency target starts at the end of the fixed 120 ms diagnostic debounce. The benchmark reports the time from that deadline to the final pull response as the gate, plus the time from the last keystroke to the response for context. It also reports the longest observed event-loop block; the event-loop target is 50 ms.
 
 ```bash
 git submodule update --init tests/spec

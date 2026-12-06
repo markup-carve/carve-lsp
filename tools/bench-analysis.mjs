@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Diagnostics cost on large documents (markup-carve/carve-lsp#670): how long
-// one analysis takes, how long a pulling client waits after a typing burst,
+// one analysis takes, how long a pulling client waits after the debounce,
 // and how long the server's event loop stays blocked meanwhile.
 //
 // Usage: npm run build && node tools/bench-analysis.mjs [--seed <dir or .crv files>...]
@@ -21,6 +21,7 @@ const distAt = process.argv.indexOf('--dist')
 const dist = path.resolve(distAt === -1 ? path.join(root, 'dist') : process.argv[distAt + 1])
 const { analyzeCarve } = await import(pathToFileURL(path.join(dist, 'analyze.js')).href)
 const { LspStdioClient } = await import(pathToFileURL(path.join(dist, 'lsp-stdio-client.js')).href)
+const { DEFAULT_DIAGNOSTIC_DELAY_MS } = await import(pathToFileURL(path.join(dist, 'diagnostic-scheduler.js')).href)
 
 const args = process.argv.slice(2)
 const option = (name, fallback) => {
@@ -113,7 +114,9 @@ async function benchServer(text) {
     let pullId
     let answered = 0
     let lastAnswer = 0
+    let lastKeystroke = 0
     for (let version = 2; version <= keystrokes + 1; version++) {
+      lastKeystroke = performance.now()
       client.notify('textDocument/didChange', {
         textDocument: { uri, version },
         contentChanges: [{ range: { start: { line: 10, character: 0 }, end: { line: 10, character: 0 } }, text: 'x' }],
@@ -124,11 +127,16 @@ async function benchServer(text) {
         .then(() => { answered++; lastAnswer = performance.now() }, () => {})
       await new Promise((resolve) => setTimeout(resolve, 40))
     }
-    const typed = performance.now()
     await pull
     probing = false
     await probe
-    return { afterLastKeystroke: lastAnswer - typed, pullsAnswered: answered, longestBlock }
+    const afterLastKeystroke = lastAnswer - lastKeystroke
+    return {
+      afterDebounce: afterLastKeystroke - DEFAULT_DIAGNOSTIC_DELAY_MS,
+      afterLastKeystroke,
+      pullsAnswered: answered,
+      longestBlock,
+    }
   } finally {
     await client.stop()
   }
@@ -144,9 +152,10 @@ for (const kb of sizes) {
     rows.push(row)
     if (!json) {
       console.log(`${kb} KB, ${row.ids} ids: analyzeCarve median ${analysis.median.toFixed(0)} ms, p95 ${analysis.p95.toFixed(0)} ms, ${analysis.diagnostics} diagnostics; `
-        + `burst of ${keystrokes}: last pull ${server.afterLastKeystroke.toFixed(0)} ms after the last keystroke, `
+        + `burst of ${keystrokes}: last pull ${server.afterDebounce.toFixed(0)} ms after the debounce, `
+        + `${server.afterLastKeystroke.toFixed(0)} ms after the last keystroke, `
         + `${server.pullsAnswered} answered, longest event-loop block ${server.longestBlock.toFixed(0)} ms`)
     }
   }
 }
-if (json) console.log(JSON.stringify({ seedFiles: seedFiles.map((file) => path.relative(root, file)), samples, keystrokes, rows }, null, 2))
+if (json) console.log(JSON.stringify({ seedFiles: seedFiles.map((file) => path.relative(root, file)), samples, keystrokes, debounceMs: DEFAULT_DIAGNOSTIC_DELAY_MS, rows }, null, 2))
