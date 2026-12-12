@@ -75,7 +75,7 @@ export async function planUpgrade(source: string): Promise<UpgradePlan> {
   const edits = !result.changed
     ? []
     : result.edits
-      ? result.edits.map((edit) => TextEdit.replace(Range.create(at(edit.range.startOffset), at(edit.range.endOffset)), edit.text))
+      ? result.edits.map((edit) => TextEdit.replace(Range.create(at(edit.startOffset), at(edit.endOffset)), edit.replacement))
       : [TextEdit.replace(Range.create(positionAt(source, 0), positionAt(source, source.length)), result.output)]
   return {
     edits,

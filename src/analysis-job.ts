@@ -2,7 +2,7 @@ import { analyzeCarve, type Analysis, type AnalyzeOptions } from './analyze.js'
 import { IncludeParseCache, IncludeSourceCache } from './include-cache.js'
 import { includeOptionsFor, previewIncludeOptionsFor, type IncludeSettings } from './include-settings.js'
 import type { IncludeOptions } from './includes.js'
-import { IncrementalLintSession, type LintOptions } from './engine.js'
+import { createIncrementalLintSession, type IncrementalLintSession, type LintOptions } from './engine.js'
 import { FindingRangeCache } from './finding-ranges.js'
 import { activateByteIndex, ByteOffsetIndex, type AnalysisTextEdit } from './position.js'
 
@@ -105,7 +105,7 @@ function lintSession(caches: AnalysisCaches['lint'], uri: string, options: LintO
     caches.set(uri, existing)
     return existing.session
   }
-  const entry = { settings, session: new IncrementalLintSession(options) }
+  const entry = { settings, session: createIncrementalLintSession(options) }
   caches.set(uri, entry)
   if (caches.size > MAX_LINT_SESSIONS) {
     const oldest = caches.keys().next().value

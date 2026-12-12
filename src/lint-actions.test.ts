@@ -68,13 +68,16 @@ function applyFirst(source: string, title?: string): string | undefined {
   return lines.join('\n')
 }
 
-// 0.2 C2-B-059: the `+` continuation marker is gone; a `+` line is text and
-// `deprecated-continuation-marker` replaces the 0.1 refusal codes, with no escape to offer.
-test('a 0.2 plus line is text and gets no escape action', () => {
-  for (const source of ['[^n]: a\n+\n', '- a\n+\n- b\n', '- a\n+\n\n- b\n']) {
+// C2-B-059 and C2-B-240: a plus without a following attachable block is
+// refused; a plus that attaches the next block is no longer a deprecated marker.
+test('a refused plus line gets no escape action', () => {
+  for (const source of ['[^n]: a\n+\n', '- a\n+\n\n- b\n']) {
     assert.ok(analyzeCarve(source, UPGRADE).diagnostics.some((d) => d.code === 'deprecated-continuation-marker'), source)
     assert.equal(applyFirst(source, 'Escape the +'), undefined, source)
   }
+  const attached = '- a\n+\n- b\n'
+  assert.ok(analyzeCarve(attached, UPGRADE).diagnostics.some((d) => d.code === 'plus-attach'))
+  assert.equal(applyFirst(attached, 'Escape the +'), undefined)
 })
 
 test('rewrites a deprecated alignment prefix in the braced spelling (carve#5091 D3)', () => {

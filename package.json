@@ -1,6 +1,6 @@
 {
   "name": "@markup-carve/carve-lsp",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "description": "Language server for Carve markup documents",
   "license": "MIT",
@@ -44,7 +44,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@markup-carve/carve": "github:markup-carve/carve-js#067c2edd13710763678b60546a6e6c8b2ec0fb44",
+    "@markup-carve/carve": "github:markup-carve/carve-js#aec95fdc1edab4398e3c19a58909691befd2f04e",
     "@shikijs/core": "^4.6.0",
     "@shikijs/engine-javascript": "^4.6.0",
     "vscode-languageserver": "^9.0.1",

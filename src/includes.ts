@@ -297,7 +297,7 @@ export function v2IncludeConfig(options: IncludeOptions, seam?: Seam): IncludeCo
       refuse(seam, key, { id, denial: result.denial })
       if (result.watch !== undefined) seam?.watch.set(id, result.watch)
       const outside = result.denial === 'outside-root' || result.denial === 'absolute-denied' || result.denial === 'remote-not-allowed'
-      return { error: outside ? 'outside_root' : result.denial === 'not-a-file' ? 'unreadable' : 'not_found' }
+      return { error: outside ? 'outside-root' : result.denial === 'not-a-file' ? 'unreadable' : 'not-found' }
     }
     // A LONE carriage return is a line break to a client and to nothing else
     // here; substituting it is one code unit for one, so the byte budget still
