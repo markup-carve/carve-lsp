@@ -248,16 +248,21 @@ function scanExtensionCitations(tokens: IndexedToken[], uri: string, model: Retu
     const definition = node.type === 'definition_term' && ancestors.at(-1)?.type === 'definition_list'
       && directive?.type === 'directive' && (directive.kind === 'references' || directive.kind === 'bibliography')
     if (!use && !definition) return
+    if (definition) {
+      const siblings = ancestors.at(-1)?.children
+      if (!Array.isArray(siblings) || !siblings.slice(siblings.indexOf(node) + 1).some((item) => item.type === 'definition_description')) return
+    }
     const children = Array.isArray(node.children) ? node.children : []
-    const first = children.length === 1 ? children[0] as CitationTextNode : null
-    const text = first?.type === 'span' && first.children?.length === 1
-      ? first.children[0] : first
-    if (text?.type !== 'text' || typeof text.value !== 'string'
-      || text.pos?.startOffset === undefined || text.pos.endOffset === undefined) return
-    const start = astOffsetToIndex(model.text, text.pos.startOffset)
-    const end = astOffsetToIndex(model.text, text.pos.endOffset)
+    const first = children[0] as CitationTextNode | undefined
+    const content = definition && children.length === 1 && first?.type === 'span' ? first.children ?? [] : children as CitationTextNode[]
+    const startOffset = content[0]?.pos?.startOffset
+    const endOffset = content.at(-1)?.pos?.endOffset
+    if (startOffset === undefined || endOffset === undefined) return
+    const start = astOffsetToIndex(model.text, startOffset)
+    const end = astOffsetToIndex(model.text, endOffset)
+    const value = content.map(citationPlainText).join('')
     const authored = use ? model.text.slice(start, end).split(';') : [model.text.slice(start, end)]
-    const keys = use ? text.value.split(';') : [text.value]
+    const keys = use ? value.split(';') : [value]
     if (authored.length !== keys.length) return
     let offset = 0
     for (let part = 0; part < keys.length; part += 1) {
@@ -278,6 +283,10 @@ interface CitationTextNode {
   value?: string
   pos?: { startOffset?: number; endOffset?: number }
   children?: CitationTextNode[]
+}
+
+function citationPlainText(node: CitationTextNode): string {
+  return node.children?.map(citationPlainText).join('') ?? node.value ?? ''
 }
 
 function push(
@@ -348,7 +357,7 @@ function isValidName(kind: IndexedKind, value: string): boolean {
   if (kind === 'heading' || kind === 'caption') return /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(value)
   // A snippet name is ASCII only (C2-B-236).
   if (kind === 'snippet') return /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(value)
-  if (kind === 'citation') return !/\s/.test(value)
+  if (kind === 'citation') return value === value.trim() && !value.includes(';')
   if (kind === 'linkref') return !/^[@^]/.test(value)
   return true
 }

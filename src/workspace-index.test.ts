@@ -145,3 +145,25 @@ test('a nested definition list is outside the bibliography entries', () => {
   const source = '::: references\n::: note\n:: fake\n: Nested.\n:::\n:::\n'
   assert.deepEqual(scanDocument('file:///cites.crv', source).filter((token) => token.kind === 'citation'), [])
 })
+
+test('formatted citation keys and keys without descriptions follow extension entry rules', () => {
+  const uri = 'file:///formatted.crv'
+  const source = 'See :cite[*doe*; orphan].\n\n::: references\n:: *doe*\n: Entry.\n:: orphan\n:::\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  assert.equal(index.definitions('citation', 'doe')[0]?.range.start.line, 3)
+  assert.equal(index.definitions('citation', 'orphan').length, 0)
+  assert.deepEqual(index.rename(uri, { line: 0, character: 12 }, 'ray')?.changes?.[uri], [
+    { range: { start: { line: 0, character: 10 }, end: { line: 0, character: 15 } }, newText: 'ray' },
+    { range: { start: { line: 3, character: 3 }, end: { line: 3, character: 8 } }, newText: 'ray' },
+  ])
+})
+
+test('citation rename admits internal spaces but refuses a new separator', () => {
+  const uri = 'file:///names.crv'
+  const source = 'See :cite[John Doe].\n\n::: bibliography\n:: John Doe\n: Entry.\n:::\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  assert.equal(index.rename(uri, { line: 0, character: 12 }, 'Jane Roe')?.changes?.[uri]?.length, 2)
+  assert.equal(index.rename(uri, { line: 0, character: 12 }, 'Jane;Roe'), null)
+})
