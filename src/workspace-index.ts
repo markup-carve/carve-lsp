@@ -301,9 +301,30 @@ function addCitationTokens(
     const key = keys[part]!.trim()
     if (!key) continue
     const at = from + raw.search(/\S/)
-    const range = { start: model.positionAt(at), end: model.positionAt(from + raw.trimEnd().length) }
+    const authoredEnd = from + raw.trimEnd().length
+    const sourceRange = citationCodeRange(at, authoredEnd, content, model)
+    const range = { start: model.positionAt(sourceRange.start), end: model.positionAt(sourceRange.end) }
     tokens.push({ kind: 'citation', key, uri, range, declaration: role === 'definition' })
   }
+}
+
+/** A key wholly inside code keeps its enclosing delimiters when renamed. */
+function citationCodeRange(
+  start: number, end: number, nodes: CitationTextNode[], model: ReturnType<typeof referenceModel>,
+): { start: number; end: number } {
+  for (const node of nodes) {
+    if (CODELIKE_CITATION.has(node.type ?? '') && node.pos?.startOffset !== undefined && node.pos.endOffset !== undefined && node.value) {
+      const outerStart = astOffsetToIndex(model.text, node.pos.startOffset)
+      const outerEnd = astOffsetToIndex(model.text, node.pos.endOffset)
+      if (start >= outerStart && end <= outerEnd) {
+        const inner = model.text.slice(outerStart, outerEnd).indexOf(node.value)
+        if (inner >= 0) return { start: Math.max(start, outerStart + inner), end: Math.min(end, outerStart + inner + node.value.length) }
+      }
+    }
+    const nested = citationCodeRange(start, end, node.children ?? [], model)
+    if (nested.start !== start || nested.end !== end) return nested
+  }
+  return { start, end }
 }
 
 function citationBounds(content: CitationTextNode[], model: ReturnType<typeof referenceModel>): { start: number; end: number } | null {
@@ -357,10 +378,13 @@ function citationSeparators(nodes: CitationTextNode[], model: ReturnType<typeof 
   const separators: number[] = []
   const visit = (node: CitationTextNode): void => {
     if (CITATION_SILENT.has(node.type ?? '') || (node.type === 'inline_extension' && node.name === 'index')) return
-    if (CITATION_SEPARATOR_LEAVES.has(node.type ?? '') && node.pos?.startOffset !== undefined && node.pos.endOffset !== undefined) {
+    if ((CITATION_SEPARATOR_LEAVES.has(node.type ?? '') || node.type === 'image')
+      && node.pos?.startOffset !== undefined && node.pos.endOffset !== undefined) {
       const start = astOffsetToIndex(model.text, node.pos.startOffset)
       const end = astOffsetToIndex(model.text, node.pos.endOffset)
-      for (const match of model.text.slice(start, end).matchAll(/;/g)) separators.push(start + match.index!)
+      const source = model.text.slice(start, end)
+      const visible = node.type === 'image' ? source.slice(0, source.indexOf(']') + 1) : source
+      for (const match of visible.matchAll(/;/g)) separators.push(start + match.index!)
       return
     }
     for (const child of node.children ?? []) visit(child)
@@ -369,7 +393,7 @@ function citationSeparators(nodes: CitationTextNode[], model: ReturnType<typeof 
   return separators
 }
 
-const CITATION_SEPARATOR_LEAVES = new Set(['text', 'code', 'math', 'literal_inline', 'autolink', 'image'])
+const CITATION_SEPARATOR_LEAVES = new Set(['text', 'code', 'math', 'literal_inline', 'autolink'])
 const CODELIKE_CITATION = new Set(['code', 'math', 'literal_inline'])
 
 function isLegacyCitation(source: string | undefined, range: Range): boolean {

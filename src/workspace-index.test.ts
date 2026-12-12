@@ -245,3 +245,25 @@ test('silent index entries do not become citation key text', () => {
   assert.equal(index.references('citation', 'foo').length, 1)
   assert.deepEqual(index.diagnostics('file:///index.crv'), [])
 })
+
+test('renaming one key inside code beside another key keeps both backticks', () => {
+  const uri = 'file:///code-mixed.crv'
+  const source = ':cite[`foo; bar`; baz]\n\n::: references\n:: foo\n: F.\n:: bar\n: B.\n:: baz\n: C.\n:::\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  assert.deepEqual(index.rename(uri, { line: 0, character: 8 }, 'new')?.changes?.[uri]?.[0], {
+    range: { start: { line: 0, character: 7 }, end: { line: 0, character: 10 } }, newText: 'new',
+  })
+  assert.deepEqual(index.rename(uri, { line: 0, character: 13 }, 'new')?.changes?.[uri]?.[0], {
+    range: { start: { line: 0, character: 12 }, end: { line: 0, character: 15 } }, newText: 'new',
+  })
+})
+
+test('an image destination semicolon does not split a visible citation key', () => {
+  const uri = 'file:///image.crv'
+  const source = ':cite[foo; ![bar](data:image/png;base64,xxx)]\n\n::: references\n:: foo\n: F.\n:: bar\n: B.\n:::\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  assert.equal(index.references('citation', 'foo').length, 1)
+  assert.equal(index.references('citation', 'bar').length, 1)
+})
