@@ -167,3 +167,28 @@ test('citation rename admits internal spaces but refuses a new separator', () =>
   assert.equal(index.rename(uri, { line: 0, character: 12 }, 'Jane Roe')?.changes?.[uri]?.length, 2)
   assert.equal(index.rename(uri, { line: 0, character: 12 }, 'Jane;Roe'), null)
 })
+
+test('mention keys are indexed without a second legacy citation token', () => {
+  const uri = 'file:///mentions.crv'
+  const source = 'See :cite[@doe].\n\n::: references\n:: @doe\n: Entry.\n:::\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  assert.deepEqual(index.tokens().filter((token) => token.kind === 'citation').map(({ key, declaration }) => [key, declaration]), [
+    ['@doe', false], ['@doe', true],
+  ])
+  assert.deepEqual(index.diagnostics(uri), [])
+})
+
+test('legacy citation rename cannot introduce spaces that split its usage key', () => {
+  const uri = 'file:///legacy.crv'
+  const index = new WorkspaceIndex()
+  index.update(uri, '[@doe]: Entry.\n\nSee [@doe].\n', 1)
+  assert.equal(index.rename(uri, { line: 2, character: 7 }, 'Jane Roe'), null)
+  assert.equal(index.rename(uri, { line: 2, character: 7 }, 'jane_roe')?.changes?.[uri]?.length, 2)
+})
+
+test('citation uses in bibliography descriptions are not active references', () => {
+  const source = '::: references\n:: doe\n: See :cite[missing].\n:::\n'
+  const tokens = scanDocument('file:///cites.crv', source).filter((token) => token.kind === 'citation')
+  assert.deepEqual(tokens.map(({ key, declaration }) => [key, declaration]), [['doe', true]])
+})

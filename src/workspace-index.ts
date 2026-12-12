@@ -185,10 +185,13 @@ export class WorkspaceIndex {
   rename(uri: string, position: Position, newName: string): WorkspaceEdit | null {
     const target = this.tokenAt(uri, position)
     if (target?.kind === 'snippet' && newName.startsWith('$')) newName = newName.slice(1)
-    if (!target || !isValidName(target.kind, newName)) return null
+    if (!target) return null
+    const matches = this.tokens().filter((token) => sameIdentity(token, target.kind, target.key, uri))
+    const legacyCitation = target.kind === 'citation' && matches.some((token) =>
+      isLegacyCitation(this.#documents.get(token.uri)?.source, token.range))
+    if (!isValidName(target.kind, newName, legacyCitation)) return null
     const edits = new Map<string, TextEdit[]>()
-    for (const token of this.tokens()) {
-      if (!sameIdentity(token, target.kind, target.key, uri)) continue
+    for (const token of matches) {
       const entries = edits.get(token.uri) ?? []
       entries.push(token.generated && token.declaration
         ? {
@@ -228,6 +231,7 @@ export function scanDocument(uri: string, source: string): IndexedToken[] {
     if (citationDef && !skip(lineText.indexOf('[@'))) push(tokens, uri, 'citation', citationDef[1]!, line, lineText.indexOf(citationDef[1]!), true)
     for (const group of lineText.matchAll(/\[([^[\]]*@[^^[\]]+)\]/g)) {
       if (citationDef && group.index === lineText.indexOf(`[@${citationDef[1]}]`)) continue
+      if (lineText.slice(0, group.index).endsWith(':cite')) continue
       for (const cite of group[1]!.matchAll(/@([\p{L}\p{N}_:.+-]+)/gu)) {
         const character = group.index! + 1 + cite.index! + 1
         if (!skip(character)) push(tokens, uri, 'citation', cite[1]!, line, character, false)
@@ -243,7 +247,9 @@ export function scanDocument(uri: string, source: string): IndexedToken[] {
 function scanExtensionCitations(tokens: IndexedToken[], uri: string, model: ReturnType<typeof referenceModel>): void {
   if (!model.doc) return
   walkNodes(model.doc, (node, ancestors) => {
-    const use = node.type === 'inline_extension' && node.name === 'cite'
+    const insideReferences = ancestors.some((parent) => parent.type === 'directive'
+      && (parent.kind === 'references' || parent.kind === 'bibliography'))
+    const use = node.type === 'inline_extension' && node.name === 'cite' && !insideReferences
     const directive = ancestors.at(-2)
     const definition = node.type === 'definition_term' && ancestors.at(-1)?.type === 'definition_list'
       && directive?.type === 'directive' && (directive.kind === 'references' || directive.kind === 'bibliography')
@@ -281,12 +287,21 @@ function scanExtensionCitations(tokens: IndexedToken[], uri: string, model: Retu
 interface CitationTextNode {
   type?: string
   value?: string
+  target?: string
+  name?: string
   pos?: { startOffset?: number; endOffset?: number }
   children?: CitationTextNode[]
 }
 
 function citationPlainText(node: CitationTextNode): string {
+  if (node.type === 'mention') return `@${node.target ?? ''}`
+  if (node.type === 'tag') return `#${node.name ?? ''}`
   return node.children?.map(citationPlainText).join('') ?? node.value ?? ''
+}
+
+function isLegacyCitation(source: string | undefined, range: Range): boolean {
+  const line = source?.split(/\r?\n/)[range.start.line] ?? ''
+  return line.slice(Math.max(0, range.start.character - 2), range.start.character) === '[@'
 }
 
 function push(
@@ -351,13 +366,13 @@ function symbolKind(kind: IndexedKind): SymbolKind {
   return SymbolKind.Variable
 }
 
-function isValidName(kind: IndexedKind, value: string): boolean {
+function isValidName(kind: IndexedKind, value: string, legacyCitation = false): boolean {
   if (value.length === 0 || /[\[\]\r\n]/.test(value)) return false
   // An id is written as `{#id}`, which admits only the lexical explicit_identifier.
   if (kind === 'heading' || kind === 'caption') return /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(value)
   // A snippet name is ASCII only (C2-B-236).
   if (kind === 'snippet') return /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(value)
-  if (kind === 'citation') return value === value.trim() && !value.includes(';')
+  if (kind === 'citation') return value === value.trim() && !value.includes(';') && (!legacyCitation || !/\s/.test(value))
   if (kind === 'linkref') return !/^[@^]/.test(value)
   return true
 }

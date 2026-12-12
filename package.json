@@ -40,7 +40,7 @@
     "bench:edits": "node tools/bench-edits.mjs",
     "build": "tsc",
     "prepare": "npm run build",
-    "test": "node --test dist/*.test.js",
+    "test": "node --test --test-concurrency=4 dist/*.test.js",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
