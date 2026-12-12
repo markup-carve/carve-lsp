@@ -244,23 +244,40 @@ function scanExtensionCitations(tokens: IndexedToken[], uri: string, model: Retu
   if (!model.doc) return
   walkNodes(model.doc, (node, ancestors) => {
     const use = node.type === 'inline_extension' && node.name === 'cite'
-    const definition = node.type === 'definition_term' && ancestors.some((parent) =>
-      parent.type === 'directive' && (parent.kind === 'references' || parent.kind === 'bibliography'))
+    const directive = ancestors.at(-2)
+    const definition = node.type === 'definition_term' && ancestors.at(-1)?.type === 'definition_list'
+      && directive?.type === 'directive' && (directive.kind === 'references' || directive.kind === 'bibliography')
     if (!use && !definition) return
     const children = Array.isArray(node.children) ? node.children : []
-    const text = children.length === 1 ? children[0] as { type?: string; value?: string; pos?: { startOffset?: number } } : null
-    if (text?.type !== 'text' || typeof text.value !== 'string' || text.pos?.startOffset === undefined) return
+    const first = children.length === 1 ? children[0] as CitationTextNode : null
+    const text = first?.type === 'span' && first.children?.length === 1
+      ? first.children[0] : first
+    if (text?.type !== 'text' || typeof text.value !== 'string'
+      || text.pos?.startOffset === undefined || text.pos.endOffset === undefined) return
     const start = astOffsetToIndex(model.text, text.pos.startOffset)
-    const spans = use ? [...text.value.matchAll(/[^;]+/g)].map((match) => ({ raw: match[0], offset: match.index }))
-      : [{ raw: text.value, offset: 0 }]
-    for (const { raw, offset } of spans) {
-      const key = raw.trim()
-      if (!key || /\s/.test(key)) continue
-      const at = start + offset + raw.indexOf(key)
+    const end = astOffsetToIndex(model.text, text.pos.endOffset)
+    const authored = use ? model.text.slice(start, end).split(';') : [model.text.slice(start, end)]
+    const keys = use ? text.value.split(';') : [text.value]
+    if (authored.length !== keys.length) return
+    let offset = 0
+    for (let part = 0; part < keys.length; part += 1) {
+      const raw = authored[part]!
+      const key = keys[part]!.trim()
+      if (!key) { offset += raw.length + 1; continue }
+      const at = start + offset + raw.search(/\S/)
       const position = model.positionAt(at)
-      push(tokens, uri, 'citation', key, position.line, position.character, definition)
+      const range = { start: position, end: model.positionAt(start + offset + raw.trimEnd().length) }
+      tokens.push({ kind: 'citation', key, uri, range, declaration: definition })
+      offset += raw.length + 1
     }
   })
+}
+
+interface CitationTextNode {
+  type?: string
+  value?: string
+  pos?: { startOffset?: number; endOffset?: number }
+  children?: CitationTextNode[]
 }
 
 function push(

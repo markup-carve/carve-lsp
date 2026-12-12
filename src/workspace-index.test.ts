@@ -126,3 +126,22 @@ test('citation keys in code and ordinary definition lists do not enter the index
   const keys = scanDocument('file:///cites.crv', source).filter((token) => token.kind === 'citation')
   assert.deepEqual(keys.map((token) => [token.key, token.declaration]), [['visible', false]])
 })
+
+test('citation keys with spaces, escapes and attributed terms keep authored rename ranges', () => {
+  const uri = 'file:///bibliography.crv'
+  const source = 'See :cite[a\\:b; John Doe].\n\n::: bibliography\n:: [a:b]{author="A"}\n: First.\n:: John Doe\n: Second.\n:::\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  assert.equal(index.definitions('citation', 'a:b')[0]?.range.start.line, 3)
+  assert.equal(index.definitions('citation', 'John Doe')[0]?.range.start.line, 5)
+  assert.deepEqual(index.rename(uri, { line: 0, character: 11 }, 'new')?.changes?.[uri], [
+    { range: { start: { line: 0, character: 10 }, end: { line: 0, character: 14 } }, newText: 'new' },
+    { range: { start: { line: 3, character: 4 }, end: { line: 3, character: 7 } }, newText: 'new' },
+  ])
+  assert.equal(index.references('citation', 'John Doe').length, 1)
+})
+
+test('a nested definition list is outside the bibliography entries', () => {
+  const source = '::: references\n::: note\n:: fake\n: Nested.\n:::\n:::\n'
+  assert.deepEqual(scanDocument('file:///cites.crv', source).filter((token) => token.kind === 'citation'), [])
+})
