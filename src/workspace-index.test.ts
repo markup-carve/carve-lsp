@@ -299,8 +299,19 @@ test('autolink citation edits leave both angle brackets around neighboring keys'
   const uri = 'file:///auto.crv'
   const index = new WorkspaceIndex()
   index.update(uri, ':cite[foo; <https://x;y>]\n', 1)
-  const first = index.rename(uri, { line: 0, character: 13 }, 'new')?.changes?.[uri]?.[0]
-  assert.deepEqual(first, { range: { start: { line: 0, character: 12 }, end: { line: 0, character: 21 } }, newText: 'new' })
-  const second = index.rename(uri, { line: 0, character: 22 }, 'new')?.changes?.[uri]?.[0]
-  assert.deepEqual(second, { range: { start: { line: 0, character: 22 }, end: { line: 0, character: 23 } }, newText: 'new' })
+  assert.equal(index.rename(uri, { line: 0, character: 13 }, 'new'), null)
+  assert.deepEqual(index.rename(uri, { line: 0, character: 22 }, 'new')?.changes?.[uri]?.[0], {
+    range: { start: { line: 0, character: 22 }, end: { line: 0, character: 23 } }, newText: 'new',
+  })
+  const first = index.rename(uri, { line: 0, character: 13 }, 'https://new')?.changes?.[uri]?.[0]
+  assert.deepEqual(first, { range: { start: { line: 0, character: 12 }, end: { line: 0, character: 21 } }, newText: 'https://new' })
+})
+
+test('citation rename reads back identically in prose and code contexts', () => {
+  const uri = 'file:///readback.crv'
+  const index = new WorkspaceIndex()
+  index.update(uri, ':cite[foo] and :cite[`foo`]\n\n::: references\n:: foo\n: Entry.\n:::\n', 1)
+  assert.equal(index.rename(uri, { line: 0, character: 7 }, 'a\\:b'), null)
+  assert.equal(index.rename(uri, { line: 0, character: 7 }, 'a --> b'), null)
+  assert.equal(index.rename(uri, { line: 0, character: 7 }, 'bar')?.changes?.[uri]?.length, 3)
 })
