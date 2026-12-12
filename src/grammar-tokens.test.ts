@@ -19,6 +19,15 @@ test('grammar tokens cover a line with UTF-16 offsets that stay inside it', () =
   assert.ok(tokens.some((token) => token.scopes.some((scope) => scope.startsWith('markup.heading'))))
 })
 
+test('operator tokens use complete 0.2.1 runs', () => {
+  const smart = (source: string) => grammarTokens(source)
+    .filter((token) => token.scopes.includes('constant.other.smart_typography.carve'))
+    .map((token) => source.slice(token.start, token.end))
+  assert.deepEqual(smart('a <===> b'), ['<===>'])
+  assert.deepEqual(smart('a <=> b !== c <====> d'), [])
+  assert.deepEqual(smart('a <= b'), ['<='])
+})
+
 test('a code body maps to no token, its fence to an operator', () => {
   assert.equal(tokenTypeOf(['source.carve', 'markup.fenced_code.block.carve', 'markup.raw.code.carve', 'meta.embedded.block.js']), null)
   assert.deepEqual(tokenTypeOf(['source.carve', 'markup.fenced_code.block.carve', 'punctuation.definition.fenced.carve']), { type: 'operator' })

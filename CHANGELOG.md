@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-12
+
+### Fixed
+
+- Synchronize token scopes with the final Carve 0.2.1 arrow and comparison grammar.
+
 ### Added
 
 - **Nest list item** and **Un-nest list item** refactor code actions on a list item line. They apply the same parser-checked edit as `carve.listIndent` and are offered only when that edit exists, so clients that cannot bind the command to Tab (Kate, Helix, Neovim, Emacs) reach it through their code action menu.
