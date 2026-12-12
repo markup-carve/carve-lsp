@@ -225,3 +225,23 @@ test('a legacy citation in a mixed document limits rename to legacy keys', () =>
   index.update(uri, source, 1)
   assert.equal(index.rename(uri, { line: 0, character: 27 }, 'Jane Roe'), null)
 })
+
+test('citation keys split inside code without editing its delimiters', () => {
+  const uri = 'file:///code.crv'
+  const source = ':cite[`foo; bar`]\n\n::: references\n:: foo\n: F.\n:: bar\n: B.\n:::\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  assert.deepEqual(index.references('citation', 'foo').map((item) => item.range.start.character), [7])
+  assert.deepEqual(index.references('citation', 'bar').map((item) => item.range.start.character), [12])
+  assert.deepEqual(index.rename(uri, { line: 0, character: 8 }, 'new')?.changes?.[uri]?.[0], {
+    range: { start: { line: 0, character: 7 }, end: { line: 0, character: 10 } }, newText: 'new',
+  })
+})
+
+test('silent index entries do not become citation key text', () => {
+  const source = ':cite[foo :index[bar]]\n\n::: references\n:: foo\n: Entry.\n:::\n'
+  const index = new WorkspaceIndex()
+  index.update('file:///index.crv', source, 1)
+  assert.equal(index.references('citation', 'foo').length, 1)
+  assert.deepEqual(index.diagnostics('file:///index.crv'), [])
+})

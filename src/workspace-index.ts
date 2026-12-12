@@ -10,7 +10,7 @@ import {
   type WorkspaceEdit,
 } from 'vscode-languageserver-types'
 import { inVerbatim, referenceModel } from './reference-sites.js'
-import { walkNodes } from './ast-walk.js'
+import { walkNodes, type AstNode } from './ast-walk.js'
 import { astOffsetToIndex } from './position.js'
 
 export type IndexedKind = 'heading' | 'caption' | 'footnote' | 'linkref' | 'citation' | 'snippet'
@@ -262,42 +262,62 @@ function citationExtensionSpans(model: ReturnType<typeof referenceModel>): Array
 function scanExtensionCitations(tokens: IndexedToken[], uri: string, model: ReturnType<typeof referenceModel>): void {
   if (!model.doc) return
   walkNodes(model.doc, (node, ancestors) => {
-    const insideReferences = ancestors.some((parent) => parent.type === 'directive'
-      && (parent.kind === 'references' || parent.kind === 'bibliography'))
-    const use = node.type === 'inline_extension' && node.name === 'cite' && !insideReferences
-    const directive = ancestors.at(-2)
-    const definition = node.type === 'definition_term' && ancestors.at(-1)?.type === 'definition_list'
-      && directive?.type === 'directive' && (directive.kind === 'references' || directive.kind === 'bibliography')
-    if (!use && !definition) return
-    if (definition) {
-      const siblings = ancestors.at(-1)?.children
-      if (!Array.isArray(siblings) || !siblings.slice(siblings.indexOf(node) + 1).some((item) => item.type === 'definition_description')) return
-    }
-    const children = Array.isArray(node.children) ? node.children : []
-    const first = children[0] as CitationTextNode | undefined
-    const content = definition && children.length === 1 && first?.type === 'span' ? first.children ?? [] : children as CitationTextNode[]
-    const startOffset = content[0]?.pos?.startOffset
-    const endOffset = content.at(-1)?.pos?.endOffset
-    if (startOffset === undefined || endOffset === undefined) return
-    const start = astOffsetToIndex(model.text, startOffset)
-    const end = astOffsetToIndex(model.text, endOffset)
-    const value = content.map(citationPlainText).join('')
-    const separators = use ? citationSeparators(content, model) : []
-    const boundaries = [start, ...separators.map((at) => at + 1), end + 1]
-    const keys = use ? value.split(';') : [value]
-    if (boundaries.length !== keys.length + 1) return
-    for (let part = 0; part < keys.length; part += 1) {
-      const from = boundaries[part]!
-      const to = part === keys.length - 1 ? end : boundaries[part + 1]! - 1
-      const raw = model.text.slice(from, to)
-      const key = keys[part]!.trim()
-      if (!key) continue
-      const at = from + raw.search(/\S/)
-      const position = model.positionAt(at)
-      const range = { start: position, end: model.positionAt(from + raw.trimEnd().length) }
-      tokens.push({ kind: 'citation', key, uri, range, declaration: definition })
-    }
+    const role = citationRole(node, ancestors)
+    if (role) addCitationTokens(tokens, uri, model, node, role)
   })
+}
+
+function citationRole(node: AstNode, ancestors: readonly AstNode[]): 'use' | 'definition' | null {
+  const insideReferences = ancestors.some((parent) => parent.type === 'directive'
+    && (parent.kind === 'references' || parent.kind === 'bibliography'))
+  if (node.type === 'inline_extension' && node.name === 'cite') return insideReferences ? null : 'use'
+  const directive = ancestors.at(-2)
+  if (node.type !== 'definition_term' || ancestors.at(-1)?.type !== 'definition_list'
+    || directive?.type !== 'directive' || (directive.kind !== 'references' && directive.kind !== 'bibliography')) return null
+  const siblings = ancestors.at(-1)?.children
+  return Array.isArray(siblings) && siblings.slice(siblings.indexOf(node) + 1).some((item) => item.type === 'definition_description')
+    ? 'definition' : null
+}
+
+function addCitationTokens(
+  tokens: IndexedToken[], uri: string, model: ReturnType<typeof referenceModel>,
+  node: AstNode, role: 'use' | 'definition',
+): void {
+  const children = Array.isArray(node.children) ? node.children as CitationTextNode[] : []
+  const first = children[0]
+  const content = children.length === 1 && first?.type === 'span' ? first.children ?? [] : children
+  const bounds = citationBounds(content, model)
+  if (!bounds) return
+  const { start, end } = bounds
+  const value = content.map(citationPlainText).join('')
+  const separators = role === 'use' ? citationSeparators(content, model) : []
+  const boundaries = [start, ...separators.map((at) => at + 1), end + 1]
+  const keys = role === 'use' ? value.split(';') : [value]
+  if (boundaries.length !== keys.length + 1) return
+  for (let part = 0; part < keys.length; part += 1) {
+    const from = boundaries[part]!
+    const to = part === keys.length - 1 ? end : boundaries[part + 1]! - 1
+    const raw = model.text.slice(from, to)
+    const key = keys[part]!.trim()
+    if (!key) continue
+    const at = from + raw.search(/\S/)
+    const range = { start: model.positionAt(at), end: model.positionAt(from + raw.trimEnd().length) }
+    tokens.push({ kind: 'citation', key, uri, range, declaration: role === 'definition' })
+  }
+}
+
+function citationBounds(content: CitationTextNode[], model: ReturnType<typeof referenceModel>): { start: number; end: number } | null {
+  const visible = content.filter((child) => citationPlainText(child) !== '')
+  const startOffset = visible[0]?.pos?.startOffset
+  const endOffset = visible.at(-1)?.pos?.endOffset
+  if (startOffset === undefined || endOffset === undefined) return null
+  let start = astOffsetToIndex(model.text, startOffset)
+  let end = astOffsetToIndex(model.text, endOffset)
+  if (visible.length === 1 && CODELIKE_CITATION.has(visible[0]!.type ?? '') && visible[0]!.value) {
+    const inner = model.text.slice(start, end).indexOf(visible[0]!.value!)
+    if (inner >= 0) { start += inner; end = start + visible[0]!.value!.length }
+  }
+  return { start, end }
 }
 
 interface CitationTextNode {
@@ -315,6 +335,8 @@ interface CitationTextNode {
 }
 
 function citationPlainText(node: CitationTextNode): string {
+  if (node.type === 'inline_extension' && node.name === 'index') return ''
+  if (CITATION_SILENT.has(node.type ?? '')) return ''
   if (node.type === 'mention') return `@${node.target ?? ''}`
   if (node.type === 'tag') return `#${node.name ?? ''}`
   if (node.type === 'smart_punctuation') return node.glyph ?? node.value ?? ''
@@ -326,10 +348,16 @@ function citationPlainText(node: CitationTextNode): string {
   return node.children?.map(citationPlainText).join('') ?? node.value ?? ''
 }
 
+const CITATION_SILENT = new Set([
+  'footnote_ref', 'inline_footnote', 'xref', 'symbol', 'raw_inline',
+  'critic_comment', 'comment', 'citation_group',
+])
+
 function citationSeparators(nodes: CitationTextNode[], model: ReturnType<typeof referenceModel>): number[] {
   const separators: number[] = []
   const visit = (node: CitationTextNode): void => {
-    if (node.type === 'text' && node.pos?.startOffset !== undefined && node.pos.endOffset !== undefined) {
+    if (CITATION_SILENT.has(node.type ?? '') || (node.type === 'inline_extension' && node.name === 'index')) return
+    if (CITATION_SEPARATOR_LEAVES.has(node.type ?? '') && node.pos?.startOffset !== undefined && node.pos.endOffset !== undefined) {
       const start = astOffsetToIndex(model.text, node.pos.startOffset)
       const end = astOffsetToIndex(model.text, node.pos.endOffset)
       for (const match of model.text.slice(start, end).matchAll(/;/g)) separators.push(start + match.index!)
@@ -340,6 +368,9 @@ function citationSeparators(nodes: CitationTextNode[], model: ReturnType<typeof 
   for (const node of nodes) visit(node)
   return separators
 }
+
+const CITATION_SEPARATOR_LEAVES = new Set(['text', 'code', 'math', 'literal_inline', 'autolink', 'image'])
+const CODELIKE_CITATION = new Set(['code', 'math', 'literal_inline'])
 
 function isLegacyCitation(source: string | undefined, range: Range): boolean {
   const line = source?.split(/\r?\n/)[range.start.line] ?? ''
