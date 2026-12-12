@@ -21,12 +21,19 @@ export interface Notification {
   params?: unknown
 }
 
+interface RpcError {
+  code: number
+  message: string
+}
+
 export class LspStdioClient {
   readonly #child: ChildProcessWithoutNullStreams
-  readonly #pending = new Map<number, (value: unknown) => void>()
+  readonly #pending = new Map<number, { resolve: (value: unknown) => void; reject: (reason: Error | RpcError) => void }>()
   readonly notifications: Notification[] = []
   #next = 1
   #buffer = Buffer.alloc(0)
+  #stderr = ''
+  #failure: Error | undefined
   /** Server-initiated request methods this client answers with an error, as a client that refuses them does. */
   readonly refuse = new Set<string>()
 
@@ -36,6 +43,14 @@ export class LspStdioClient {
       this.#buffer = Buffer.concat([this.#buffer, chunk])
       this.#drain()
     })
+    child.stderr.on('data', (chunk: Buffer) => {
+      this.#stderr = (this.#stderr + chunk.toString()).slice(-4096)
+    })
+    child.on('error', (error) => this.#fail(error))
+    child.on('close', (code, signal) => {
+      this.#fail(new Error(`LSP server closed (code ${code}, signal ${signal})${this.#stderr ? `: ${this.#stderr}` : ''}`))
+    })
+    child.stdin.on('error', (error) => this.#fail(error))
   }
 
   /** Spawn `server.js` next to this module, optionally from a given directory. */
@@ -49,9 +64,17 @@ export class LspStdioClient {
   }
 
   request(method: string, params: unknown): Promise<unknown> {
+    if (this.#failure) return Promise.reject(this.#failure)
     const id = this.#next++
-    this.#send({ jsonrpc: '2.0', id, method, params })
-    return new Promise((resolve) => this.#pending.set(id, resolve))
+    return new Promise((resolve, reject) => {
+      this.#pending.set(id, { resolve, reject })
+      try {
+        this.#send({ jsonrpc: '2.0', id, method, params })
+      } catch (error) {
+        this.#pending.delete(id)
+        reject(error)
+      }
+    })
   }
 
   /** The id the next `request` will carry, for a test that cancels it. */
@@ -82,8 +105,16 @@ export class LspStdioClient {
   }
 
   #send(message: unknown): void {
+    if (this.#failure) throw this.#failure
     const body = JSON.stringify(message)
     this.#child.stdin.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`)
+  }
+
+  #fail(error: Error): void {
+    if (this.#failure) return
+    this.#failure = error
+    for (const pending of this.#pending.values()) pending.reject(error)
+    this.#pending.clear()
   }
 
   #drain(): void {
@@ -97,7 +128,7 @@ export class LspStdioClient {
       const message = JSON.parse(this.#buffer.subarray(headerEnd + 4, end).toString()) as {
         id?: number
         result?: unknown
-        error?: unknown
+        error?: RpcError
         method?: string
         params?: unknown
       }
@@ -114,10 +145,11 @@ export class LspStdioClient {
         continue
       }
       if (message.id === undefined) continue
-      const resolve = this.#pending.get(message.id)
-      if (!resolve) continue
+      const pending = this.#pending.get(message.id)
+      if (!pending) continue
       this.#pending.delete(message.id)
-      resolve(message.error ? Promise.reject(message.error) : message.result)
+      if (message.error) pending.reject(message.error)
+      else pending.resolve(message.result)
     }
   }
 }
