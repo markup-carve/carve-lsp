@@ -10,6 +10,9 @@ import {
   type WorkspaceEdit,
 } from 'vscode-languageserver-types'
 import { inVerbatim, referenceModel } from './reference-sites.js'
+import { walkNodes, type AstNode } from './ast-walk.js'
+import { astOffsetToIndex } from './position.js'
+import { type InlineNode } from './engine.js'
 
 export type IndexedKind = 'heading' | 'caption' | 'footnote' | 'linkref' | 'citation' | 'snippet'
 
@@ -24,6 +27,8 @@ export interface IndexedToken {
   /** Text before a generated heading's `#`, i.e. its container prefix. */
   prefix?: string
   label?: string
+  /** Source decorations inside this key cannot be preserved by one replacement edit. */
+  unsafeRename?: boolean
 }
 
 interface IndexedDocument {
@@ -123,6 +128,12 @@ export class WorkspaceIndex {
     return candidates[0] ?? null
   }
 
+  canRename(uri: string, position: Position): boolean {
+    const target = this.tokenAt(uri, position)
+    return !!target && !this.tokens().some((token) =>
+      token.unsafeRename && sameIdentity(token, target.kind, target.key, uri))
+  }
+
   /** `from` scopes the file-local namespaces (footnotes, link references) to one document. */
   definitions(kind: IndexedKind, key: string, from?: string): IndexedToken[] {
     return this.tokens().filter((token) => token.declaration && sameIdentity(token, kind, key, from))
@@ -183,10 +194,14 @@ export class WorkspaceIndex {
   rename(uri: string, position: Position, newName: string): WorkspaceEdit | null {
     const target = this.tokenAt(uri, position)
     if (target?.kind === 'snippet' && newName.startsWith('$')) newName = newName.slice(1)
-    if (!target || !isValidName(target.kind, newName)) return null
+    if (!target) return null
+    const matches = this.tokens().filter((token) => sameIdentity(token, target.kind, target.key, uri))
+    if (matches.some((token) => token.unsafeRename)) return null
+    const legacyCitation = target.kind === 'citation' && matches.some((token) =>
+      isLegacyCitation(this.#documents.get(token.uri)?.source, token.range))
+    if (!isValidName(target.kind, newName, legacyCitation)) return null
     const edits = new Map<string, TextEdit[]>()
-    for (const token of this.tokens()) {
-      if (!sameIdentity(token, target.kind, target.key, uri)) continue
+    for (const token of matches) {
       const entries = edits.get(token.uri) ?? []
       entries.push(token.generated && token.declaration
         ? {
@@ -196,8 +211,47 @@ export class WorkspaceIndex {
         : { range: token.range, newText: newName })
       edits.set(token.uri, entries)
     }
+    if (target.kind === 'citation' && !citationRenamePreservesKeys(this.#documents, edits, target.key, newName)) return null
     return { changes: Object.fromEntries(edits) }
   }
+}
+
+/** A citation edit is offered only when the reparsed key inventory is exactly the intended one. */
+function citationRenamePreservesKeys(
+  documents: Map<string, IndexedDocument>, edits: Map<string, TextEdit[]>, oldKey: string, newKey: string,
+): boolean {
+  for (const [uri, changes] of edits) {
+    const source = documents.get(uri)?.source.replace(/\r\n?/g, '\n')
+    if (source === undefined) return false
+    const expected = citationCounts(uri, source)
+    changeCount(expected, oldKey, -changes.length)
+    changeCount(expected, newKey, changes.length)
+    const actual = citationCounts(uri, applyCitationEdits(source, changes))
+    if (expected.size !== actual.size || [...expected].some(([key, count]) => actual.get(key) !== count)) return false
+  }
+  return true
+}
+
+function citationCounts(uri: string, source: string): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const token of scanDocument(uri, source)) if (token.kind === 'citation') changeCount(counts, token.key, 1)
+  return counts
+}
+
+function changeCount(counts: Map<string, number>, key: string, delta: number): void {
+  const count = (counts.get(key) ?? 0) + delta
+  if (count === 0) counts.delete(key)
+  else counts.set(key, count)
+}
+
+function applyCitationEdits(source: string, changes: TextEdit[]): string {
+  const starts = [0]
+  for (let at = 0; at < source.length; at += 1) if (source[at] === '\n') starts.push(at + 1)
+  const at = (position: Position): number => starts[position.line]! + position.character
+  const ordered = changes.map((edit) => ({ edit, start: at(edit.range.start), end: at(edit.range.end) }))
+    .sort((a, b) => b.start - a.start)
+  for (const { edit, start, end } of ordered) source = source.slice(0, start) + edit.newText + source.slice(end)
+  return source
 }
 
 export function scanDocument(uri: string, source: string): IndexedToken[] {
@@ -214,9 +268,10 @@ export function scanDocument(uri: string, source: string): IndexedToken[] {
     if (site.kind === 'snippet' && site.declaration) token.label = `$${site.key}`
     tokens.push(token)
   }
-  // Citations are an extension the core parser does not build, so they are
-  // read from the text outside verbatim content.
+  // Keep the older bracketed citation forms available for existing documents.
   const { lines } = model
+  const extensionSpans = citationExtensionSpans(model)
+  let spanAt = 0
   let offset = 0
   for (let line = 0; line < lines.length; line += 1) {
     const lineText = lines[line]!
@@ -227,14 +282,210 @@ export function scanDocument(uri: string, source: string): IndexedToken[] {
     if (citationDef && !skip(lineText.indexOf('[@'))) push(tokens, uri, 'citation', citationDef[1]!, line, lineText.indexOf(citationDef[1]!), true)
     for (const group of lineText.matchAll(/\[([^[\]]*@[^^[\]]+)\]/g)) {
       if (citationDef && group.index === lineText.indexOf(`[@${citationDef[1]}]`)) continue
+      const groupStart = lineStart + group.index!
+      while (extensionSpans[spanAt] && extensionSpans[spanAt]!.end <= groupStart) spanAt += 1
+      if (extensionSpans[spanAt] && extensionSpans[spanAt]!.start <= groupStart) continue
       for (const cite of group[1]!.matchAll(/@([\p{L}\p{N}_:.+-]+)/gu)) {
         const character = group.index! + 1 + cite.index! + 1
         if (!skip(character)) push(tokens, uri, 'citation', cite[1]!, line, character, false)
       }
     }
   }
+  scanExtensionCitations(tokens, uri, model)
   tokens.sort((a, b) => a.range.start.line - b.range.start.line || a.range.start.character - b.range.start.character)
   return dedupe(tokens)
+}
+
+function citationExtensionSpans(model: ReturnType<typeof referenceModel>): Array<{ start: number; end: number }> {
+  const spans: Array<{ start: number; end: number }> = []
+  if (!model.doc) return spans
+  walkNodes(model.doc, (node) => {
+    if (node.type !== 'inline_extension' || node.name !== 'cite'
+      || node.pos?.startOffset === undefined || node.pos.endOffset === undefined) return
+    spans.push({ start: astOffsetToIndex(model.text, node.pos.startOffset), end: astOffsetToIndex(model.text, node.pos.endOffset) })
+  })
+  return spans.sort((a, b) => a.start - b.start)
+}
+
+/** Index the parsed 0.2 extension and its named definition lists by authored key spans. */
+function scanExtensionCitations(tokens: IndexedToken[], uri: string, model: ReturnType<typeof referenceModel>): void {
+  if (!model.doc) return
+  walkNodes(model.doc, (node, ancestors) => {
+    const role = citationRole(node, ancestors)
+    if (role) addCitationTokens(tokens, uri, model, node, role)
+  })
+}
+
+function citationRole(node: AstNode, ancestors: readonly AstNode[]): 'use' | 'definition' | null {
+  const insideReferences = ancestors.some((parent) => parent.type === 'directive'
+    && (parent.kind === 'references' || parent.kind === 'bibliography'))
+  if (node.type === 'inline_extension' && node.name === 'cite') return insideReferences ? null : 'use'
+  const directive = ancestors.at(-2)
+  if (node.type !== 'definition_term' || ancestors.at(-1)?.type !== 'definition_list'
+    || directive?.type !== 'directive' || (directive.kind !== 'references' && directive.kind !== 'bibliography')) return null
+  const siblings = ancestors.at(-1)?.children
+  return Array.isArray(siblings) && siblings.slice(siblings.indexOf(node) + 1).some((item) => item.type === 'definition_description')
+    ? 'definition' : null
+}
+
+function addCitationTokens(
+  tokens: IndexedToken[], uri: string, model: ReturnType<typeof referenceModel>,
+  node: AstNode, role: 'use' | 'definition',
+): void {
+  const children = Array.isArray(node.children) ? node.children as CitationTextNode[] : []
+  const content = citationContent(children)
+  const bounds = citationBounds(content, model)
+  if (!bounds) return
+  const { start, end } = bounds
+  const value = content.map(citationPlainText).join('')
+  const separators = role === 'use' ? citationSeparators(content, model) : []
+  const boundaries = [start, ...separators.map((at) => at + 1), end + 1]
+  const keys = role === 'use' ? value.split(';') : [value]
+  if (boundaries.length !== keys.length + 1) return
+  for (let part = 0; part < keys.length; part += 1) {
+    const from = boundaries[part]!
+    const to = part === keys.length - 1 ? end : boundaries[part + 1]! - 1
+    const raw = model.text.slice(from, to)
+    const key = keys[part]!.trim()
+    if (!key) continue
+    const at = from + raw.search(/\S/)
+    const authoredEnd = from + raw.trimEnd().length
+    const sourceRange = citationCodeRange(at, authoredEnd, content, model)
+    const range = { start: model.positionAt(sourceRange.start), end: model.positionAt(sourceRange.end) }
+    const unsafeRename = citationKeyUnsafe(content, from, authoredEnd, model)
+    tokens.push({ kind: 'citation', key, uri, range, declaration: role === 'definition', ...(unsafeRename ? { unsafeRename: true } : {}) })
+  }
+}
+
+function citationContent(children: CitationTextNode[]): CitationTextNode[] {
+  let content = children
+  while (content.length === 1 && content[0]?.children?.length) {
+    const inner = content[0].children
+    if (citationPlainText(content[0]) !== inner.map(citationPlainText).join('')) break
+    content = inner
+  }
+  return content
+}
+
+function citationKeyUnsafe(
+  nodes: CitationTextNode[], start: number, end: number, model: ReturnType<typeof referenceModel>,
+): boolean {
+  for (const node of nodes) {
+    const from = node.pos?.startOffset === undefined ? -1 : astOffsetToIndex(model.text, node.pos.startOffset)
+    const to = node.pos?.endOffset === undefined ? -1 : astOffsetToIndex(model.text, node.pos.endOffset)
+    if (from < end && to > start && UNSAFE_CITATION_MARKUP.has(node.type ?? '')) return true
+    if (citationKeyUnsafe(node.children ?? [], start, end, model)) return true
+  }
+  return false
+}
+
+/** A key wholly inside code keeps its enclosing delimiters when renamed. */
+function citationCodeRange(
+  start: number, end: number, nodes: CitationTextNode[], model: ReturnType<typeof referenceModel>,
+): { start: number; end: number } {
+  for (const node of nodes) {
+    const value = citationInnerValue(node)
+    if (value && node.pos?.startOffset !== undefined && node.pos.endOffset !== undefined) {
+      const outerStart = astOffsetToIndex(model.text, node.pos.startOffset)
+      const outerEnd = astOffsetToIndex(model.text, node.pos.endOffset)
+      if (start >= outerStart && end <= outerEnd) {
+        const inner = model.text.slice(outerStart, outerEnd).indexOf(value)
+        if (inner >= 0) return { start: Math.max(start, outerStart + inner), end: Math.min(end, outerStart + inner + value.length) }
+      }
+    }
+    const nested = citationCodeRange(start, end, node.children ?? [], model)
+    if (nested.start !== start || nested.end !== end) return nested
+  }
+  return { start, end }
+}
+
+function citationInnerValue(node: CitationTextNode): string | null {
+  if (CODELIKE_CITATION.has(node.type ?? '')) return node.value ?? null
+  return node.type === 'autolink' ? node.text ?? node.href ?? null : null
+}
+
+function citationBounds(content: CitationTextNode[], model: ReturnType<typeof referenceModel>): { start: number; end: number } | null {
+  const visible = content.filter((child) => citationPlainText(child) !== '')
+  const startOffset = visible[0]?.pos?.startOffset
+  const endOffset = visible.at(-1)?.pos?.endOffset
+  if (startOffset === undefined || endOffset === undefined) return null
+  let start = astOffsetToIndex(model.text, startOffset)
+  let end = astOffsetToIndex(model.text, endOffset)
+  const innerValue = visible.length === 1 ? citationInnerValue(visible[0]!) : null
+  if (innerValue) {
+    const inner = model.text.slice(start, end).indexOf(innerValue)
+    if (inner >= 0) { start += inner; end = start + innerValue.length }
+  }
+  return { start, end }
+}
+
+interface CitationTextNode {
+  type?: InlineNode['type']
+  value?: string
+  target?: string
+  name?: string
+  key?: string
+  glyph?: string
+  text?: string
+  href?: string
+  alt?: string
+  pos?: { startOffset?: number; endOffset?: number }
+  children?: CitationTextNode[]
+}
+
+function citationPlainText(node: CitationTextNode): string {
+  if (node.type === 'inline_extension' && node.name === 'index') return ''
+  if (CITATION_SILENT.has(node.type ?? '')) return ''
+  if (node.type === 'mention') return `@${node.target ?? ''}`
+  if (node.type === 'tag') return `#${node.name ?? ''}`
+  if (node.type === 'smart_punctuation') return node.glyph ?? node.value ?? ''
+  if (node.type === 'soft_break' || node.type === 'hard_break') return ' '
+  if (node.type === 'non_breaking_space') return '\u00a0'
+  if (node.type === 'abbreviation') return node.key ?? ''
+  if (node.type === 'autolink') return node.text ?? node.href ?? ''
+  if (node.type === 'image') return node.alt ?? ''
+  return node.children?.map(citationPlainText).join('') ?? node.value ?? ''
+}
+
+const CITATION_SILENT = new Set([
+  'footnote_ref', 'inline_footnote', 'xref', 'symbol', 'raw_inline',
+  'critic_comment', 'comment', 'citation_group',
+])
+
+function citationSeparators(nodes: CitationTextNode[], model: ReturnType<typeof referenceModel>): number[] {
+  const separators: number[] = []
+  const visit = (node: CitationTextNode): void => {
+    if (CITATION_SILENT.has(node.type ?? '') || (node.type === 'inline_extension' && node.name === 'index')) return
+    if ((CITATION_SEPARATOR_LEAVES.has(node.type ?? '') || node.type === 'image')
+      && node.pos?.startOffset !== undefined && node.pos.endOffset !== undefined) {
+      const start = astOffsetToIndex(model.text, node.pos.startOffset)
+      const end = astOffsetToIndex(model.text, node.pos.endOffset)
+      const source = model.text.slice(start, end)
+      const visible = node.type === 'image' ? source.slice(0, imageAltEnd(source)) : source
+      for (const match of visible.matchAll(/;/g)) separators.push(start + match.index!)
+      return
+    }
+    for (const child of node.children ?? []) visit(child)
+  }
+  for (const node of nodes) visit(node)
+  return separators
+}
+
+function imageAltEnd(source: string): number {
+  for (let at = 2; at < source.length; at += 1) {
+    if (source[at] === '\\') { at += 1; continue }
+    if (source[at] === ']') return at + 1
+  }
+  return source.length
+}
+
+const CITATION_SEPARATOR_LEAVES = new Set(['text', 'code', 'math', 'literal_inline', 'autolink'])
+const CODELIKE_CITATION = new Set(['code', 'math', 'literal_inline'])
+const UNSAFE_CITATION_MARKUP = new Set(['inline_extension', 'link', 'image', 'span'])
+
+function isLegacyCitation(source: string | undefined, range: Range): boolean {
+  const line = source?.split(/\r?\n/)[range.start.line] ?? ''
+  return line[range.start.character - 1] === '@'
 }
 
 function push(
@@ -284,7 +535,9 @@ function anchorKind(kind: IndexedKind): boolean {
 }
 
 function contains(range: Range, position: Position): boolean {
-  return position.line === range.start.line && position.character >= range.start.character && position.character <= range.end.character
+  if (position.line < range.start.line || position.line > range.end.line) return false
+  if (position.line === range.start.line && position.character < range.start.character) return false
+  return position.line !== range.end.line || position.character <= range.end.character
 }
 
 function rangeSize(range: Range): number {
@@ -299,13 +552,13 @@ function symbolKind(kind: IndexedKind): SymbolKind {
   return SymbolKind.Variable
 }
 
-function isValidName(kind: IndexedKind, value: string): boolean {
+function isValidName(kind: IndexedKind, value: string, legacyCitation = false): boolean {
   if (value.length === 0 || /[\[\]\r\n]/.test(value)) return false
   // An id is written as `{#id}`, which admits only the lexical explicit_identifier.
   if (kind === 'heading' || kind === 'caption') return /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(value)
   // A snippet name is ASCII only (C2-B-236).
   if (kind === 'snippet') return /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(value)
-  if (kind === 'citation') return !/\s/.test(value)
+  if (kind === 'citation') return value === value.trim() && !value.includes(';') && (!legacyCitation || !/\s/.test(value))
   if (kind === 'linkref') return !/^[@^]/.test(value)
   return true
 }

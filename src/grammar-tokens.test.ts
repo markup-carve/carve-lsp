@@ -26,6 +26,12 @@ test('operator tokens use complete 0.2.1 runs', () => {
   assert.deepEqual(smart('a <===> b'), ['<===>'])
   assert.deepEqual(smart('a <=> b !== c <====> d'), [])
   assert.deepEqual(smart('a <= b'), ['<='])
+  for (const arrow of ['-->', '<--', '<-->', '==>', '<==', '<==>', '--->', '<---', '<--->', '===>', '<===', '<===>']) {
+    assert.deepEqual(smart(`a ${arrow} b`), [arrow], arrow)
+  }
+  for (const plain of ['<=>', '<->', '!==']) assert.deepEqual(smart(`a ${plain} b`), [], plain)
+  assert.deepEqual(smart('a >-- b'), ['--'])
+  assert.deepEqual(smart('> invalid quote\n+'), [])
 })
 
 test('a code body maps to no token, its fence to an operator', () => {

@@ -105,3 +105,213 @@ test('every change bumps the generation and wakes a waiting listener once', () =
   assert.equal(index.generation, before + 2)
   assert.equal(woken, 1, 'a cancelled listener is not called')
 })
+
+test('0.2 citation keys navigate, reference and rename through named definition lists', () => {
+  const uri = 'file:///cites.crv'
+  const source = 'See :cite[doe; lee].\n\n::: references\n:: doe\n: Doe.\n:: lee\n: Lee.\n:::\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  const uses = index.references('citation', 'lee', false)
+  assert.deepEqual(uses, [{ uri, range: { start: { line: 0, character: 15 }, end: { line: 0, character: 18 } } }])
+  assert.equal(index.definitions('citation', 'lee')[0]?.range.start.line, 5)
+  assert.equal(index.tokenAt(uri, { line: 0, character: 16 })?.key, 'lee')
+  assert.deepEqual(index.rename(uri, { line: 0, character: 16 }, 'ray')?.changes?.[uri], [
+    { range: { start: { line: 0, character: 15 }, end: { line: 0, character: 18 } }, newText: 'ray' },
+    { range: { start: { line: 5, character: 3 }, end: { line: 5, character: 6 } }, newText: 'ray' },
+  ])
+})
+
+test('citation keys in code and ordinary definition lists do not enter the index', () => {
+  const source = '`:cite[hidden]`\n\n```\n:cite[also-hidden]\n```\n\n:: plain\n: Text.\n\n:cite[visible]\n'
+  const keys = scanDocument('file:///cites.crv', source).filter((token) => token.kind === 'citation')
+  assert.deepEqual(keys.map((token) => [token.key, token.declaration]), [['visible', false]])
+})
+
+test('citation keys with spaces, escapes and attributed terms keep authored rename ranges', () => {
+  const uri = 'file:///bibliography.crv'
+  const source = 'See :cite[a\\:b; John Doe].\n\n::: bibliography\n:: [a:b]{author="A"}\n: First.\n:: John Doe\n: Second.\n:::\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  assert.equal(index.definitions('citation', 'a:b')[0]?.range.start.line, 3)
+  assert.equal(index.definitions('citation', 'John Doe')[0]?.range.start.line, 5)
+  assert.deepEqual(index.rename(uri, { line: 0, character: 11 }, 'new')?.changes?.[uri], [
+    { range: { start: { line: 0, character: 10 }, end: { line: 0, character: 14 } }, newText: 'new' },
+    { range: { start: { line: 3, character: 4 }, end: { line: 3, character: 7 } }, newText: 'new' },
+  ])
+  assert.equal(index.references('citation', 'John Doe').length, 1)
+})
+
+test('a nested definition list is outside the bibliography entries', () => {
+  const source = '::: references\n::: note\n:: fake\n: Nested.\n:::\n:::\n'
+  assert.deepEqual(scanDocument('file:///cites.crv', source).filter((token) => token.kind === 'citation'), [])
+})
+
+test('formatted citation keys and keys without descriptions follow extension entry rules', () => {
+  const uri = 'file:///formatted.crv'
+  const source = 'See :cite[*doe*; orphan].\n\n::: references\n:: *doe*\n: Entry.\n:: orphan\n:::\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  assert.equal(index.definitions('citation', 'doe')[0]?.range.start.line, 3)
+  assert.equal(index.definitions('citation', 'orphan').length, 0)
+  assert.deepEqual(index.rename(uri, { line: 0, character: 12 }, 'ray')?.changes?.[uri], [
+    { range: { start: { line: 0, character: 10 }, end: { line: 0, character: 15 } }, newText: 'ray' },
+    { range: { start: { line: 3, character: 4 }, end: { line: 3, character: 7 } }, newText: 'ray' },
+  ])
+})
+
+test('citation rename admits internal spaces but refuses a new separator', () => {
+  const uri = 'file:///names.crv'
+  const source = 'See :cite[John Doe].\n\n::: bibliography\n:: John Doe\n: Entry.\n:::\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  assert.equal(index.rename(uri, { line: 0, character: 12 }, 'Jane Roe')?.changes?.[uri]?.length, 2)
+  assert.equal(index.rename(uri, { line: 0, character: 12 }, 'Jane;Roe'), null)
+})
+
+test('mention keys are indexed without a second legacy citation token', () => {
+  const uri = 'file:///mentions.crv'
+  const source = 'See :cite[@doe].\n\n::: references\n:: @doe\n: Entry.\n:::\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  assert.deepEqual(index.tokens().filter((token) => token.kind === 'citation').map(({ key, declaration }) => [key, declaration]), [
+    ['@doe', false], ['@doe', true],
+  ])
+  assert.deepEqual(index.diagnostics(uri), [])
+})
+
+test('legacy citation rename cannot introduce spaces that split its usage key', () => {
+  const uri = 'file:///legacy.crv'
+  const index = new WorkspaceIndex()
+  index.update(uri, '[@doe]: Entry.\n\nSee [@doe].\n', 1)
+  assert.equal(index.rename(uri, { line: 2, character: 7 }, 'Jane Roe'), null)
+  assert.equal(index.rename(uri, { line: 2, character: 7 }, 'jane_roe')?.changes?.[uri]?.length, 2)
+})
+
+test('citation uses in bibliography descriptions are not active references', () => {
+  const source = '::: references\n:: doe\n: See :cite[missing].\n:::\n'
+  const tokens = scanDocument('file:///cites.crv', source).filter((token) => token.kind === 'citation')
+  assert.deepEqual(tokens.map(({ key, declaration }) => [key, declaration]), [['doe', true]])
+})
+
+test('citation keys follow parser text for smart arrows and multiline whitespace', () => {
+  const uri = 'file:///smart.crv'
+  const source = 'See :cite[a --> b] and :cite[foo\nbar].\n\n::: references\n:: a → b\n: Arrow.\n:: foo bar\n: Break.\n:::\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  assert.equal(index.definitions('citation', 'a → b').length, 1)
+  assert.equal(index.tokenAt(uri, { line: 1, character: 1 })?.key, 'foo bar')
+  assert.equal(index.references('citation', 'foo bar').length, 1)
+})
+
+test('semicolons in markup attributes do not split a citation key', () => {
+  const uri = 'file:///attrs.crv'
+  const source = 'See :cite[[doe]{title="x;y"}].\n\n::: references\n:: doe\n: Entry.\n:::\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  assert.equal(index.references('citation', 'doe').length, 1)
+  assert.equal(index.definitions('citation', 'doe').length, 1)
+})
+
+test('nested bracket groups in a citation produce no legacy citation token', () => {
+  const source = ':cite[foo; [@bar](x)]\n'
+  assert.deepEqual(scanDocument('file:///nested.crv', source).filter((token) => token.kind === 'citation')
+    .map(({ key, declaration }) => [key, declaration]), [['foo', false], ['@bar', false]])
+})
+
+test('a legacy citation in a mixed document limits rename to legacy keys', () => {
+  const uri = 'file:///mixed.crv'
+  const source = 'See [text; @doe] and :cite[doe].\n\n::: references\n:: doe\n: Entry.\n:::\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  assert.equal(index.rename(uri, { line: 0, character: 27 }, 'Jane Roe'), null)
+})
+
+test('citation keys split inside code without editing its delimiters', () => {
+  const uri = 'file:///code.crv'
+  const source = ':cite[`foo; bar`]\n\n::: references\n:: foo\n: F.\n:: bar\n: B.\n:::\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  assert.deepEqual(index.references('citation', 'foo').map((item) => item.range.start.character), [7])
+  assert.deepEqual(index.references('citation', 'bar').map((item) => item.range.start.character), [12])
+  assert.deepEqual(index.rename(uri, { line: 0, character: 8 }, 'new')?.changes?.[uri]?.[0], {
+    range: { start: { line: 0, character: 7 }, end: { line: 0, character: 10 } }, newText: 'new',
+  })
+})
+
+test('silent index entries do not become citation key text', () => {
+  const source = ':cite[foo :index[bar]]\n\n::: references\n:: foo\n: Entry.\n:::\n'
+  const index = new WorkspaceIndex()
+  index.update('file:///index.crv', source, 1)
+  assert.equal(index.references('citation', 'foo').length, 1)
+  assert.deepEqual(index.diagnostics('file:///index.crv'), [])
+})
+
+test('renaming one key inside code beside another key keeps both backticks', () => {
+  const uri = 'file:///code-mixed.crv'
+  const source = ':cite[`foo; bar`; baz]\n\n::: references\n:: foo\n: F.\n:: bar\n: B.\n:: baz\n: C.\n:::\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  assert.deepEqual(index.rename(uri, { line: 0, character: 8 }, 'new')?.changes?.[uri]?.[0], {
+    range: { start: { line: 0, character: 7 }, end: { line: 0, character: 10 } }, newText: 'new',
+  })
+  assert.deepEqual(index.rename(uri, { line: 0, character: 13 }, 'new')?.changes?.[uri]?.[0], {
+    range: { start: { line: 0, character: 12 }, end: { line: 0, character: 15 } }, newText: 'new',
+  })
+})
+
+test('an image destination semicolon does not split a visible citation key', () => {
+  const uri = 'file:///image.crv'
+  const source = ':cite[foo; ![bar](data:image/png;base64,xxx)]\n\n::: references\n:: foo\n: F.\n:: bar\n: B.\n:::\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  assert.equal(index.references('citation', 'foo').length, 1)
+  assert.equal(index.references('citation', 'bar').length, 1)
+})
+
+test('consecutive bibliography terms share one following description', () => {
+  const uri = 'file:///shared.crv'
+  const source = ':cite[orphan; valid]\n\n::: references\n:: orphan\n:: valid\n: Entry.\n:::\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  assert.equal(index.definitions('citation', 'orphan').length, 1)
+  assert.equal(index.definitions('citation', 'valid').length, 1)
+})
+
+test('citation rename preserves a link target and refuses noncontiguous decorated keys', () => {
+  const uri = 'file:///decorated.crv'
+  const index = new WorkspaceIndex()
+  index.update(uri, ':cite[[foo](https://x)]\n\n::: references\n:: foo\n: Entry.\n:::\n', 1)
+  const edit = index.rename(uri, { line: 0, character: 8 }, 'new')?.changes?.[uri]?.[0]
+  assert.deepEqual(edit, { range: { start: { line: 0, character: 7 }, end: { line: 0, character: 10 } }, newText: 'new' })
+  index.update(uri, ':cite[foo :index[bar]; other]\n\n::: references\n:: foo\n: Entry.\n:::\n', 2)
+  assert.equal(index.rename(uri, { line: 0, character: 7 }, 'new'), null)
+  assert.equal(index.canRename(uri, { line: 3, character: 4 }), false)
+})
+
+test('escaped closing brackets do not hide separators in image alt text', () => {
+  const uri = 'file:///alt.crv'
+  const source = ':cite[foo; ![a\\]b;c](x)]\n'
+  const keys = scanDocument(uri, source).filter((token) => token.kind === 'citation').map((token) => token.key)
+  assert.deepEqual(keys, ['foo', 'a]b', 'c'])
+})
+
+test('autolink citation edits leave both angle brackets around neighboring keys', () => {
+  const uri = 'file:///auto.crv'
+  const index = new WorkspaceIndex()
+  index.update(uri, ':cite[foo; <https://x;y>]\n', 1)
+  assert.equal(index.rename(uri, { line: 0, character: 13 }, 'new'), null)
+  assert.deepEqual(index.rename(uri, { line: 0, character: 22 }, 'new')?.changes?.[uri]?.[0], {
+    range: { start: { line: 0, character: 22 }, end: { line: 0, character: 23 } }, newText: 'new',
+  })
+  const first = index.rename(uri, { line: 0, character: 13 }, 'https://new')?.changes?.[uri]?.[0]
+  assert.deepEqual(first, { range: { start: { line: 0, character: 12 }, end: { line: 0, character: 21 } }, newText: 'https://new' })
+})
+
+test('citation rename reads back identically in prose and code contexts', () => {
+  const uri = 'file:///readback.crv'
+  const index = new WorkspaceIndex()
+  index.update(uri, ':cite[foo] and :cite[`foo`]\n\n::: references\n:: foo\n: Entry.\n:::\n', 1)
+  assert.equal(index.rename(uri, { line: 0, character: 7 }, 'a\\:b'), null)
+  assert.equal(index.rename(uri, { line: 0, character: 7 }, 'a --> b'), null)
+  assert.equal(index.rename(uri, { line: 0, character: 7 }, 'bar')?.changes?.[uri]?.length, 3)
+})

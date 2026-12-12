@@ -40,11 +40,11 @@
     "bench:edits": "node tools/bench-edits.mjs",
     "build": "tsc",
     "prepare": "npm run build",
-    "test": "node --test dist/*.test.js",
+    "test": "node --test --test-concurrency=4 dist/*.test.js",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@markup-carve/carve": "github:markup-carve/carve-js#aec95fdc1edab4398e3c19a58909691befd2f04e",
+    "@markup-carve/carve": "0.2.1",
     "@shikijs/core": "^4.6.0",
     "@shikijs/engine-javascript": "^4.6.0",
     "vscode-languageserver": "^9.0.1",
