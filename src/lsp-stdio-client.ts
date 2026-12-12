@@ -48,7 +48,9 @@ export class LspStdioClient {
     })
     child.on('error', (error) => this.#fail(error))
     child.on('close', (code, signal) => {
-      this.#fail(new Error(`LSP server closed (code ${code}, signal ${signal})${this.#stderr ? `: ${this.#stderr}` : ''}`))
+      const detail = `LSP server closed (code ${code}, signal ${signal})${this.#stderr ? `: ${this.#stderr}` : ''}`
+      if (this.#failure) this.#failure.message = `${this.#failure.message}; ${detail}`
+      else this.#fail(new Error(detail))
     })
     child.stdin.on('error', (error) => this.#fail(error))
   }
@@ -137,11 +139,7 @@ export class LspStdioClient {
         this.notifications.push({ method: message.method, params: message.params })
         // A server-initiated request left unanswered stalls the server's own
         // await, not just this client.
-        if (message.id !== undefined) {
-          this.#send(this.refuse.has(message.method)
-            ? { jsonrpc: '2.0', id: message.id, error: { code: -32601, message: `${message.method} refused` } }
-            : { jsonrpc: '2.0', id: message.id, result: null })
-        }
+        if (message.id !== undefined && !this.#failure) this.#answerRequest(message.id, message.method)
         continue
       }
       if (message.id === undefined) continue
@@ -150,6 +148,16 @@ export class LspStdioClient {
       this.#pending.delete(message.id)
       if (message.error) pending.reject(message.error)
       else pending.resolve(message.result)
+    }
+  }
+
+  #answerRequest(id: number, method: string): void {
+    try {
+      this.#send(this.refuse.has(method)
+        ? { jsonrpc: '2.0', id, error: { code: -32601, message: `${method} refused` } }
+        : { jsonrpc: '2.0', id, result: null })
+    } catch (error) {
+      this.#fail(error instanceof Error ? error : new Error(String(error)))
     }
   }
 }
