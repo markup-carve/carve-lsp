@@ -10,6 +10,8 @@ import {
   type WorkspaceEdit,
 } from 'vscode-languageserver-types'
 import { inVerbatim, referenceModel } from './reference-sites.js'
+import { walkNodes } from './ast-walk.js'
+import { astOffsetToIndex } from './position.js'
 
 export type IndexedKind = 'heading' | 'caption' | 'footnote' | 'linkref' | 'citation' | 'snippet'
 
@@ -214,8 +216,7 @@ export function scanDocument(uri: string, source: string): IndexedToken[] {
     if (site.kind === 'snippet' && site.declaration) token.label = `$${site.key}`
     tokens.push(token)
   }
-  // Citations are an extension the core parser does not build, so they are
-  // read from the text outside verbatim content.
+  // Keep the older bracketed citation forms available for existing documents.
   const { lines } = model
   let offset = 0
   for (let line = 0; line < lines.length; line += 1) {
@@ -233,8 +234,33 @@ export function scanDocument(uri: string, source: string): IndexedToken[] {
       }
     }
   }
+  scanExtensionCitations(tokens, uri, model)
   tokens.sort((a, b) => a.range.start.line - b.range.start.line || a.range.start.character - b.range.start.character)
   return dedupe(tokens)
+}
+
+/** Index the parsed 0.2 extension and its named definition lists by authored key spans. */
+function scanExtensionCitations(tokens: IndexedToken[], uri: string, model: ReturnType<typeof referenceModel>): void {
+  if (!model.doc) return
+  walkNodes(model.doc, (node, ancestors) => {
+    const use = node.type === 'inline_extension' && node.name === 'cite'
+    const definition = node.type === 'definition_term' && ancestors.some((parent) =>
+      parent.type === 'directive' && (parent.kind === 'references' || parent.kind === 'bibliography'))
+    if (!use && !definition) return
+    const children = Array.isArray(node.children) ? node.children : []
+    const text = children.length === 1 ? children[0] as { type?: string; value?: string; pos?: { startOffset?: number } } : null
+    if (text?.type !== 'text' || typeof text.value !== 'string' || text.pos?.startOffset === undefined) return
+    const start = astOffsetToIndex(model.text, text.pos.startOffset)
+    const spans = use ? [...text.value.matchAll(/[^;]+/g)].map((match) => ({ raw: match[0], offset: match.index }))
+      : [{ raw: text.value, offset: 0 }]
+    for (const { raw, offset } of spans) {
+      const key = raw.trim()
+      if (!key || /\s/.test(key)) continue
+      const at = start + offset + raw.indexOf(key)
+      const position = model.positionAt(at)
+      push(tokens, uri, 'citation', key, position.line, position.character, definition)
+    }
+  })
 }
 
 function push(

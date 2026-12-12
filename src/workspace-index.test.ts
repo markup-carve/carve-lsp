@@ -105,3 +105,24 @@ test('every change bumps the generation and wakes a waiting listener once', () =
   assert.equal(index.generation, before + 2)
   assert.equal(woken, 1, 'a cancelled listener is not called')
 })
+
+test('0.2 citation keys navigate, reference and rename through named definition lists', () => {
+  const uri = 'file:///cites.crv'
+  const source = 'See :cite[doe; lee].\n\n::: references\n:: doe\n: Doe.\n:: lee\n: Lee.\n:::\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  const uses = index.references('citation', 'lee', false)
+  assert.deepEqual(uses, [{ uri, range: { start: { line: 0, character: 15 }, end: { line: 0, character: 18 } } }])
+  assert.equal(index.definitions('citation', 'lee')[0]?.range.start.line, 5)
+  assert.equal(index.tokenAt(uri, { line: 0, character: 16 })?.key, 'lee')
+  assert.deepEqual(index.rename(uri, { line: 0, character: 16 }, 'ray')?.changes?.[uri], [
+    { range: { start: { line: 0, character: 15 }, end: { line: 0, character: 18 } }, newText: 'ray' },
+    { range: { start: { line: 5, character: 3 }, end: { line: 5, character: 6 } }, newText: 'ray' },
+  ])
+})
+
+test('citation keys in code and ordinary definition lists do not enter the index', () => {
+  const source = '`:cite[hidden]`\n\n```\n:cite[also-hidden]\n```\n\n:: plain\n: Text.\n\n:cite[visible]\n'
+  const keys = scanDocument('file:///cites.crv', source).filter((token) => token.kind === 'citation')
+  assert.deepEqual(keys.map((token) => [token.key, token.declaration]), [['visible', false]])
+})
