@@ -10,11 +10,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- Synchronize token scopes with the final Carve 0.2.1 arrow and comparison grammar and pin the matching 0.2.1 parser.
+- Synchronize token scopes with the final Carve 0.2.1 arrow and comparison grammar and pin the matching 0.2.1 parser (#707, #708).
+- Citation links navigate to their source again (#708).
 
 ### Added
 
-- **Nest list item** and **Un-nest list item** refactor code actions on a list item line. They apply the same parser-checked edit as `carve.listIndent` and are offered only when that edit exists, so clients that cannot bind the command to Tab (Kate, Helix, Neovim, Emacs) reach it through their code action menu.
+- **Nest list item** and **Un-nest list item** refactor code actions on a list item line. They apply the same parser-checked edit as `carve.listIndent` and are offered only when that edit exists, so clients that cannot bind the command to Tab (Kate, Helix, Neovim, Emacs) reach it through their code action menu (#695).
+
+### Improvements
+
+- Diagnostics reuse one parse per change and lint incrementally, so large documents report faster (#697, #698, #702, #703, #704).
+- Include expansion uses the carve-js 0.2.1 tree result API (#700).
+- The test client rejects pending requests when the server exits instead of hanging (#709).
 
 ## [0.2.0] - 2026-12-04
 
