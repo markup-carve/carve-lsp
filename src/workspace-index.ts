@@ -12,6 +12,7 @@ import {
 import { inVerbatim, referenceModel } from './reference-sites.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { astOffsetToIndex } from './position.js'
+import { type InlineNode } from './engine.js'
 
 export type IndexedKind = 'heading' | 'caption' | 'footnote' | 'linkref' | 'citation' | 'snippet'
 
@@ -419,7 +420,7 @@ function citationBounds(content: CitationTextNode[], model: ReturnType<typeof re
 }
 
 interface CitationTextNode {
-  type?: string
+  type?: InlineNode['type']
   value?: string
   target?: string
   name?: string
