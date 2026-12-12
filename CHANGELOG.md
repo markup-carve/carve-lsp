@@ -10,7 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- Synchronize token scopes with the final Carve 0.2.1 arrow and comparison grammar.
+- Synchronize token scopes with the final Carve 0.2.1 arrow and comparison grammar and pin the matching 0.2.1 parser.
 
 ### Added
 

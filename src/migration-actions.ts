@@ -42,7 +42,7 @@ function locatedFixes(source: string): LocatedFix[] {
     const range = finding.range
     const [only] = edits
     if (edits.length === 1 && only) {
-      fixes.push({ rule: finding.code, range: Range.create(at(only.startOffset), at(only.endOffset)), suggestion: only.text, at: at(range.startOffset) })
+      fixes.push({ rule: finding.code, range: Range.create(at(only.startOffset), at(only.endOffset)), suggestion: only.replacement, at: at(range.startOffset) })
       continue
     }
     const start = Math.min(range.startOffset, ...edits.map((edit) => edit.startOffset))
@@ -50,7 +50,7 @@ function locatedFixes(source: string): LocatedFix[] {
     let suggestion = ''
     let cursor = start
     for (const edit of [...edits].sort((a, b) => a.startOffset - b.startOffset)) {
-      suggestion += decoder.decode(bytes.subarray(cursor, edit.startOffset)) + edit.text
+      suggestion += decoder.decode(bytes.subarray(cursor, edit.startOffset)) + edit.replacement
       cursor = edit.endOffset
     }
     suggestion += decoder.decode(bytes.subarray(cursor, end))
@@ -112,7 +112,7 @@ export function migrationFixAllAction(
   source: string,
 ): CodeAction | null {
   const { output, applied } = fix(normalize(source))
-  if (applied.size === 0) return null
+  if (Object.keys(applied).length === 0) return null
 
   // The whole-document range. Computed on the normalized text, whose
   // per-line character offsets match the live document (line endings differ
@@ -122,7 +122,7 @@ export function migrationFixAllAction(
     positionAt(norm, 0),
     positionAt(norm, norm.length),
   )
-  const n = [...applied.values()].reduce((sum, count) => sum + count, 0)
+  const n = Object.values(applied).reduce((sum, count) => sum + count, 0)
   return {
     title: `Fix all Carve migration collisions (${n})`,
     kind: CodeActionKind.SourceFixAll,
