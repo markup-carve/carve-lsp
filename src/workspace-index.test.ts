@@ -285,4 +285,22 @@ test('citation rename preserves a link target and refuses noncontiguous decorate
   assert.deepEqual(edit, { range: { start: { line: 0, character: 7 }, end: { line: 0, character: 10 } }, newText: 'new' })
   index.update(uri, ':cite[foo :index[bar]; other]\n\n::: references\n:: foo\n: Entry.\n:::\n', 2)
   assert.equal(index.rename(uri, { line: 0, character: 7 }, 'new'), null)
+  assert.equal(index.canRename(uri, { line: 3, character: 4 }), false)
+})
+
+test('escaped closing brackets do not hide separators in image alt text', () => {
+  const uri = 'file:///alt.crv'
+  const source = ':cite[foo; ![a\\]b;c](x)]\n'
+  const keys = scanDocument(uri, source).filter((token) => token.kind === 'citation').map((token) => token.key)
+  assert.deepEqual(keys, ['foo', 'a]b', 'c'])
+})
+
+test('autolink citation edits leave both angle brackets around neighboring keys', () => {
+  const uri = 'file:///auto.crv'
+  const index = new WorkspaceIndex()
+  index.update(uri, ':cite[foo; <https://x;y>]\n', 1)
+  const first = index.rename(uri, { line: 0, character: 13 }, 'new')?.changes?.[uri]?.[0]
+  assert.deepEqual(first, { range: { start: { line: 0, character: 12 }, end: { line: 0, character: 21 } }, newText: 'new' })
+  const second = index.rename(uri, { line: 0, character: 22 }, 'new')?.changes?.[uri]?.[0]
+  assert.deepEqual(second, { range: { start: { line: 0, character: 22 }, end: { line: 0, character: 23 } }, newText: 'new' })
 })

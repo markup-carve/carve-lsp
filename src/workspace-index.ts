@@ -127,6 +127,12 @@ export class WorkspaceIndex {
     return candidates[0] ?? null
   }
 
+  canRename(uri: string, position: Position): boolean {
+    const target = this.tokenAt(uri, position)
+    return !!target && !this.tokens().some((token) =>
+      token.unsafeRename && sameIdentity(token, target.kind, target.key, uri))
+  }
+
   /** `from` scopes the file-local namespaces (footnotes, link references) to one document. */
   definitions(kind: IndexedKind, key: string, from?: string): IndexedToken[] {
     return this.tokens().filter((token) => token.declaration && sameIdentity(token, kind, key, from))
@@ -338,18 +344,24 @@ function citationCodeRange(
   start: number, end: number, nodes: CitationTextNode[], model: ReturnType<typeof referenceModel>,
 ): { start: number; end: number } {
   for (const node of nodes) {
-    if (CODELIKE_CITATION.has(node.type ?? '') && node.pos?.startOffset !== undefined && node.pos.endOffset !== undefined && node.value) {
+    const value = citationInnerValue(node)
+    if (value && node.pos?.startOffset !== undefined && node.pos.endOffset !== undefined) {
       const outerStart = astOffsetToIndex(model.text, node.pos.startOffset)
       const outerEnd = astOffsetToIndex(model.text, node.pos.endOffset)
       if (start >= outerStart && end <= outerEnd) {
-        const inner = model.text.slice(outerStart, outerEnd).indexOf(node.value)
-        if (inner >= 0) return { start: Math.max(start, outerStart + inner), end: Math.min(end, outerStart + inner + node.value.length) }
+        const inner = model.text.slice(outerStart, outerEnd).indexOf(value)
+        if (inner >= 0) return { start: Math.max(start, outerStart + inner), end: Math.min(end, outerStart + inner + value.length) }
       }
     }
     const nested = citationCodeRange(start, end, node.children ?? [], model)
     if (nested.start !== start || nested.end !== end) return nested
   }
   return { start, end }
+}
+
+function citationInnerValue(node: CitationTextNode): string | null {
+  if (CODELIKE_CITATION.has(node.type ?? '')) return node.value ?? null
+  return node.type === 'autolink' ? node.text ?? node.href ?? null : null
 }
 
 function citationBounds(content: CitationTextNode[], model: ReturnType<typeof referenceModel>): { start: number; end: number } | null {
@@ -359,9 +371,10 @@ function citationBounds(content: CitationTextNode[], model: ReturnType<typeof re
   if (startOffset === undefined || endOffset === undefined) return null
   let start = astOffsetToIndex(model.text, startOffset)
   let end = astOffsetToIndex(model.text, endOffset)
-  if (visible.length === 1 && CODELIKE_CITATION.has(visible[0]!.type ?? '') && visible[0]!.value) {
-    const inner = model.text.slice(start, end).indexOf(visible[0]!.value!)
-    if (inner >= 0) { start += inner; end = start + visible[0]!.value!.length }
+  const innerValue = visible.length === 1 ? citationInnerValue(visible[0]!) : null
+  if (innerValue) {
+    const inner = model.text.slice(start, end).indexOf(innerValue)
+    if (inner >= 0) { start += inner; end = start + innerValue.length }
   }
   return { start, end }
 }
@@ -408,7 +421,7 @@ function citationSeparators(nodes: CitationTextNode[], model: ReturnType<typeof 
       const start = astOffsetToIndex(model.text, node.pos.startOffset)
       const end = astOffsetToIndex(model.text, node.pos.endOffset)
       const source = model.text.slice(start, end)
-      const visible = node.type === 'image' ? source.slice(0, source.indexOf(']') + 1) : source
+      const visible = node.type === 'image' ? source.slice(0, imageAltEnd(source)) : source
       for (const match of visible.matchAll(/;/g)) separators.push(start + match.index!)
       return
     }
@@ -416,6 +429,14 @@ function citationSeparators(nodes: CitationTextNode[], model: ReturnType<typeof 
   }
   for (const node of nodes) visit(node)
   return separators
+}
+
+function imageAltEnd(source: string): number {
+  for (let at = 2; at < source.length; at += 1) {
+    if (source[at] === '\\') { at += 1; continue }
+    if (source[at] === ']') return at + 1
+  }
+  return source.length
 }
 
 const CITATION_SEPARATOR_LEAVES = new Set(['text', 'code', 'math', 'literal_inline', 'autolink'])
