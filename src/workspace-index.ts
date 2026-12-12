@@ -26,6 +26,8 @@ export interface IndexedToken {
   /** Text before a generated heading's `#`, i.e. its container prefix. */
   prefix?: string
   label?: string
+  /** Source decorations inside this key cannot be preserved by one replacement edit. */
+  unsafeRename?: boolean
 }
 
 interface IndexedDocument {
@@ -187,6 +189,7 @@ export class WorkspaceIndex {
     if (target?.kind === 'snippet' && newName.startsWith('$')) newName = newName.slice(1)
     if (!target) return null
     const matches = this.tokens().filter((token) => sameIdentity(token, target.kind, target.key, uri))
+    if (matches.some((token) => token.unsafeRename)) return null
     const legacyCitation = target.kind === 'citation' && matches.some((token) =>
       isLegacyCitation(this.#documents.get(token.uri)?.source, token.range))
     if (!isValidName(target.kind, newName, legacyCitation)) return null
@@ -284,8 +287,7 @@ function addCitationTokens(
   node: AstNode, role: 'use' | 'definition',
 ): void {
   const children = Array.isArray(node.children) ? node.children as CitationTextNode[] : []
-  const first = children[0]
-  const content = children.length === 1 && first?.type === 'span' ? first.children ?? [] : children
+  const content = citationContent(children)
   const bounds = citationBounds(content, model)
   if (!bounds) return
   const { start, end } = bounds
@@ -304,8 +306,31 @@ function addCitationTokens(
     const authoredEnd = from + raw.trimEnd().length
     const sourceRange = citationCodeRange(at, authoredEnd, content, model)
     const range = { start: model.positionAt(sourceRange.start), end: model.positionAt(sourceRange.end) }
-    tokens.push({ kind: 'citation', key, uri, range, declaration: role === 'definition' })
+    const unsafeRename = citationKeyUnsafe(content, from, authoredEnd, model)
+    tokens.push({ kind: 'citation', key, uri, range, declaration: role === 'definition', ...(unsafeRename ? { unsafeRename: true } : {}) })
   }
+}
+
+function citationContent(children: CitationTextNode[]): CitationTextNode[] {
+  let content = children
+  while (content.length === 1 && content[0]?.children?.length) {
+    const inner = content[0].children
+    if (citationPlainText(content[0]) !== inner.map(citationPlainText).join('')) break
+    content = inner
+  }
+  return content
+}
+
+function citationKeyUnsafe(
+  nodes: CitationTextNode[], start: number, end: number, model: ReturnType<typeof referenceModel>,
+): boolean {
+  for (const node of nodes) {
+    const from = node.pos?.startOffset === undefined ? -1 : astOffsetToIndex(model.text, node.pos.startOffset)
+    const to = node.pos?.endOffset === undefined ? -1 : astOffsetToIndex(model.text, node.pos.endOffset)
+    if (from < end && to > start && UNSAFE_CITATION_MARKUP.has(node.type ?? '')) return true
+    if (citationKeyUnsafe(node.children ?? [], start, end, model)) return true
+  }
+  return false
 }
 
 /** A key wholly inside code keeps its enclosing delimiters when renamed. */
@@ -395,6 +420,7 @@ function citationSeparators(nodes: CitationTextNode[], model: ReturnType<typeof 
 
 const CITATION_SEPARATOR_LEAVES = new Set(['text', 'code', 'math', 'literal_inline', 'autolink'])
 const CODELIKE_CITATION = new Set(['code', 'math', 'literal_inline'])
+const UNSAFE_CITATION_MARKUP = new Set(['inline_extension', 'link', 'image', 'span'])
 
 function isLegacyCitation(source: string | undefined, range: Range): boolean {
   const line = source?.split(/\r?\n/)[range.start.line] ?? ''

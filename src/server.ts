@@ -710,7 +710,7 @@ connection.onRequest(PrepareRenameRequest.type, (params) => {
   const local = prepareRename(document.getText(), params.position)
   if (local) return local
   const token = workspaceIndex.tokenAt(document.uri, params.position)
-  return token ? { range: token.range, placeholder: token.key } : null
+  return token && !token.unsafeRename ? { range: token.range, placeholder: token.key } : null
 })
 
 connection.onRequest(RenameRequest.type, (params) => {

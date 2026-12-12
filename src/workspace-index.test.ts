@@ -155,7 +155,7 @@ test('formatted citation keys and keys without descriptions follow extension ent
   assert.equal(index.definitions('citation', 'orphan').length, 0)
   assert.deepEqual(index.rename(uri, { line: 0, character: 12 }, 'ray')?.changes?.[uri], [
     { range: { start: { line: 0, character: 10 }, end: { line: 0, character: 15 } }, newText: 'ray' },
-    { range: { start: { line: 3, character: 3 }, end: { line: 3, character: 8 } }, newText: 'ray' },
+    { range: { start: { line: 3, character: 4 }, end: { line: 3, character: 7 } }, newText: 'ray' },
   ])
 })
 
@@ -266,4 +266,23 @@ test('an image destination semicolon does not split a visible citation key', () 
   index.update(uri, source, 1)
   assert.equal(index.references('citation', 'foo').length, 1)
   assert.equal(index.references('citation', 'bar').length, 1)
+})
+
+test('consecutive bibliography terms share one following description', () => {
+  const uri = 'file:///shared.crv'
+  const source = ':cite[orphan; valid]\n\n::: references\n:: orphan\n:: valid\n: Entry.\n:::\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  assert.equal(index.definitions('citation', 'orphan').length, 1)
+  assert.equal(index.definitions('citation', 'valid').length, 1)
+})
+
+test('citation rename preserves a link target and refuses noncontiguous decorated keys', () => {
+  const uri = 'file:///decorated.crv'
+  const index = new WorkspaceIndex()
+  index.update(uri, ':cite[[foo](https://x)]\n\n::: references\n:: foo\n: Entry.\n:::\n', 1)
+  const edit = index.rename(uri, { line: 0, character: 8 }, 'new')?.changes?.[uri]?.[0]
+  assert.deepEqual(edit, { range: { start: { line: 0, character: 7 }, end: { line: 0, character: 10 } }, newText: 'new' })
+  index.update(uri, ':cite[foo :index[bar]; other]\n\n::: references\n:: foo\n: Entry.\n:::\n', 2)
+  assert.equal(index.rename(uri, { line: 0, character: 7 }, 'new'), null)
 })
