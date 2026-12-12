@@ -221,6 +221,8 @@ export function scanDocument(uri: string, source: string): IndexedToken[] {
   }
   // Keep the older bracketed citation forms available for existing documents.
   const { lines } = model
+  const extensionSpans = citationExtensionSpans(model)
+  let spanAt = 0
   let offset = 0
   for (let line = 0; line < lines.length; line += 1) {
     const lineText = lines[line]!
@@ -231,7 +233,9 @@ export function scanDocument(uri: string, source: string): IndexedToken[] {
     if (citationDef && !skip(lineText.indexOf('[@'))) push(tokens, uri, 'citation', citationDef[1]!, line, lineText.indexOf(citationDef[1]!), true)
     for (const group of lineText.matchAll(/\[([^[\]]*@[^^[\]]+)\]/g)) {
       if (citationDef && group.index === lineText.indexOf(`[@${citationDef[1]}]`)) continue
-      if (lineText.slice(0, group.index).endsWith(':cite')) continue
+      const groupStart = lineStart + group.index!
+      while (extensionSpans[spanAt] && extensionSpans[spanAt]!.end <= groupStart) spanAt += 1
+      if (extensionSpans[spanAt] && extensionSpans[spanAt]!.start <= groupStart) continue
       for (const cite of group[1]!.matchAll(/@([\p{L}\p{N}_:.+-]+)/gu)) {
         const character = group.index! + 1 + cite.index! + 1
         if (!skip(character)) push(tokens, uri, 'citation', cite[1]!, line, character, false)
@@ -241,6 +245,17 @@ export function scanDocument(uri: string, source: string): IndexedToken[] {
   scanExtensionCitations(tokens, uri, model)
   tokens.sort((a, b) => a.range.start.line - b.range.start.line || a.range.start.character - b.range.start.character)
   return dedupe(tokens)
+}
+
+function citationExtensionSpans(model: ReturnType<typeof referenceModel>): Array<{ start: number; end: number }> {
+  const spans: Array<{ start: number; end: number }> = []
+  if (!model.doc) return spans
+  walkNodes(model.doc, (node) => {
+    if (node.type !== 'inline_extension' || node.name !== 'cite'
+      || node.pos?.startOffset === undefined || node.pos.endOffset === undefined) return
+    spans.push({ start: astOffsetToIndex(model.text, node.pos.startOffset), end: astOffsetToIndex(model.text, node.pos.endOffset) })
+  })
+  return spans.sort((a, b) => a.start - b.start)
 }
 
 /** Index the parsed 0.2 extension and its named definition lists by authored key spans. */
@@ -267,19 +282,20 @@ function scanExtensionCitations(tokens: IndexedToken[], uri: string, model: Retu
     const start = astOffsetToIndex(model.text, startOffset)
     const end = astOffsetToIndex(model.text, endOffset)
     const value = content.map(citationPlainText).join('')
-    const authored = use ? model.text.slice(start, end).split(';') : [model.text.slice(start, end)]
+    const separators = use ? citationSeparators(content, model) : []
+    const boundaries = [start, ...separators.map((at) => at + 1), end + 1]
     const keys = use ? value.split(';') : [value]
-    if (authored.length !== keys.length) return
-    let offset = 0
+    if (boundaries.length !== keys.length + 1) return
     for (let part = 0; part < keys.length; part += 1) {
-      const raw = authored[part]!
+      const from = boundaries[part]!
+      const to = part === keys.length - 1 ? end : boundaries[part + 1]! - 1
+      const raw = model.text.slice(from, to)
       const key = keys[part]!.trim()
-      if (!key) { offset += raw.length + 1; continue }
-      const at = start + offset + raw.search(/\S/)
+      if (!key) continue
+      const at = from + raw.search(/\S/)
       const position = model.positionAt(at)
-      const range = { start: position, end: model.positionAt(start + offset + raw.trimEnd().length) }
+      const range = { start: position, end: model.positionAt(from + raw.trimEnd().length) }
       tokens.push({ kind: 'citation', key, uri, range, declaration: definition })
-      offset += raw.length + 1
     }
   })
 }
@@ -289,6 +305,11 @@ interface CitationTextNode {
   value?: string
   target?: string
   name?: string
+  key?: string
+  glyph?: string
+  text?: string
+  href?: string
+  alt?: string
   pos?: { startOffset?: number; endOffset?: number }
   children?: CitationTextNode[]
 }
@@ -296,12 +317,33 @@ interface CitationTextNode {
 function citationPlainText(node: CitationTextNode): string {
   if (node.type === 'mention') return `@${node.target ?? ''}`
   if (node.type === 'tag') return `#${node.name ?? ''}`
+  if (node.type === 'smart_punctuation') return node.glyph ?? node.value ?? ''
+  if (node.type === 'soft_break' || node.type === 'hard_break') return ' '
+  if (node.type === 'non_breaking_space') return '\u00a0'
+  if (node.type === 'abbreviation') return node.key ?? ''
+  if (node.type === 'autolink') return node.text ?? node.href ?? ''
+  if (node.type === 'image') return node.alt ?? ''
   return node.children?.map(citationPlainText).join('') ?? node.value ?? ''
+}
+
+function citationSeparators(nodes: CitationTextNode[], model: ReturnType<typeof referenceModel>): number[] {
+  const separators: number[] = []
+  const visit = (node: CitationTextNode): void => {
+    if (node.type === 'text' && node.pos?.startOffset !== undefined && node.pos.endOffset !== undefined) {
+      const start = astOffsetToIndex(model.text, node.pos.startOffset)
+      const end = astOffsetToIndex(model.text, node.pos.endOffset)
+      for (const match of model.text.slice(start, end).matchAll(/;/g)) separators.push(start + match.index!)
+      return
+    }
+    for (const child of node.children ?? []) visit(child)
+  }
+  for (const node of nodes) visit(node)
+  return separators
 }
 
 function isLegacyCitation(source: string | undefined, range: Range): boolean {
   const line = source?.split(/\r?\n/)[range.start.line] ?? ''
-  return line.slice(Math.max(0, range.start.character - 2), range.start.character) === '[@'
+  return line[range.start.character - 1] === '@'
 }
 
 function push(
@@ -351,7 +393,9 @@ function anchorKind(kind: IndexedKind): boolean {
 }
 
 function contains(range: Range, position: Position): boolean {
-  return position.line === range.start.line && position.character >= range.start.character && position.character <= range.end.character
+  if (position.line < range.start.line || position.line > range.end.line) return false
+  if (position.line === range.start.line && position.character < range.start.character) return false
+  return position.line !== range.end.line || position.character <= range.end.character
 }
 
 function rangeSize(range: Range): number {

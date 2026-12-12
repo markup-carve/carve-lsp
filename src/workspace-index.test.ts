@@ -192,3 +192,36 @@ test('citation uses in bibliography descriptions are not active references', () 
   const tokens = scanDocument('file:///cites.crv', source).filter((token) => token.kind === 'citation')
   assert.deepEqual(tokens.map(({ key, declaration }) => [key, declaration]), [['doe', true]])
 })
+
+test('citation keys follow parser text for smart arrows and multiline whitespace', () => {
+  const uri = 'file:///smart.crv'
+  const source = 'See :cite[a --> b] and :cite[foo\nbar].\n\n::: references\n:: a → b\n: Arrow.\n:: foo bar\n: Break.\n:::\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  assert.equal(index.definitions('citation', 'a → b').length, 1)
+  assert.equal(index.tokenAt(uri, { line: 1, character: 1 })?.key, 'foo bar')
+  assert.equal(index.references('citation', 'foo bar').length, 1)
+})
+
+test('semicolons in markup attributes do not split a citation key', () => {
+  const uri = 'file:///attrs.crv'
+  const source = 'See :cite[[doe]{title="x;y"}].\n\n::: references\n:: doe\n: Entry.\n:::\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  assert.equal(index.references('citation', 'doe').length, 1)
+  assert.equal(index.definitions('citation', 'doe').length, 1)
+})
+
+test('nested bracket groups in a citation produce no legacy citation token', () => {
+  const source = ':cite[foo; [@bar](x)]\n'
+  assert.deepEqual(scanDocument('file:///nested.crv', source).filter((token) => token.kind === 'citation')
+    .map(({ key, declaration }) => [key, declaration]), [['foo', false], ['@bar', false]])
+})
+
+test('a legacy citation in a mixed document limits rename to legacy keys', () => {
+  const uri = 'file:///mixed.crv'
+  const source = 'See [text; @doe] and :cite[doe].\n\n::: references\n:: doe\n: Entry.\n:::\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  assert.equal(index.rename(uri, { line: 0, character: 27 }, 'Jane Roe'), null)
+})
