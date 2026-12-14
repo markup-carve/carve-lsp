@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-15
+
+### Improvements
+
+- Renaming or moving a file or folder updates relative link and image destinations and Carve include paths in indexed documents. Clients that support `workspace/willRenameFiles` receive the edits before the rename; `workspace/didRenameFiles` provides a fallback (#714).
+
 ## [0.2.1] - 2026-12-12
 
 ### Fixed
