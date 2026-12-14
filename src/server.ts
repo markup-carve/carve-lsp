@@ -350,7 +350,15 @@ connection.workspace.onDidRenameFiles((params) => {
   const key = JSON.stringify(params.files)
   if (key !== lastWillRename) {
     const edit = fileRenameEdits(workspaceIndex, params.files)
-    if (edit) void connection.workspace.applyEdit({ label: 'Update Carve paths after rename', edit })
+    if (edit?.changes) {
+      const changes: typeof edit.changes = {}
+      for (const [uri, edits] of Object.entries(edit.changes)) {
+        const renamed = params.files.find((file) => uri === file.oldUri || uri.startsWith(file.oldUri + '/'))
+        const target = renamed ? renamed.newUri + uri.slice(renamed.oldUri.length) : uri
+        changes[target] = edits
+      }
+      void connection.workspace.applyEdit({ label: 'Update Carve paths after rename', edit: { changes } })
+    }
   }
   lastWillRename = ''
 })
