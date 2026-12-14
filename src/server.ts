@@ -85,6 +85,7 @@ import { inlayHints } from './inlay-hints.js'
 import { bareListMarkerHints, editedLine } from './list-marker-hints.js'
 import { selectionRanges } from './selection.js'
 import { WorkspaceIndex } from './workspace-index.js'
+import { fileRenameEdits } from './file-rename-links.js'
 import { backlinks, generatedNavigation, rebuildImpact, workspaceGraph } from './workspace-graph.js'
 import { indexWorkspace } from './workspace-loader.js'
 import { readFileSync, realpathSync, statSync } from 'node:fs'
@@ -206,6 +207,7 @@ connection.onInitialize((params) => {
       textDocumentSync: TextDocumentSyncKind.Incremental,
       documentSymbolProvider: true,
       workspaceSymbolProvider: true,
+      workspace: { fileOperations: { willRename: { filters: [{ pattern: { glob: '**/*' } }] }, didRename: { filters: [{ pattern: { glob: '**/*' } }] } } },
       hoverProvider: true,
       codeActionProvider: {
         codeActionKinds: [CodeActionKind.QuickFix, CodeActionKind.SourceFixAll, CodeActionKind.RefactorRewrite, EXPORT_KIND, UPGRADE_KIND],
@@ -337,6 +339,20 @@ documents.onDidClose((event) => {
   if (dependencyIndex.remove(event.document.uri)) refreshWatchers()
   if (!pullDiagnostics) connection.sendDiagnostics({ uri: event.document.uri, diagnostics: [] })
   revalidateIncludingDocuments(event.document.uri)
+})
+
+let lastWillRename = ''
+connection.workspace.onWillRenameFiles((params) => {
+  lastWillRename = JSON.stringify(params.files)
+  return fileRenameEdits(workspaceIndex, params.files)
+})
+connection.workspace.onDidRenameFiles((params) => {
+  const key = JSON.stringify(params.files)
+  if (key !== lastWillRename) {
+    const edit = fileRenameEdits(workspaceIndex, params.files)
+    if (edit) void connection.workspace.applyEdit({ label: 'Update Carve paths after rename', edit })
+  }
+  lastWillRename = ''
 })
 
 connection.onDidChangeWatchedFiles((params) => {

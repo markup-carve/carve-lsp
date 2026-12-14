@@ -1,0 +1,70 @@
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { WorkspaceEdit, TextEdit, Range } from 'vscode-languageserver-types'
+import { TextDocument } from 'vscode-languageserver-textdocument'
+import { documentLinks } from './document-links.js'
+import { findDirectives } from './include-directive.js'
+import type { WorkspaceIndex } from './workspace-index.js'
+
+export interface FileRename { oldUri: string; newUri: string }
+
+/** Rebase each authored relative path through all file and directory moves. */
+export function fileRenameEdits(index: WorkspaceIndex, files: readonly FileRename[]): WorkspaceEdit | null {
+  const moves = files.flatMap((file) => {
+    try { return [{ oldPath: fileURLToPath(file.oldUri), newPath: fileURLToPath(file.newUri) }] }
+    catch { return [] }
+  }).sort((a, b) => b.oldPath.length - a.oldPath.length)
+  if (!moves.length) return null
+  const changes: Record<string, TextEdit[]> = {}
+  for (const { uri, source } of index.documents()) {
+    let sourcePath: string
+    try { sourcePath = fileURLToPath(uri) } catch { continue }
+    const nextSource = moved(sourcePath, moves)
+    const document = TextDocument.create(uri, 'carve', 0, source)
+    const edits: TextEdit[] = []
+    const add = (value: string, range: Range) => {
+      if (!relativePath(value)) return
+      const [pathname, suffix] = splitSuffix(value)
+      const target = path.resolve(path.dirname(sourcePath), pathname)
+      const nextTarget = moved(target, moves)
+      if (nextTarget === target && nextSource === sourcePath) return
+      let replacement = path.relative(path.dirname(nextSource), nextTarget).split(path.sep).join('/')
+      if (!replacement.startsWith('.') && pathname.startsWith('./')) replacement = './' + replacement
+      if (!replacement) replacement = path.basename(nextTarget)
+      const next = replacement + suffix
+      if (next !== value) edits.push({ range, newText: next })
+    }
+    for (const link of documentLinks(uri, source)) {
+      if (!link.target) continue
+      const value = document.getText(link.range)
+      // A fallback range covering the whole construct is not safe to replace.
+      if (value.includes('[') || value.includes(']') || value.includes('(')) continue
+      add(value, link.range)
+    }
+    for (const directive of findDirectives(source)) {
+      const start = source.indexOf(directive.path, directive.start)
+      if (start < directive.start || start + directive.path.length > directive.end) continue
+      add(directive.path, { start: document.positionAt(start), end: document.positionAt(start + directive.path.length) })
+    }
+    if (edits.length) changes[uri] = edits.sort((a, b) => document.offsetAt(b.range.start) - document.offsetAt(a.range.start))
+  }
+  return Object.keys(changes).length ? { changes } : null
+}
+
+function moved(file: string, moves: readonly { oldPath: string; newPath: string }[]): string {
+  for (const move of moves) {
+    if (file === move.oldPath) return move.newPath
+    if (file.startsWith(move.oldPath + path.sep)) return move.newPath + file.slice(move.oldPath.length)
+  }
+  return file
+}
+
+function relativePath(value: string): boolean {
+  return value !== '' && !value.startsWith('/') && !value.startsWith('#') && !value.startsWith('//')
+    && !/^[a-z][a-z\d+.-]*:/i.test(value) && !value.includes('\\')
+}
+
+function splitSuffix(value: string): [string, string] {
+  const at = value.search(/[?#]/)
+  return at < 0 ? [value, ''] : [value.slice(0, at), value.slice(at)]
+}

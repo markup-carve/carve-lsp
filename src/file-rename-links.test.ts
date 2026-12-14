@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { pathToFileURL } from 'node:url'
+import { WorkspaceIndex } from './workspace-index.js'
+import { fileRenameEdits } from './file-rename-links.js'
+
+const uri = (name: string) => pathToFileURL('/project/' + name).toString()
+
+function updated(source: string, from: string, oldName: string, newName: string): string {
+  const index = new WorkspaceIndex()
+  index.update(uri(from), source, 1)
+  const edits = fileRenameEdits(index, [{ oldUri: uri(oldName), newUri: uri(newName) }])?.changes?.[uri(from)] ?? []
+  const lines = source.split('\n')
+  for (const edit of edits) {
+    const line = lines[edit.range.start.line]!
+    lines[edit.range.start.line] = line.slice(0, edit.range.start.character) + edit.newText + line.slice(edit.range.end.character)
+  }
+  return lines.join('\n')
+}
+
+test('renamed target updates links, images and includes without changing surrounding syntax', () => {
+  const source = '[read](assets/a.png) ![alt](assets/a.png)\n\n{{ assets/a.png }}\n'
+  assert.equal(updated(source, 'index.crv', 'assets/a.png', 'images/b.png'),
+    '[read](images/b.png) ![alt](images/b.png)\n\n{{ images/b.png }}\n')
+})
+
+test('moving a source document rebases paths to stationary targets', () => {
+  assert.equal(updated('[read](../target.crv)\n\n{{ ../target.crv }}\n', 'sub/page.crv', 'sub/page.crv', 'deep/page.crv'),
+    '[read](../target.crv)\n\n{{ ../target.crv }}\n')
+  assert.equal(updated('[read](target.crv)\n', 'page.crv', 'page.crv', 'deep/page.crv'), '[read](../target.crv)\n')
+})
+
+test('folder moves update references to files inside the folder', () => {
+  assert.equal(updated('![a](assets/photo.png)\n', 'page.crv', 'assets', 'media'), '![a](media/photo.png)\n')
+})
+
+test('external links and code are untouched', () => {
+  const source = '[web](https://site.test/a.png)\n\n`{{ assets/a.png }}`\n'
+  assert.equal(updated(source, 'page.crv', 'assets/a.png', 'media/b.png'), source)
+})
