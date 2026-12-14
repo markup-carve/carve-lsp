@@ -61,3 +61,20 @@ test('1,000 relative target and source variants rebase across nesting depths', (
     assert.equal(updated(source, sourceFile, targetFile, nextFile), `![image](renamed${i}.png)\n`)
   }
 })
+
+test('URL-encoded link paths match file URIs and remain parseable', () => {
+  assert.equal(updated('[x](old%20name.crv)\n', 'page.crv', 'old name.crv', 'new name.crv'), '[x](new%20name.crv)\n')
+  assert.equal(updated('[x](old.crv)\n', 'page.crv', 'old.crv', 'new name.crv'), '[x](new%20name.crv)\n')
+})
+
+test('bare include paths become quoted when the new path needs it', () => {
+  assert.equal(updated('{{ old.crv }}\n', 'page.crv', 'old.crv', 'new name.crv'), '{{ "new name.crv" }}\n')
+  assert.equal(updated('{{ old.crv }}\n', 'page.crv', 'old.crv', 'new#name.crv'), '{{ "new#name.crv" }}\n')
+})
+
+test('did-only rename uses the old location for an already indexed moved source', () => {
+  const index = new WorkspaceIndex()
+  index.update(uri('deep/page.crv'), '[x](target.crv)\n', 1)
+  const edit = fileRenameEdits(index, [{ oldUri: uri('page.crv'), newUri: uri('deep/page.crv') }], true)
+  assert.equal(edit?.changes?.[uri('deep/page.crv')]?.[0]?.newText, '../target.crv')
+})

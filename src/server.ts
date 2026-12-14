@@ -349,7 +349,7 @@ connection.workspace.onWillRenameFiles((params) => {
 connection.workspace.onDidRenameFiles((params) => {
   const key = JSON.stringify(params.files)
   if (key !== lastWillRename) {
-    const edit = fileRenameEdits(workspaceIndex, params.files)
+    const edit = fileRenameEdits(workspaceIndex, params.files, true)
     if (edit?.changes) {
       const changes: typeof edit.changes = {}
       for (const [uri, edits] of Object.entries(edit.changes)) {
