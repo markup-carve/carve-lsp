@@ -38,3 +38,8 @@ test('external links and code are untouched', () => {
   const source = '[web](https://site.test/a.png)\n\n`{{ assets/a.png }}`\n'
   assert.equal(updated(source, 'page.crv', 'assets/a.png', 'media/b.png'), source)
 })
+
+test('punctuation in paths is preserved', () => {
+  assert.equal(updated('[x](old[1].crv)\n', 'page.crv', 'old[1].crv', 'new(2).crv'), '[x](new(2).crv)\n')
+  assert.equal(updated('{{ \"old#1.crv\" }}\n', 'page.crv', 'old#1.crv', 'new#2.crv'), '{{ \"new#2.crv\" }}\n')
+})

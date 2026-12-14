@@ -22,9 +22,9 @@ export function fileRenameEdits(index: WorkspaceIndex, files: readonly FileRenam
     const nextSource = moved(sourcePath, moves)
     const document = TextDocument.create(uri, 'carve', 0, source)
     const edits: TextEdit[] = []
-    const add = (value: string, range: Range) => {
+    const add = (value: string, range: Range, include = false) => {
       if (!relativePath(value)) return
-      const [pathname, suffix] = splitSuffix(value)
+      const [pathname, suffix] = include ? [value, ''] : splitSuffix(value)
       const target = path.resolve(path.dirname(sourcePath), pathname)
       const nextTarget = moved(target, moves)
       if (nextTarget === target && nextSource === sourcePath) return
@@ -38,13 +38,13 @@ export function fileRenameEdits(index: WorkspaceIndex, files: readonly FileRenam
       if (!link.target) continue
       const value = document.getText(link.range)
       // A fallback range covering the whole construct is not safe to replace.
-      if (value.includes('[') || value.includes(']') || value.includes('(')) continue
+      if (link.tooltip !== `Open ${value}`) continue
       add(value, link.range)
     }
     for (const directive of findDirectives(source)) {
       const start = source.indexOf(directive.path, directive.start)
       if (start < directive.start || start + directive.path.length > directive.end) continue
-      add(directive.path, { start: document.positionAt(start), end: document.positionAt(start + directive.path.length) })
+      add(directive.path, { start: document.positionAt(start), end: document.positionAt(start + directive.path.length) }, true)
     }
     if (edits.length) changes[uri] = edits.sort((a, b) => document.offsetAt(b.range.start) - document.offsetAt(a.range.start))
   }
