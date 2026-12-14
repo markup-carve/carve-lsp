@@ -509,3 +509,7 @@ code lenses.
 ## Development
 
 Contributor setup, testing, and maintenance notes are in the [development guide](../docs/development.md).
+
+### Renaming files and folders
+
+When an editor sends `workspace/willRenameFiles`, the server returns edits for relative links, image paths, and `{{ path }}` includes in indexed Carve documents. Folder moves are included. Editors that send only `workspace/didRenameFiles` receive a follow-up workspace edit. The server indexes `.crv` files in the workspace at startup, subject to its workspace index limits; open documents use their current buffer contents.
