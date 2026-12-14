@@ -43,3 +43,8 @@ test('punctuation in paths is preserved', () => {
   assert.equal(updated('[x](old[1].crv)\n', 'page.crv', 'old[1].crv', 'new(2).crv'), '[x](new(2).crv)\n')
   assert.equal(updated('{{ \"old#1.crv\" }}\n', 'page.crv', 'old#1.crv', 'new#2.crv'), '{{ \"new#2.crv\" }}\n')
 })
+
+test('escaped quote in a quoted include remains escaped', () => {
+  assert.equal(updated('{{ "old\\"name.crv" }}\n', 'page.crv', 'old"name.crv', 'new"name.crv'),
+    '{{ "new\\"name.crv" }}\n')
+})

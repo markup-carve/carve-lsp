@@ -22,7 +22,7 @@ export function fileRenameEdits(index: WorkspaceIndex, files: readonly FileRenam
     const nextSource = moved(sourcePath, moves)
     const document = TextDocument.create(uri, 'carve', 0, source)
     const edits: TextEdit[] = []
-    const add = (value: string, range: Range, include = false) => {
+    const add = (value: string, range: Range, include = false, encode: (value: string) => string = (value) => value) => {
       if (!relativePath(value)) return
       const [pathname, suffix] = include ? [value, ''] : splitSuffix(value)
       const target = path.resolve(path.dirname(sourcePath), pathname)
@@ -32,7 +32,7 @@ export function fileRenameEdits(index: WorkspaceIndex, files: readonly FileRenam
       if (!replacement.startsWith('.') && pathname.startsWith('./')) replacement = './' + replacement
       if (!replacement) replacement = path.basename(nextTarget)
       const next = replacement + suffix
-      if (next !== value) edits.push({ range, newText: next })
+      if (next !== value) edits.push({ range, newText: encode(next) })
     }
     for (const link of documentLinks(uri, source)) {
       if (!link.target) continue
@@ -42,9 +42,12 @@ export function fileRenameEdits(index: WorkspaceIndex, files: readonly FileRenam
       add(value, link.range)
     }
     for (const directive of findDirectives(source)) {
-      const start = source.indexOf(directive.path, directive.start)
-      if (start < directive.start || start + directive.path.length > directive.end) continue
-      add(directive.path, { start: document.positionAt(start), end: document.positionAt(start + directive.path.length) }, true)
+      const token = /^\{\{\s+(?:"((?:\\.|[^"\\])*)"|“([^”]*)”|([^#@}\s"“]+))/.exec(directive.raw)
+      if (!token) continue
+      const rawPath = token[1] ?? token[2] ?? token[3]!
+      const start = directive.start + token[0].length - rawPath.length - (token[1] !== undefined || token[2] !== undefined ? 1 : 0)
+      const encode = token[1] !== undefined ? (value: string) => value.replace(/(["\\])/g, '\\$1') : (value: string) => value
+      add(directive.path, { start: document.positionAt(start), end: document.positionAt(start + rawPath.length) }, true, encode)
     }
     if (edits.length) changes[uri] = edits.sort((a, b) => document.offsetAt(b.range.start) - document.offsetAt(a.range.start))
   }
