@@ -48,3 +48,16 @@ test('escaped quote in a quoted include remains escaped', () => {
   assert.equal(updated('{{ "old\\"name.crv" }}\n', 'page.crv', 'old"name.crv', 'new"name.crv'),
     '{{ "new\\"name.crv" }}\n')
 })
+
+test('1,000 relative target and source variants rebase across nesting depths', () => {
+  for (let i = 0; i < 1000; i += 1) {
+    const depth = i % 5
+    const folder = Array.from({ length: depth }, (_, j) => `d${j}`).join('/')
+    const prefix = folder ? folder + '/' : ''
+    const sourceFile = `${prefix}page${i}.crv`
+    const targetFile = `${prefix}asset${i}.png`
+    const nextFile = `${prefix}renamed${i}.png`
+    const source = `![image](asset${i}.png)\n`
+    assert.equal(updated(source, sourceFile, targetFile, nextFile), `![image](renamed${i}.png)\n`)
+  }
+})
