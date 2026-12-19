@@ -1,7 +1,7 @@
 import { type Position, type Range } from 'vscode-languageserver-types'
 import { parse, type Document } from './engine.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
-import { CrossrefModel } from './crossref-model.js'
+import { CrossrefModel, declaresBlockId, VERBATIM } from './crossref-model.js'
 import { type IncludeOptions } from './includes.js'
 import { astColumnToCharacter, astOffsetToIndex } from './position.js'
 import { ownStartLine } from './tree.js'
@@ -45,7 +45,6 @@ export interface ReferenceModel {
   offsetAt(position: Position): number
 }
 
-const VERBATIM = new Set(['code_block', 'raw_block', 'comment', 'code', 'raw_inline', 'math', 'frontmatter', 'autolink'])
 
 export function normalizeLabel(label: string): string {
   return label.replace(/\s+/g, ' ').trim()
@@ -93,8 +92,9 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
     return { start: index(pos.startOffset), end: index(pos.endOffset) }
   }
 
+  // A label an included file defines binds a root reference too.
   const definedLabels = new Set<string>()
-  walkNodes(doc, (node) => {
+  walkNodes(crossref.targets, (node) => {
     if (node.type === 'link_reference_definition' && typeof node.key === 'string') definedLabels.add(normalizeLabel(node.key))
   })
 
@@ -104,9 +104,7 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
     // An unreferenced footnote renders nothing, so nothing in it declares an id.
     const anchored = crossref.anchored(node)
     const attrId = anchored ? (node.attrs as { id?: string } | undefined)?.id : undefined
-    // Among verbatim blocks only a code block renders its id (a fragment target, or a numbered listing).
-    if (at && attrId && node.type !== 'heading' && (!VERBATIM.has(node.type!) || node.type === 'code_block') &&
-      !ancestors.some((ancestor) => INLINE_HOSTS.has(ancestor.type!))) {
+    if (at && attrId && declaresBlockId(node, ancestors)) {
       const authored = blockIdRange(lines, node, attrId, positionAt(at.start))
       if (authored) sites.push({ kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored })
     }
@@ -204,6 +202,9 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
           const target = typeof resolvedHref === 'string' ? resolvedHref : ''
           if (!definedLabels.has(key) && collapsed && target.startsWith('#')) {
             sites.push({ kind: 'heading', key: target.slice(1), declaration: false, implicit: true, label: rawLabel, node, range: range(at.start, at.end), keyRange: null })
+          } else if (!definedLabels.has(key) && collapsed && target === '' && crossref.merged) {
+            // The merged render leaves it literal: an implicit heading reference that reaches nothing (empty key).
+            sites.push({ kind: 'heading', key: '', declaration: false, implicit: true, label: rawLabel, node, range: range(at.start, at.end), keyRange: null })
           } else {
             sites.push({ kind: 'linkref', key, declaration: false, node, range: range(at.start, at.end), keyRange })
           }
@@ -259,8 +260,6 @@ export function contains(range: Range, position: Position): boolean {
 function size(range: Range): number {
   return (range.end.line - range.start.line) * 1_000_000 + range.end.character - range.start.character
 }
-
-const INLINE_HOSTS = new Set(['paragraph', 'heading', 'table_cell', 'definition_term', 'line_block'])
 
 // Where a block's authored id is written: its opener or an attribute line of its span.
 function blockIdRange(lines: string[], node: AstNode, id: string, start: Position): Range | null {

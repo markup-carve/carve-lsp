@@ -44,7 +44,7 @@ export function definitionLookup(
 ): { location: Location | null, final: boolean } {
   const included = includeDefinitionAt(source, position, includes)
   if (included) return { location: included, final: true }
-  const model = referenceModel(source, includes)
+  const model = modelAt(source, position, includes)
   const lines = model.lines
   const line = lines[position.line] ?? ''
   if (inVerbatim(model, model.offsetAt(position))) return { location: null, final: false }
@@ -61,6 +61,17 @@ export function definitionLookup(
   }
 
   return { location: otherDefinition(uri, source, model, line, position, includes), final: false }
+}
+
+/**
+ * The reference model for this cursor. Only a reference that can name a heading or block id needs the merged document
+ * (a collapsed `[label][]` may resolve only after the merge), so footnotes, citations and snippets skip the merge.
+ */
+function modelAt(source: string, position: Position, includes: IncludeOptions | undefined): ReferenceModel {
+  const plain = referenceModel(source)
+  if (!includes?.resolver) return plain
+  const needsMerge = siteAt(plain, position, (site) => !site.declaration && (site.kind === 'heading' || site.kind === 'linkref'))
+  return needsMerge ? referenceModel(source, includes) : plain
 }
 
 function otherDefinition(
@@ -156,7 +167,7 @@ function crossrefDefinition(uri: string, source: string, model: ReferenceModel, 
   if (site.implicit && target.kind !== 'heading') return null
   // A captioned host in the open document has no single definition line (its id sits above it, its caption below):
   // the jump lands on the host's own first line.
-  if (target.kind === 'caption' && (target.pos as { file?: string }).file === undefined) {
+  if (target.kind !== 'heading' && (target.pos as { file?: string }).file === undefined) {
     return locationAtLine(uri, ownStartLine(target.pos, sourceLines(source)))
   }
   return crossref.locate(uri, target.pos, source)

@@ -1,5 +1,5 @@
 import { type Location, type Position, type ReferenceContext } from 'vscode-languageserver-types'
-import { type InlineNode, type Position as SourcePosition } from './engine.js'
+import { type Document, type InlineNode, type Position as SourcePosition } from './engine.js'
 import { ownStartLine } from './tree.js'
 import { astColumnToCharacter } from './position.js'
 import { smartPunctuationText } from './inline-text.js'
@@ -8,7 +8,7 @@ import { walkNodes, type AstNode } from './ast-walk.js'
 import { crossrefScopeNodes, resolvedNode } from './crossref-scope.js'
 import { type CrossrefModel } from './crossref-model.js'
 import { type IncludeOptions } from './includes.js'
-import { contains, inVerbatim, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
+import { contains, inVerbatim, normalizeLabel, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
 
 /**
  * Find-references for Carve constructs (same-document scope).
@@ -108,11 +108,12 @@ function resolveHeadingGroup(
   position: Position,
   context: ReferenceContext,
 ): Location[] | null {
-  // Cursor anywhere on a heading's line
+  // Cursor anywhere on a heading's line, or on the id an attribute line above it writes
   const heading = model.sites.find((site) =>
-    site.kind === 'heading' && site.declaration && site.node?.pos !== undefined && ownStartLine(site.node.pos, model.lines) === position.line)
+    site.kind === 'heading' && site.declaration && site.node?.pos !== undefined &&
+    (ownStartLine(site.node.pos, model.lines) === position.line || (site.keyRange !== null && contains(site.keyRange, position))))
   if (heading) {
-    return collectRefs(uri, model, heading.key, rootDeclaration(position.line, 'heading'), context)
+    return collectRefs(uri, model, heading.key, rootDeclaration(ownStartLine(heading.node!.pos!, model.lines), 'heading'), context)
   }
 
   return usageGroup(uri, model, position, context)
@@ -243,7 +244,7 @@ function findDeclarationById(
   const crossref = model.crossref
   // A crossref takes the first numbered host, a fragment link the first host.
   const target = crossref?.target(targetId, xref)
-  return crossref && target ? declarationAt(model, target.pos, target.kind) : null
+  return crossref && target ? declarationAt(model, target.pos, target.kind === 'heading' ? 'heading' : 'caption') : null
 }
 
 /**
@@ -302,9 +303,10 @@ function collectRefs(
 /** The usages inside included files: the merged tree holds them with their file, and only what reaches the target counts. */
 function includedUsages(crossref: CrossrefModel, id: string, declaration: Declaration, reachesHere: (xref: boolean) => boolean): Location[] {
   const locs: Location[] = []
+  const defined = definedLabels(crossref.targets)
   walkNodes(crossref.targets, (node) => {
     const pos = node.pos as SourcePosition | undefined
-    if (pos === undefined || (pos as { file?: string }).file === undefined || !usesId(crossref, node, id, declaration)) return
+    if (pos === undefined || (pos as { file?: string }).file === undefined || !usesId(crossref, node, id, declaration, defined)) return
     if (!reachesHere(node.type === 'xref')) return
     const at = crossref.span(pos)
     if (at) locs.push(at)
@@ -312,13 +314,24 @@ function includedUsages(crossref: CrossrefModel, id: string, declaration: Declar
   return locs
 }
 
-function usesId(crossref: CrossrefModel, node: AstNode, id: string, declaration: Declaration): boolean {
+function usesId(crossref: CrossrefModel, node: AstNode, id: string, declaration: Declaration, defined: Set<string>): boolean {
   if (node.type === 'xref') return node.namespace === 'heading' && node.key === id
   if (node.type !== 'link' && node.type !== 'image') return false
   const href = resolvedNode(crossref.targets, node).href
   if (href !== `#${id}`) return false
-  // A collapsed reference reaches a heading only (PART 9R R1).
-  return node.namespace !== 'link' || typeof node.key !== 'string' || declaration.kind === 'heading'
+  if (node.namespace !== 'link' || typeof node.key !== 'string') return true
+  // A reference bound to a `[label]:` definition belongs to that label's group, as in the root; an unbound collapsed
+  // reference reaches a heading only (PART 9R R1).
+  return !defined.has(normalizeLabel(node.key)) && declaration.kind === 'heading'
+}
+
+// Every `[label]:` the merged document defines, the labels a reference-style link binds to.
+function definedLabels(doc: Document): Set<string> {
+  const labels = new Set<string>()
+  walkNodes(doc, (node) => {
+    if (node.type === 'link_reference_definition' && typeof node.key === 'string') labels.add(normalizeLabel(node.key))
+  })
+  return labels
 }
 
 // ---------------------------------------------------------------------------

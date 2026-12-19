@@ -10,10 +10,11 @@ import { ownStartLine } from './tree.js'
 
 type Heading = import('./engine.js').Heading
 
-/** What a crossref id names: a heading, or a captioned host. */
+/** What a crossref id names: a heading, a captioned host, or (for a fragment link) another block carrying the id. */
 export type CrossrefTarget =
   | { kind: 'heading', node: Heading, pos: SourcePosition }
   | { kind: 'caption', node: CaptionTarget, pos: SourcePosition }
+  | { kind: 'block', node: AstNode, pos: SourcePosition }
 
 /**
  * The one tree every crossref feature resolves against (#731). When a resolver is configured and the document
@@ -84,13 +85,34 @@ export class CrossrefModel {
     return null
   }
 
-  /** What `id` names: a heading first, then the first numbered host for a crossref or the first host for a fragment link. */
+  /**
+   * What `id` names: a heading first, then the first numbered host for a crossref or the first host for a fragment
+   * link, and for a fragment link any other block that renders the id (a paragraph, an uncaptioned listing).
+   */
   target(id: string, xref: boolean): CrossrefTarget | null {
     const doc = this.targets
     const heading = this.findHeading((candidate) => anchorHeadingId(doc, candidate) === id)
     if (heading?.pos) return { kind: 'heading', node: heading, pos: heading.pos }
     const caption = xref ? crossrefTargetById(doc, id) : captionTargetById(doc, id)
-    return caption?.pos ? { kind: 'caption', node: caption, pos: caption.pos } : null
+    if (caption?.pos) return { kind: 'caption', node: caption, pos: caption.pos }
+    const block = xref ? undefined : this.blockIds().get(id)
+    return block?.pos ? { kind: 'block', node: block, pos: block.pos as SourcePosition } : null
+  }
+
+  private blocks: Map<string, AstNode> | undefined
+
+  // The first anchored block declaring each id, for fragment links.
+  private blockIds(): Map<string, AstNode> {
+    if (this.blocks) return this.blocks
+    const blocks = new Map<string, AstNode>()
+    const doc = this.targets
+    walkNodes(doc, (node, ancestors) => {
+      const id = (node.attrs as { id?: string } | undefined)?.id
+      if (id === undefined || blocks.has(id) || !declaresBlockId(node, ancestors) || !inCrossrefScope(doc, node)) return
+      blocks.set(id, node)
+    })
+    this.blocks = blocks
+    return blocks
   }
 
   /** Whether a root node is the host `id` resolves to. */
@@ -101,7 +123,7 @@ export class CrossrefModel {
 
   /** A host owns its id when a fragment link or a crossref resolves to it: the first host, or the first numbered one. */
   ownsPos(id: string, pos: object): boolean {
-    return captionTargetById(this.targets, id)?.pos === pos || crossrefTargetById(this.targets, id)?.pos === pos
+    return this.target(id, false)?.pos === pos || this.target(id, true)?.pos === pos
   }
 
   /** The included file a target-tree position sits in, when it has a real path; undefined for the root. */
@@ -150,6 +172,15 @@ export class CrossrefModel {
       },
     }
   }
+}
+
+export const VERBATIM = new Set(['code_block', 'raw_block', 'comment', 'code', 'raw_inline', 'math', 'frontmatter', 'autolink'])
+const INLINE_HOSTS = new Set(['paragraph', 'heading', 'table_cell', 'definition_term', 'line_block'])
+
+/** Whether a node with an id renders it as a block anchor: among verbatim blocks only a code block does. */
+export function declaresBlockId(node: AstNode, ancestors: readonly AstNode[]): boolean {
+  return node.type !== 'heading' && (!VERBATIM.has(node.type!) || node.type === 'code_block') &&
+    !ancestors.some((ancestor) => INLINE_HOSTS.has(ancestor.type!))
 }
 
 const holdsIncludeByDoc = new WeakMap<Document, boolean>()

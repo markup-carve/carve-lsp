@@ -144,3 +144,37 @@ test('a collapsed reference with a formatted label reaches the heading the rende
   assert.equal(location?.uri, childUri('child.crv'))
   assert.equal(location?.range.start.line, 0)
 })
+
+test('a fragment link to a paragraph id resolves in the merged document', () => {
+  const includes = includesOf({ '/book/child.crv': 'Child.\n' })
+  const source = '{{ child.crv }}\n\n{#p}\nParagraph.\n\nSee [Go](#p).\n'
+  assert.match(rendered(source, includes), /<p id="p">Paragraph\.<\/p>/)
+  const index = indexOf({ [ROOT]: source })
+  assert.equal(definitionRequest(index, ROOT, source, on(source, '[Go](#p)', 6), includes)?.range.start.line, 3)
+  const usage = on(source, '[Go](#p)', 0)
+  assert.deepEqual(spots(referencesRequest(index, ROOT, source, { line: 2, character: 2 }, { includeDeclaration: false }, includes)), [[ROOT, usage.line, usage.character]])
+})
+
+test('references on a heading id written on its attribute line', () => {
+  const child = { '/book/child.crv': 'Also </#target>.\n' }
+  const includes = includesOf(child)
+  const source = '{{ child.crv }}\n\n{#target}\n# Heading\n\nSee </#target>.\n'
+  assert.match(rendered(source, includes), /Also <a href="#target">Heading<\/a>/)
+  const index = indexOf({ [ROOT]: source, [childUri('child.crv')]: child['/book/child.crv'] })
+  assert.deepEqual(spots(referencesRequest(index, ROOT, source, { line: 2, character: 3 }, { includeDeclaration: true }, includes)),
+    [[ROOT, 3, 0], [ROOT, 5, 4], [childUri('child.crv'), 0, 5]])
+})
+
+test('a collapsed reference the merge leaves literal has no references', () => {
+  const includes = includesOf(overriddenChild)
+  const index = indexOf({ [ROOT]: overriddenRoot })
+  assert.deepEqual(referencesRequest(index, ROOT, overriddenRoot, on(overriddenRoot, '[Local][]'), { includeDeclaration: true }, includes), [])
+})
+
+test('an included link bound to a link reference definition stays in that label group', () => {
+  const includes = includesOf({ '/book/child.crv': 'Also [see][foo].\n' })
+  const source = '{{ child.crv }}\n\n# A\n\n[foo]: #A\n\nSee </#A> and [see][foo].\n'
+  const index = indexOf({ [ROOT]: source })
+  const xref = on(source, '</#A>', 0)
+  assert.deepEqual(spots(referencesRequest(index, ROOT, source, { line: 2, character: 2 }, { includeDeclaration: true }, includes)), [[ROOT, 2, 0], [ROOT, xref.line, xref.character]])
+})
