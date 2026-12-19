@@ -5,6 +5,8 @@ import { render } from './engine.js'
 import { definitionAt } from './definition.js'
 import { hoverAt } from './hover.js'
 import { referencesAt } from './references.js'
+import { referencesRequest } from './references-request.js'
+import { WorkspaceIndex } from './workspace-index.js'
 import { v2IncludeConfig } from './includes.js'
 import type { IncludeResolved, IncludeResolver } from './include-path.js'
 
@@ -86,4 +88,55 @@ test('a snippet use the derived-text budget refuses contributes no footnote refe
   assert.match(text, /Resolves to \*\*Table 1\*\* \(table\)\./)
   const tableLine = source.split('\n').indexOf('    | a |')
   assert.equal(definitionAt('file:///d.crv', source, at(source, '</#x>'))?.range.start.line, tableLine)
+})
+
+test('a references request on the id inside a crossref keeps the document grouping', () => {
+  const source = 'Text[^n].\n\n[^n]: {#x}\n    ![b](b.png)\n    ^ Figure #: B\n\n{#x}\n| t |\n\nSee </#x> and [l](#x).\n'
+  const index = new WorkspaceIndex()
+  index.update('file:///d.crv', source, 1)
+  const row = refLine(source)
+  const xref = source.split('\n')[row]!.indexOf('</#x>')
+  const context = { includeDeclaration: true }
+  assert.deepEqual(lines(referencesRequest(index, 'file:///d.crv', source, { line: row, character: xref + 3 }, context)), [[3, 0], [row, xref]])
+})
+
+test('an expanded snippet resolves its footnote in the file that defines the snippet', () => {
+  const includes = includesOf({ '/book/child.crv': '{$s}: Via[^a].\n\n[^a]: {#x}\n    # CH\n' })
+  const source = '{{ child.crv }}\n\nUse {{ $s }}.\n\nSee </#x>.\n'
+  assert.equal(engineText(source, { includes: v2IncludeConfig(includes)! }), 'CH')
+  const location = definitionAt('file:///book/main.crv', source, at(source, '</#x>'), includes)
+  assert.equal(location?.uri, pathToFileURL('/book/child.crv').toString())
+  assert.equal(location?.range.start.line, 3)
+})
+
+test('a file included twice keeps both occurrences when a snippet is in use', () => {
+  const includes = includesOf({ '/book/child.crv': '# Child\n' })
+  const source = '{$s}: s\n\n{{ child.crv }}\n\n{{ child.crv }}\n\nUse {{ $s }}.\n\nSee </#Child-2>.\n'
+  assert.match(render(source, { includes: v2IncludeConfig(includes)! }), /<a href="#Child-2">Child<\/a>/)
+  const location = definitionAt('file:///book/main.crv', source, at(source, '</#Child-2>'), includes)
+  assert.equal(location?.uri, pathToFileURL('/book/child.crv').toString())
+  assert.equal(location?.range.start.line, 0)
+})
+
+test('a heading id takes the snippet text a render expands into it', () => {
+  const includes = includesOf({ '/book/child.crv': '# Child {{ $s }}\n' })
+  const source = '{$s}: Title\n\n{{ child.crv }}\n\n# Child\n\nSee </#Child>.\n'
+  assert.match(render(source, { includes: v2IncludeConfig(includes)! }), /<section id="Child-Title">/)
+  const location = definitionAt('file:///book/main.crv', source, at(source, '</#Child>'), includes)
+  assert.equal(location?.uri, 'file:///book/main.crv')
+  assert.equal(location?.range.start.line, 4)
+})
+
+test('a shadowed snippet definition keeps no footnote in scope', () => {
+  const source = '{$s}: plain\n\n{$s}: Via[^u].\n\n{#x}\n| t |\n^ Table #: T\n\nUse {{ $s }}.\n\n[^u]: {#x}\n    # U\n\nSee </#x>.\n'
+  assert.equal(engineText(source), 'Table 1')
+  assert.equal(definitionAt('file:///d.crv', source, at(source, '</#x>'))?.range.start.line, 5)
+})
+
+test('a numbered listing that owns only the crossref answers references from its opener', () => {
+  const source = '{#x}\n| t |\n\n{#x}\n```js\nx\n```\n^ Listing #: L\n\nSee </#x>.\n'
+  assert.equal(engineText(source), 'Listing 1')
+  const row = refLine(source)
+  const context = { includeDeclaration: true }
+  assert.deepEqual(lines(referencesAt('file:///d.crv', source, { line: 4, character: 1 }, context)), [[4, 0], [row, 4]])
 })

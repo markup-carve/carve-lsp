@@ -1,5 +1,6 @@
 import { renderView, type Document } from './engine.js'
-import { walkNodes, type AstNode } from './ast-walk.js'
+import { type AstNode } from './ast-walk.js'
+import { headingId } from './tree.js'
 
 /**
  * The nodes a `</#id>` can resolve against, in the order the engine registers
@@ -21,6 +22,11 @@ export function inCrossrefScope(doc: Document, node: unknown): boolean {
   const scope = scopeOf(doc)
   scope.members ??= new Set<unknown>(scope.nodes)
   return scope.members.has(node)
+}
+
+/** The id a render gives a heading: a snippet in its text changes the generated id. */
+export function anchorHeadingId(doc: Document, heading: { attrs?: { id?: string }; generatedId?: string }): string | undefined {
+  return headingId(resolvedNode(doc, heading))
 }
 
 /** The resolved-view copy of a parse node, which carries the numbers a render gives (a caption's `n`). */
@@ -52,22 +58,67 @@ function collectScope(doc: Document): Scope {
     // A tree the resolve stage refuses keeps the parse tree: snippet uses then count as unexpanded.
     return { nodes: own.nodes, resolved: new Map() }
   }
-  const byPlace = new Map<string, AstNode>()
-  walkNodes(doc, (node) => {
-    const key = placeKey(node)
-    if (key !== null && !byPlace.has(key)) byPlace.set(key, node)
-  })
+  const twins = twinsOf(view, doc as unknown as AstNode)
   const nodes: AstNode[] = []
   const resolved = new Map<AstNode, AstNode>()
   for (const copy of new ScopeWalk(view).nodes) {
-    // A snippet's expanded copy has no source position and no parse twin; it holds no anchor either.
-    const key = placeKey(copy)
-    const own = key === null ? undefined : byPlace.get(key)
-    if (own === undefined || resolved.has(own)) continue
-    resolved.set(own, copy)
-    nodes.push(own)
+    const twin = twins.get(copy)
+    if (twin === undefined || resolved.has(twin)) continue
+    resolved.set(twin, copy)
+    nodes.push(twin)
   }
   return { nodes, resolved }
+}
+
+/**
+ * Each positioned node of the resolved view, paired with its parse node: the nth node of a type and source span in
+ * one tree is the nth in the other, so a file included twice keeps its two occurrences apart. A snippet's expanded
+ * copy has no position and no twin; it holds no anchor either.
+ */
+function twinsOf(view: AstNode, doc: AstNode): Map<AstNode, AstNode> {
+  const byPlace = new Map<string, AstNode[]>()
+  forEachNode(doc, (node) => {
+    const key = placeKey(node)
+    if (key === null) return
+    const list = byPlace.get(key)
+    if (list) list.push(node)
+    else byPlace.set(key, [node])
+  })
+  const twins = new Map<AstNode, AstNode>()
+  const seenAt = new Map<string, number>()
+  forEachNode(view, (node) => {
+    const key = placeKey(node)
+    if (key === null) return
+    const at = seenAt.get(key) ?? 0
+    seenAt.set(key, at + 1)
+    const twin = byPlace.get(key)?.[at]
+    if (twin !== undefined) twins.set(node, twin)
+  })
+  return twins
+}
+
+/** Pre-order over every property but `pos` and `attrs`, like `walkNodes`, without recursion. */
+function forEachNode(root: unknown, visit: (node: AstNode) => void): void {
+  const stack: unknown[] = [root]
+  for (let value = stack.pop(); value !== undefined; value = stack.pop()) {
+    if (Array.isArray(value)) {
+      for (let at = value.length - 1; at >= 0; at--) stack.push(value[at])
+      continue
+    }
+    if (!value || typeof value !== 'object') continue
+    const node = value as AstNode
+    if (typeof node.type === 'string') visit(node)
+    pushChildren(node, (child) => stack.push(child))
+  }
+}
+
+function pushChildren(node: AstNode, push: (child: object) => void): void {
+  const names = Object.keys(node)
+  for (let at = names.length - 1; at >= 0; at--) {
+    const name = names[at]!
+    const child = node[name]
+    if (name !== 'pos' && name !== 'attrs' && child !== null && typeof child === 'object') push(child)
+  }
 }
 
 type Pos = { file?: unknown, startOffset?: number, endOffset?: number } | undefined
@@ -99,27 +150,50 @@ class NoteScope {
 }
 
 type Item = { value: unknown, scope: NoteScope }
+type Snippet = { node: AstNode, scope: NoteScope }
 
 class ScopeWalk {
   readonly nodes: AstNode[] = []
   private readonly seen = new Set<AstNode>()
   private readonly pending: Array<{ note: AstNode, scope: NoteScope }> = []
-  private readonly snippets: AstNode[] = []
   private readonly root: NoteScope
+  private readonly fileScopes = new Map<AstNode, NoteScope>()
+  // The winning definition of each snippet name, and the file scope it was written in.
+  private readonly snippets = new Map<string, Snippet>()
   private unresolvedInclude = false
   sawSnippetUse = false
   private drained = 0
 
   constructor(doc: AstNode) {
     this.root = new NoteScope(null, doc)
+    this.collectSnippets(doc, this.root)
     this.walkBody(doc.children, this.root)
     this.drain()
     // An unresolved include may reference any root footnote, so with one present none is ruled out.
     if (this.unresolvedInclude) for (const note of this.root.notes.values()) this.queue(note, this.root)
     this.drain()
     // Another file may use a snippet defined here: what its body references stays in scope, after the local uses.
-    for (const snippet of this.snippets) this.walkBody(snippet.children ?? [], this.root)
+    for (const { node, scope } of this.snippets.values()) this.walkBody(node.children ?? [], scope)
     this.drain()
+  }
+
+  private fileScope(include: AstNode, outer: NoteScope): NoteScope {
+    let scope = this.fileScopes.get(include)
+    if (!scope) {
+      scope = new NoteScope(outer, include)
+      this.fileScopes.set(include, scope)
+    }
+    return scope
+  }
+
+  // A file's definitions sit at its top level; the first definition of a name in the expanded tree wins (C2-N-090).
+  private collectSnippets(owner: AstNode, scope: NoteScope): void {
+    for (const child of Array.isArray(owner.children) ? owner.children as AstNode[] : []) {
+      if (child?.type === 'snippet_definition' && typeof child.name === 'string' && !this.snippets.has(child.name)) {
+        this.snippets.set(child.name, { node: child, scope })
+      }
+      if (child?.type === 'include' && Array.isArray(child.children)) this.collectSnippets(child, this.fileScope(child, scope))
+    }
   }
 
   private drain(): void {
@@ -136,7 +210,6 @@ class ScopeWalk {
   }
 
   // Iterative: an expanded snippet chain can nest inlines deeper than the call stack.
-  // Pre-order like `walkNodes`: every property but `pos` and `attrs`.
   private walkBody(body: unknown, scope: NoteScope): void {
     const stack: Item[] = [{ value: body, scope }]
     for (let item = stack.pop(); item !== undefined; item = stack.pop()) {
@@ -149,27 +222,26 @@ class ScopeWalk {
       const node = value as AstNode
       let inner = item.scope
       if (typeof node.type === 'string') {
-        if (!this.visit(node, item.scope)) continue
+        inner = this.copyScope(node) ?? inner
+        if (!this.visit(node, inner)) continue
         // A resolved include is a file scope of its own; its labels shadow the including file's.
-        if (node.type === 'include' && Array.isArray(node.children)) inner = new NoteScope(item.scope, node)
+        if (node.type === 'include' && Array.isArray(node.children)) inner = this.fileScope(node, inner)
       }
-      const names = Object.keys(node)
-      for (let at = names.length - 1; at >= 0; at--) {
-        const name = names[at]!
-        const child = node[name]
-        if (name !== 'pos' && name !== 'attrs' && child !== null && typeof child === 'object') stack.push({ value: child, scope: inner })
-      }
+      pushChildren(node, (child) => stack.push({ value: child, scope: inner }))
     }
+  }
+
+  // An expanded snippet copy resolves in the scope of the file that defines the snippet (carve-js `scopeForCopy`).
+  private copyScope(node: AstNode): NoteScope | undefined {
+    const origin = node.origin as { kind?: unknown, name?: unknown } | undefined
+    if (origin?.kind !== 'snippet' || typeof origin.name !== 'string') return undefined
+    return this.snippets.get(origin.name)?.scope ?? this.root
   }
 
   /** Records one node; false skips its subtree. */
   private visit(node: AstNode, scope: NoteScope): boolean {
     // A definition is no content where it is written; a snippet's body counts where the engine expanded it.
-    if (node.type === 'footnote') return false
-    if (node.type === 'snippet_definition') {
-      this.snippets.push(node)
-      return false
-    }
+    if (node.type === 'footnote' || node.type === 'snippet_definition') return false
     if (node.type === 'inline_footnote') {
       this.queue(node, scope)
       return false

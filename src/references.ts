@@ -1,11 +1,11 @@
 import { type Location, type Position, type ReferenceContext } from 'vscode-languageserver-types'
 import { type Document, type InlineNode } from './engine.js'
-import { headingId, ownStartLine } from './tree.js'
+import { ownStartLine } from './tree.js'
 import { astColumnToCharacter } from './position.js'
 import { smartPunctuationText } from './inline-text.js'
 import { captionTargetById, captionTargets, crossrefTargetById } from './captions.js'
 import { walkNodes } from './ast-walk.js'
-import { crossrefScopeNodes } from './crossref-scope.js'
+import { anchorHeadingId, crossrefScopeNodes } from './crossref-scope.js'
 import { contains, implicitKey, inVerbatim, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
 
 /**
@@ -36,9 +36,9 @@ export function referencesAt(
     // A listing's id declares inside its verbatim span; other verbatim text answers nothing.
     const listing = listingDeclaredAt(model, position.line)
     if (listing === null) return null
-    const declaration = findDeclarationById(model, listing)
     // A heading that reuses the id wins it, and the listing then declares nothing.
-    return declaration?.kind === 'caption' ? collectRefs(uri, model, listing, declaration, context) : null
+    if (findDeclarationById(model, listing.id)?.kind !== 'caption') return null
+    return collectRefs(uri, model, listing.id, { line: listing.line, kind: 'caption' }, context)
   }
 
   // Detect what construct the cursor sits on, then gather all locations.
@@ -161,12 +161,13 @@ function ownsId(doc: Document, id: string, pos: object): boolean {
 }
 
 // The id of the listing whose opener, or authored id line, is this line, when that listing is the id's crossref target.
-function listingDeclaredAt(model: ReferenceModel, lineIndex: number): string | null {
+function listingDeclaredAt(model: ReferenceModel, lineIndex: number): { id: string, line: number } | null {
   const site = model.sites.find((candidate) =>
     candidate.kind === 'caption' && candidate.declaration && candidate.node?.type === 'code_block' && candidate.node.pos !== undefined &&
     (ownStartLine(candidate.node.pos, model.lines) === lineIndex || candidate.keyRange?.start.line === lineIndex))
-  if (!site || !model.doc) return null
-  return captionTargetById(model.doc, site.key)?.pos === site.node?.pos ? site.key : null
+  const pos = site?.node?.pos
+  if (!site || !pos || !model.doc) return null
+  return ownsId(model.doc, site.key, pos) ? { id: site.key, line: ownStartLine(pos, model.lines) } : null
 }
 
 // Where the host's span starts on this line: an enclosing container's marker and attributes sit before it.
@@ -195,7 +196,7 @@ function findDeclarationById(
 ): Declaration | null {
   const doc = model.doc
   if (!doc) return null
-  const heading = findHeading(doc, (candidate) => headingId(candidate) === targetId)
+  const heading = findHeading(doc, (candidate) => anchorHeadingId(doc, candidate) === targetId)
   if (heading?.pos) {
     return {
       line: ownStartLine(heading.pos, model.lines),

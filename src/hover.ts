@@ -9,10 +9,9 @@ import {
 } from './engine.js'
 import { astColumnToCharacter, characterToAstColumn, sourceLines } from './position.js'
 import { crossrefTargetById, type CaptionTarget } from './captions.js'
-import { headingId } from './tree.js'
 import { colonFenceHover } from './colon-fences.js'
 import { walkNodes } from './ast-walk.js'
-import { crossrefScopeNodes } from './crossref-scope.js'
+import { anchorHeadingId, crossrefScopeNodes } from './crossref-scope.js'
 import { resolvedDocument } from './parse-cache.js'
 
 interface HoverRule {
@@ -245,7 +244,7 @@ function documentHeadingIds(doc: Document): Set<string> {
   headingIdsByDoc.set(doc, ids)
   for (const node of crossrefScopeNodes(doc)) {
     if (node.type !== 'heading') continue
-    const id = headingId(node as { attrs?: { id?: string }; generatedId?: string })
+    const id = anchorHeadingId(doc, node as { attrs?: { id?: string }; generatedId?: string })
     if (id) ids.add(id)
   }
   return ids

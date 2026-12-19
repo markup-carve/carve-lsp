@@ -1,6 +1,6 @@
 import { type Location, type Position } from 'vscode-languageserver-types'
 import { parse, type Document, type InlineNode } from './engine.js'
-import { headingId, ownStartLine } from './tree.js'
+import { ownStartLine } from './tree.js'
 import { astColumnToCharacter, sourceLines } from './position.js'
 import { smartPunctuationText } from './inline-text.js'
 import { captionTargetById, crossrefTargetById } from './captions.js'
@@ -8,7 +8,7 @@ import { includeDefinitionAt } from './include-definition.js'
 import { resolveIncludes, v2IncludeConfig, type IncludeOptions } from './includes.js'
 import { portableIncludePaths } from './include-paths.js'
 import { walkNodes } from './ast-walk.js'
-import { crossrefScopeNodes } from './crossref-scope.js'
+import { anchorHeadingId, crossrefScopeNodes } from './crossref-scope.js'
 import { implicitKey, inVerbatim, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
 
 /**
@@ -151,18 +151,13 @@ function resolveCrossrefAcrossSeam(
 ): Location | null {
   if (!includes?.resolver) return null
 
-  const resolution = resolveIncludes(source, includes)
-  const config = v2IncludeConfig(includes)
-  if (!config) return null
+  // One resolution pass: the merged tree and the child sources its positions point into come from the same reads.
   // Resolved after the merge, so a heading carries the id the whole document
   // gives it: a slug is generated against the merged content, and an explicit
   // id the merge renamed is already renamed here.
-  let merged: Document
-  try {
-    merged = parse(source, { includes: config })
-  } catch {
-    return null
-  }
+  const resolution = resolveIncludes(source, includes)
+  const merged = resolution.expanded
+  if (!merged) return null
   // A crossref reaches a CAPTIONED HOST as well - a figure, a table, a
   // composite figure or one of its panels (PART 9R R4) - and reaches it in the
   // open document already. An include seam that resolved only headings would
@@ -282,7 +277,7 @@ function findHeading(doc: Document, matches: (heading: Heading) => boolean): Hea
 }
 
 function findHeadingWithId(doc: Document, targetId: string): Heading | null {
-  return findHeading(doc, (heading) => headingId(heading) === targetId)
+  return findHeading(doc, (heading) => anchorHeadingId(doc, heading) === targetId)
 }
 
 // ---------------------------------------------------------------------------

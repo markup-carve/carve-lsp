@@ -1,4 +1,4 @@
-import { footnoteEntries, headingId } from './tree.js'
+import { footnoteEntries } from './tree.js'
 import { SEMANTIC_SPAN_EXTENSION_NAMES } from './semantic-span-names.js'
 import {
   CompletionItemKind,
@@ -8,7 +8,7 @@ import {
 import { type Document } from './engine.js'
 import { captionTargets, type CaptionTarget } from './captions.js'
 import { walkNodes } from './ast-walk.js'
-import { crossrefScopeNodes } from './crossref-scope.js'
+import { anchorHeadingId, crossrefScopeNodes } from './crossref-scope.js'
 import type { IndexedToken } from './workspace-index.js'
 import { resolvedDocument } from './parse-cache.js'
 import type { IncludeOptions } from './includes.js'
@@ -240,8 +240,9 @@ function headingTitles(source: string): string[] {
 function headingIds(source: string): string[] {
   const ids: string[] = []
   try {
-    for (const node of crossrefScopeNodes(resolvedDocument(source))) {
-      const id = node.type === 'heading' ? headingId(node as { attrs?: { id?: string }; generatedId?: string }) : undefined
+    const doc = resolvedDocument(source)
+    for (const node of crossrefScopeNodes(doc)) {
+      const id = node.type === 'heading' ? anchorHeadingId(doc, node as { attrs?: { id?: string }; generatedId?: string }) : undefined
       if (id) ids.push(id)
     }
   } catch {

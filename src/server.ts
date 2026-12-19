@@ -56,7 +56,7 @@ import {
   type IncludeSettings,
 } from './include-settings.js'
 import { definitionAt } from './definition.js'
-import { referencesAt } from './references.js'
+import { referencesRequest } from './references-request.js'
 import { codeLenses } from './codelens.js'
 import { completionAt } from './completion.js'
 import { foldingRanges } from './folding.js'
@@ -776,9 +776,7 @@ connection.onRequest(DefinitionRequest.type, (params) => {
 connection.onRequest(ReferencesRequest.type, (params) => {
   const document = documents.get(params.textDocument.uri)
   if (!document) return null
-  const token = workspaceIndex.tokenAt(document.uri, params.position)
-  if (token) return workspaceIndex.references(token.kind, token.key, params.context.includeDeclaration, document.uri)
-  return referencesAt(params.textDocument.uri, document.getText(), params.position, params.context)
+  return referencesRequest(workspaceIndex, document.uri, document.getText(), params.position, params.context)
 })
 
 connection.languages.semanticTokens.on((params) => {
