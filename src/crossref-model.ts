@@ -1,7 +1,7 @@
 import { type Location } from 'vscode-languageserver-types'
 import { type Document, type Position as SourcePosition } from './engine.js'
 import { type AstNode, walkNodes } from './ast-walk.js'
-import { captionTargetById, crossrefTargetById, type CaptionTarget } from './captions.js'
+import { captionTargets, crossrefTargetById, type CaptionTarget } from './captions.js'
 import { anchorHeadingId, crossrefScopeNodes, inCrossrefScope, markComplete, rendersNotes, resolvedNode } from './crossref-scope.js'
 import { resolveIncludes, type IncludeOptions, type IncludeResolution } from './includes.js'
 import { portableIncludePaths } from './include-paths.js'
@@ -100,42 +100,22 @@ export class CrossrefModel {
   }
 
   /**
-   * What `id` names. A crossref: a heading first, then the first numbered host. A fragment link: whichever element
-   * the render gives the id first, as a browser follows document order (#738).
+   * What `id` names. A crossref: a heading first, then the first numbered host. A collapsed reference: the heading
+   * the render linked by its text. A fragment link: whichever element the render gives the id first, as a browser
+   * follows document order (#738).
    */
-  target(id: string, xref: boolean): CrossrefTarget | null {
+  target(id: string, xref: boolean, collapsed = false): CrossrefTarget | null {
     const doc = this.targets
     const heading = this.headingIds().get(id)
+    if (collapsed) return heading?.pos ? { kind: 'heading', node: heading, pos: heading.pos } : null
     if (xref) {
       if (heading?.pos) return { kind: 'heading', node: heading, pos: heading.pos }
       // A crossref links only a numbered host (carve-js `numberedXrefAnchors`); an unnumbered one stays literal text.
       const caption = crossrefTargetById(doc, id)
       return caption?.pos && caption.text !== null ? { kind: 'caption', node: caption, pos: this.authoredAt(caption.pos) } : null
     }
-    const caption = captionTargetById(doc, id)
-    const block = this.blockIds().get(id)
-    const candidates: CrossrefTarget[] = []
-    if (heading?.pos) candidates.push({ kind: 'heading', node: heading, pos: heading.pos })
-    if (caption?.pos) candidates.push({ kind: 'caption', node: caption, pos: caption.pos })
-    if (block?.pos) candidates.push({ kind: 'block', node: block, pos: block.pos as SourcePosition })
-    const first = this.firstRendered(candidates)
-    return first && first.kind !== 'heading' ? { ...first, pos: this.authoredAt(first.pos) } : first
-  }
-
-  private order: Map<object, number> | undefined
-
-  // The candidate whose node comes first in render order; a caption target's pos is its host node's.
-  private firstRendered(candidates: CrossrefTarget[]): CrossrefTarget | null {
-    if (candidates.length < 2) return candidates[0] ?? null
-    if (!this.order) {
-      const order = new Map<object, number>()
-      crossrefScopeNodes(this.targets).forEach((node, index) => {
-        if (node.pos && !order.has(node.pos)) order.set(node.pos, index)
-      })
-      this.order = order
-    }
-    const rank = (candidate: CrossrefTarget): number => this.order!.get(candidate.pos) ?? Number.MAX_SAFE_INTEGER
-    return candidates.reduce((best, candidate) => rank(candidate) < rank(best) ? candidate : best)
+    const first = this.fragmentIds().get(id)
+    return first && first.kind !== 'heading' ? { ...first, pos: this.authoredAt(first.pos) } : first ?? null
   }
 
   private directives: Map<object, SourcePosition> | undefined
@@ -155,7 +135,7 @@ export class CrossrefModel {
     return this.directives.get(pos) ?? pos
   }
 
-  private blocks: Map<string, AstNode> | undefined
+  private fragments: Map<string, CrossrefTarget> | undefined
   private headings: Map<string, Heading> | undefined
 
   // The first anchored heading rendering each id.
@@ -171,27 +151,41 @@ export class CrossrefModel {
     return headings
   }
 
-  // The first block declaring each id in anchor order, for fragment links.
-  private blockIds(): Map<string, AstNode> {
-    if (this.blocks) return this.blocks
+  // The first element rendering each id, in output order, for fragment links: a heading, a captioned host (a panel
+  // included) or another block carrying the id (a paragraph, an uncaptioned listing).
+  private fragmentIds(): Map<string, CrossrefTarget> {
+    if (this.fragments) return this.fragments
+    const doc = this.targets
     const eligible = new Set<AstNode>()
-    walkNodes(this.targets, (node, ancestors) => {
+    walkNodes(doc, (node, ancestors) => {
       if ((node.attrs as { id?: string } | undefined)?.id !== undefined && declaresBlockId(node, ancestors)) eligible.add(node)
     })
-    const blocks = new Map<string, AstNode>()
-    const scope = crossrefScopeNodes(this.targets)
+    const captions = new Map<object, CaptionTarget>()
+    for (const caption of captionTargets(doc)) if (caption.pos && !captions.has(caption.pos)) captions.set(caption.pos, caption)
     // The first `::: footnotes` directive is where rendered notes go, and its attributes go with it; any other, or
     // one with no note to place, is a div.
-    const placement = rendersNotes(this.targets) ? placementDirective(this.targets) : undefined
-    for (const node of scope) {
-      if (node === placement) continue
-      const id = (node.attrs as { id?: string } | undefined)?.id
-      // A code include that produced no code block anchors nothing.
-      const failed = node.type === 'include' && !Array.isArray(node.children)
-      if (id !== undefined && eligible.has(node) && !blocks.has(id) && !(this.merge && failed)) blocks.set(id, node)
+    const placement = rendersNotes(doc) ? placementDirective(doc) : undefined
+    const fragments = new Map<string, CrossrefTarget>()
+    for (const node of renderOrder(doc, placement)) {
+      const found = this.anchorOf(node, captions.get(node.pos as object), eligible.has(node) && node !== placement)
+      if (found && !fragments.has(found.id)) fragments.set(found.id, found.target)
     }
-    this.blocks = blocks
-    return blocks
+    this.fragments = fragments
+    return fragments
+  }
+
+  private anchorOf(node: AstNode, caption: CaptionTarget | undefined, block: boolean): { id: string, target: CrossrefTarget } | null {
+    const pos = node.pos as SourcePosition | undefined
+    if (!pos) return null
+    if (node.type === 'heading') {
+      const id = anchorHeadingId(this.targets, node as { attrs?: { id?: string }; generatedId?: string })
+      return id === undefined ? null : { id, target: { kind: 'heading', node: node as unknown as Heading, pos } }
+    }
+    if (caption) return { id: caption.id, target: { kind: 'caption', node: caption, pos } }
+    const id = (node.attrs as { id?: string } | undefined)?.id
+    // A code include that produced no code block anchors nothing.
+    const failed = node.type === 'include' && !Array.isArray(node.children)
+    return id !== undefined && block && !(this.merge && failed) ? { id, target: { kind: 'block', node, pos } } : null
   }
 
   /** Whether a root node is the host `id` resolves to. */
@@ -274,6 +268,21 @@ export function declaresBlockId(node: AstNode, ancestors: readonly AstNode[]): b
   if (node.type === 'include') return (node.options as { code?: unknown } | undefined)?.code !== undefined
   return node.type !== 'heading' && !RENDERS_NOTHING.has(node.type!) && (!VERBATIM.has(node.type!) || node.type === 'code_block') &&
     !ancestors.some((ancestor) => INLINE_HOSTS.has(ancestor.type!) || ancestor.type === 'snippet_definition')
+}
+
+// Scope nodes in output order: the anchor order, except that a placement directive renders the notes where it stands.
+function renderOrder(doc: Document, placement: AstNode | undefined): readonly AstNode[] {
+  const scope = crossrefScopeNodes(doc)
+  if (!placement) return scope
+  const notes = new Set<AstNode>()
+  walkNodes(doc, (node) => {
+    if (node.type !== 'footnote' && node.type !== 'inline_footnote') return
+    walkNodes(node.children, (inner) => { notes.add(inner) })
+    return false
+  })
+  const body = scope.filter((node) => !notes.has(node))
+  const at = body.indexOf(placement) + 1
+  return [...body.slice(0, at), ...scope.filter((node) => notes.has(node)), ...body.slice(at)]
 }
 
 // The first top-level `::: footnotes` directive (in the root or an include's top level), where the render places notes.

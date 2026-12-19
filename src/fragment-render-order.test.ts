@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { render } from '@markup-carve/carve'
 import { definitionAt } from './definition.js'
+import { referencesAt } from './references.js'
 
 // A fragment link goes to the first element the render gives its id, whatever block kind carries it (#738).
 function fragmentTarget(source: string): number | undefined {
@@ -37,4 +38,22 @@ test('a paragraph before a heading with the same id takes the fragment link', ()
 test('an uncaptioned quote before a captioned table with the same id takes the fragment link', () => {
   const source = '{#x}\n> q\n\n{#x}\n| a |\n^ Table #: T\n\nSee [g](#x).\n'
   assert.equal(fragmentTarget(source), 1)
+})
+
+test('a collapsed reference keeps the heading when an earlier paragraph renders its id', () => {
+  const source = '{#x}\nPara\n\n{#x}\n# Title\n\nSee [Title][] and [g](#x).\n'
+  assert.equal(definitionAt('file:///d.crv', source, { line: 6, character: 6 })?.range.start.line, 4)
+  assert.deepEqual(referencesAt('file:///d.crv', source, { line: 4, character: 3 }, { includeDeclaration: true })?.map((l) => l.range.start.line), [4, 6])
+})
+
+test('a footnotes directive renders a note before a later block with the same id', () => {
+  const source = 'Text[^n].\n\n::: footnotes\n:::\n\n{#x}\nPara\n\n[^n]: {#x}\n    Note para\n\nSee [go](#x).\n'
+  assert.match(render(source), /<p id="x">Note para[\s\S]*<p id="x">Para/)
+  assert.equal(fragmentTarget(source), 9)
+})
+
+test('a quote opening with a listing on its line keeps its fragment usages apart from the crossref', () => {
+  const source = '{#x}\n> ```js {#x}\n> x\n> ```\n> ^ Listing #: L\n\nSee </#x> and [f](#x).\n'
+  assert.equal(fragmentTarget(source), 1)
+  assert.deepEqual(referencesAt('file:///d.crv', source, { line: 0, character: 2 }, { includeDeclaration: true })?.map((l) => [l.range.start.line, l.range.start.character]), [[1, 0], [6, 14]])
 })
