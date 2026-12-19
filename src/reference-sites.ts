@@ -98,17 +98,7 @@ export function referenceModel(source: string): ReferenceModel {
     // Among verbatim blocks only a code block renders its id (a fragment target, or a numbered listing).
     if (at && attrId && node.type !== 'heading' && (!VERBATIM.has(node.type!) || node.type === 'code_block') &&
       !ancestors.some((ancestor) => INLINE_HOSTS.has(ancestor.type!))) {
-      const blockLine = node.pos ? ownStartLine(node.pos, lines) : positionAt(at.start).line
-      // A paragraph or quote has no opener of its own, whatever its first line looks like.
-      const column = node.type === 'paragraph' || node.type === 'block_quote' ? undefined
-        : node.pos?.startColumn ? astColumnToCharacter(lines[blockLine] ?? '', node.pos.startColumn) : positionAt(at.start).character
-      const start = firstLine(node, blockLine)
-      // Inside a quote's span, an attribute line behind its own `>` belongs to the quote's first child.
-      // A fenced quote (`::: >`) has no marker of its own, so nothing above it is nested.
-      const fenced = /^[\uFEFF \t>]*:{3,}[ \t]*>/.test(lines[blockLine] ?? '')
-      const ownDepth = node.type === 'block_quote' && !fenced ? quoteDepth(lines[blockLine] ?? '') : 0
-      const nested = (text: string) => ownDepth > 0 && quoteDepth(text) >= ownDepth
-      const authored = authoredId(lines, start, blockLine, attrId, column, nested)
+      const authored = blockIdRange(lines, node, attrId, positionAt(at.start))
       if (authored) sites.push({ kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored })
     }
     if (VERBATIM.has(node.type!)) {
@@ -259,6 +249,20 @@ function size(range: Range): number {
 }
 
 const INLINE_HOSTS = new Set(['paragraph', 'heading', 'table_cell', 'definition_term', 'line_block'])
+
+// Where a block's authored id is written: its opener or an attribute line of its span.
+function blockIdRange(lines: string[], node: AstNode, id: string, start: Position): Range | null {
+  const blockLine = node.pos ? ownStartLine(node.pos, lines) : start.line
+  // A paragraph or quote has no opener of its own, whatever its first line looks like.
+  const column = node.type === 'paragraph' || node.type === 'block_quote' ? undefined
+    : node.pos?.startColumn ? astColumnToCharacter(lines[blockLine] ?? '', node.pos.startColumn) : start.character
+  // Inside a quote's span, an attribute line behind its own `>` belongs to the quote's first child.
+  // A fenced quote (`::: >`) has no marker of its own, so nothing above it is nested.
+  const fenced = /^[\uFEFF \t>]*:{3,}[ \t]*>/.test(lines[blockLine] ?? '')
+  const ownDepth = node.type === 'block_quote' && !fenced ? quoteDepth(lines[blockLine] ?? '') : 0
+  const nested = (text: string) => ownDepth > 0 && quoteDepth(text) >= ownDepth
+  return authoredId(lines, firstLine(node, blockLine), blockLine, id, column, nested)
+}
 
 // The first line of the block's span, its attribute lines included (C2-A-148).
 function firstLine(node: AstNode, blockLine: number): number {
