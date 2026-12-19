@@ -262,3 +262,16 @@ test('reads footnote references and resolved reference images', () => {
   const images = '|= i |\n| ![z][img] |\n| apple |\n\n[img]: z.png\n'
   assert.ok(actions(images, 1, 2).has('Sort table rows by column (ascending)'))
 })
+
+test('keeps escapes the document definitions make necessary', () => {
+  const source = '|= h |\n| \\[z] |\n\n[z]: /url\n'
+  assert.equal(apply(source, 1, 2, 'Insert table row below'), '|= h   |\n| \\[z] |\n|      |\n\n[z]: /url\n')
+})
+
+test('lists actions in linear time for long backtick runs', () => {
+  const cell = '\\``'.repeat(3000)
+  const source = `|= a |= b |\n| ${cell} | x |\n| y | z |\n`
+  const started = performance.now()
+  tableEditingCodeActions(uri, source, { line: 1, character: 2 }, true)
+  assert.ok(performance.now() - started < 2000)
+})

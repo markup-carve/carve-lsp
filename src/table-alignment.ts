@@ -10,6 +10,7 @@ export function splitRow(line: string): { marker: string, cells: string[], attrs
   const cells: string[] = []
   let start = 1
   let codeRun = 0
+  let lastRuns: Map<number, number> | undefined
   for (let index = 1; index < line.length; index++) {
     if (line[index] === '`') {
       if (codeRun === 0) {
@@ -20,7 +21,7 @@ export function splitRow(line: string): { marker: string, cells: string[], attrs
       let end = index + 1
       while (line[end] === '`') end++
       const length = end - index
-      if (codeRun === 0 && hasClosingRun(line, end, length)) codeRun = length
+      if (codeRun === 0 && ((lastRuns ??= lastRunStarts(line)).get(length) ?? -1) >= end) codeRun = length
       else if (codeRun === length) codeRun = 0
       index = end - 1
       continue
@@ -37,15 +38,17 @@ export function splitRow(line: string): { marker: string, cells: string[], attrs
   return { marker, cells, attrs: line.slice(start) }
 }
 
-function hasClosingRun(line: string, from: number, length: number): boolean {
-  for (let index = from; index < line.length; index++) {
+/** The start of the last backtick run of each length, so a closing run is found without rescanning the line. */
+function lastRunStarts(line: string): Map<number, number> {
+  const starts = new Map<number, number>()
+  for (let index = 0; index < line.length; index++) {
     if (line[index] !== '`') continue
     let end = index + 1
     while (line[end] === '`') end++
-    if (end - index === length) return true
+    starts.set(end - index, index)
     index = end - 1
   }
-  return false
+  return starts
 }
 
 export function alignCanonicalTable(source: string): string {

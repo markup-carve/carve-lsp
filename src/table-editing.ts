@@ -32,6 +32,8 @@ interface PipeTable {
   fingerprint: string
   /** The table in the resolved document, where reference links already show their text. */
   node: AstNode
+  /** The document's definitions, which decide how a cell's text must be escaped (`\\[z]` beside a `[z]` definition). */
+  context: string
 }
 
 /** The parsed table: each row's group and its cells as JSON without positions, and each column's resolved alignment. */
@@ -60,6 +62,7 @@ const MAX_EAGER_SIZE = 16_000
 const UNKNOWN_TEXT = new Set(['xref', 'snippet_use', 'symbol', 'raw_inline', 'inline_extension', 'footnote_ref'])
 /** Containers whose body a table's raw lines stand in unchanged; a `+` can attach a column-1 table to a list item. */
 const EDITABLE_PARENTS = new Set(['document', 'div', 'admonition'])
+const DEFINITIONS = new Set(['link_reference_definition', 'footnote', 'abbreviation_def', 'snippet_definition', 'citation_definition'])
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
 /** `|=` is the header mark where a space, a tab, `{`, an alignment mark or the cell end follows it (C2-B-171). */
@@ -115,7 +118,8 @@ function tableAt(source: string, line: number): PipeTable | null {
   if (/\r(?!\n)/.test(source)) return null
   let table: AstNode | null = null
   let editable = false
-  walkNodes(resolvedDocument(source), (node, ancestors) => {
+  const document = resolvedDocument(source)
+  walkNodes(document, (node, ancestors) => {
     if (table || node.type !== 'table') return
     const pos = node.pos
     if (pos?.startLine !== undefined && pos.endLine !== undefined && pos.startLine - 1 <= line && line <= pos.endLine - 1) {
@@ -124,10 +128,21 @@ function tableAt(source: string, line: number): PipeTable | null {
     }
     return false
   })
-  return table && editable ? readTable(source, table) : null
+  return table && editable ? readTable(source, table, document) : null
 }
 
-function readTable(source: string, node: AstNode): PipeTable | null {
+function definitionContext(texts: readonly string[], document: unknown): string {
+  const lines: string[] = []
+  walkNodes(document, node => {
+    if (!DEFINITIONS.has(node.type ?? '')) return
+    const pos = node.pos
+    if (pos?.startColumn === 1 && pos.startLine !== undefined && pos.endLine !== undefined) lines.push(...texts.slice(pos.startLine - 1, pos.endLine), '')
+    return false
+  })
+  return lines.join('\n')
+}
+
+function readTable(source: string, node: AstNode, document: unknown): PipeTable | null {
   const pos = node.pos!
   if (pos.startColumn !== 1) return null
   const { texts, eols } = lineTexts(source)
@@ -144,6 +159,7 @@ function readTable(source: string, node: AstNode): PipeTable | null {
     eol: eols[startLine] || eols.find(eol => eol !== '') || '\n', endCharacter: texts[endLine]!.length,
     fingerprint: `${startLine}:${fnv1a(texts.slice(startLine, endLine + 1).join('\n'))}`,
     node,
+    context: definitionContext(texts, document),
   }
 }
 
@@ -187,7 +203,7 @@ function withoutPos(this: unknown, key: string, value: unknown): unknown {
 /** The single table `source` parses to, or null; a cell that spans or is spanned also gives null. */
 function shapeOf(source: string): Shape | null {
   const blocks = (parse(source).children ?? []) as unknown as AstNode[]
-  const table = blocks.length === 1 && blocks[0]!.type === 'table' ? blocks[0]! : null
+  const table = blocks[0]?.type === 'table' && blocks.slice(1).every(block => DEFINITIONS.has(block.type ?? '')) ? blocks[0] : null
   if (!table) return null
   const rows: Shape['rows'] = []
   for (const group of (table.children ?? []) as AstNode[]) {
@@ -238,7 +254,7 @@ function shownText(cell: AstNode): string | null {
 
 /** Checked before the table is parsed again, so an oversized table costs eager clients nothing more. */
 function fitsEager(table: PipeTable): boolean {
-  return table.rows.length * table.rows[0]!.cells.length <= MAX_EAGER_CELLS && alignedSize(table) <= MAX_EAGER_SIZE
+  return table.rows.length * table.rows[0]!.cells.length <= MAX_EAGER_CELLS && alignedSize(table) + table.context.length <= MAX_EAGER_SIZE
 }
 
 /** The size of the formatted table: padded cells, row tails, attribute and caption lines. */
@@ -337,15 +353,19 @@ class TableEditor {
     const columnEdits = this.caretColumn === null ? [] : [
       ...this.columnInsertions(), ...this.columnDeletion(), ...this.columnMoves(), ...this.alignments(), ...this.sorts(),
     ]
-    return [...this.rowInsertions(), ...this.rowDeletion(), ...this.rowMoves(), ...columnEdits].filter(edit => countHead(edit.rows) === edit.head && edit.rows.every(splitsBack))
+    const original = new Set(this.table.rows)
+    return [...this.rowInsertions(), ...this.rowDeletion(), ...this.rowMoves(), ...columnEdits]
+      .filter(edit => countHead(edit.rows) === edit.head && edit.rows.every(row => original.has(row) || splitsBack(row)))
   }
 
   private get column(): number {
     return this.caretColumn ?? -1
   }
 
+  /** The table's lines, then the document's definitions, so the formatter keeps the escapes they make necessary. */
   private text(rows: readonly RawRow[]): string {
-    return [...this.table.before, ...rows.map(rowText), ...this.table.after].join('\n') + '\n'
+    const table = [...this.table.before, ...rows.map(rowText), ...this.table.after].join('\n') + '\n'
+    return this.table.context === '' ? table : table + '\n' + this.table.context
   }
 
   action(edit: Edit): CodeAction | null {
@@ -353,7 +373,10 @@ class TableEditor {
     try { formatted = format(this.text(edit.rows), { alignTables: true }) } catch { return null }
     const actual = shapeOf(formatted)
     if (!actual || !matches(actual, edit.expected(this.shape!))) return null
-    const newText = formatted.replace(/\n$/, '').split('\n').join(this.table.eol)
+    const lines = formatted.split('\n')
+    const count = this.table.before.length + edit.rows.length + this.table.after.length
+    if (this.table.context !== '' && lines[count] !== '') return null
+    const newText = lines.slice(0, count).join(this.table.eol)
     const range = Range.create(this.table.startLine, 0, this.table.endLine, this.table.endCharacter)
     return { title: edit.title, kind: CodeActionKind.RefactorRewrite, edit: { changes: { [this.uri]: [TextEdit.replace(range, newText)] } } }
   }
