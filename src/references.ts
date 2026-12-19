@@ -1,11 +1,12 @@
 import { type Location, type Position, type ReferenceContext } from 'vscode-languageserver-types'
-import { type Document, type InlineNode } from './engine.js'
-import { headingId, ownStartLine } from './tree.js'
+import { type Document, type InlineNode, type Position as SourcePosition } from './engine.js'
+import { ownStartLine } from './tree.js'
 import { astColumnToCharacter } from './position.js'
 import { smartPunctuationText } from './inline-text.js'
-import { captionTargetById, captionTargets } from './captions.js'
+import { captionTargetById, captionTargets, crossrefTargetById } from './captions.js'
 import { walkNodes } from './ast-walk.js'
-import { crossrefScopeNodes } from './crossref-scope.js'
+import { anchorHeadingId, crossrefScopeNodes, resolvedNode } from './crossref-scope.js'
+import { resolveIncludes, type IncludeOptions } from './includes.js'
 import { contains, implicitKey, inVerbatim, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
 
 /**
@@ -28,17 +29,18 @@ export function referencesAt(
   source: string,
   position: Position,
   context: ReferenceContext,
+  includes?: IncludeOptions,
 ): Location[] | null {
-  const model = referenceModel(source)
+  const model = lookup(source, includes)
   const lines = model.lines
   const line = lines[position.line] ?? ''
   if (inVerbatim(model, model.offsetAt(position))) {
     // A listing's id declares inside its verbatim span; other verbatim text answers nothing.
     const listing = listingDeclaredAt(model, position.line)
     if (listing === null) return null
-    const declaration = findDeclarationById(model, listing)
     // A heading that reuses the id wins it, and the listing then declares nothing.
-    return declaration?.kind === 'caption' ? collectRefs(uri, model, listing, declaration, context) : null
+    if (findDeclarationById(model, listing.id)?.kind !== 'caption') return null
+    return collectRefs(uri, model, listing.id, rootDeclaration(listing.line, 'caption'), context)
   }
 
   // Detect what construct the cursor sits on, then gather all locations.
@@ -78,7 +80,7 @@ export function referencesAt(
 
 function resolveHeadingGroup(
   uri: string,
-  model: ReferenceModel,
+  model: Lookup,
   position: Position,
   context: ReferenceContext,
 ): Location[] | null {
@@ -86,14 +88,38 @@ function resolveHeadingGroup(
   const heading = model.sites.find((site) =>
     site.kind === 'heading' && site.declaration && site.node?.pos !== undefined && ownStartLine(site.node.pos, model.lines) === position.line)
   if (heading) {
-    const text = implicitKey(headingPlainText((heading.node!.children ?? []) as InlineNode[]))
-    return collectRefs(uri, model, heading.key, { line: position.line, kind: 'heading', text }, context)
+    const shown = model.doc ? resolvedNode(model.doc, heading.node!) : heading.node!
+    const text = implicitKey(headingPlainText((shown.children ?? []) as InlineNode[]))
+    return collectRefs(uri, model, heading.key, rootDeclaration(position.line, 'heading', text), context)
   }
 
-  // Cursor on </#id>, [text](#id) or a collapsed [Heading][]
+  return usageGroup(uri, model, position, context)
+}
+
+/** Cursor on `</#id>`, `[text](#id)` or a collapsed `[Heading][]`: the usages reaching the host this one reaches. */
+export function usageReferencesAt(
+  uri: string,
+  source: string,
+  position: Position,
+  context: ReferenceContext,
+  includes?: IncludeOptions,
+): Location[] | null {
+  return usageGroup(uri, lookup(source, includes), position, context)
+}
+
+/** The reference model, with the merged tree that decides targets when a resolver is configured. */
+type Lookup = ReferenceModel & { targets: Document | null }
+
+function lookup(source: string, includes: IncludeOptions | undefined): Lookup {
+  const model = referenceModel(source)
+  const merged = includes?.resolver ? resolveIncludes(source, includes).expanded : undefined
+  return { ...model, targets: merged ?? model.doc }
+}
+
+function usageGroup(uri: string, model: Lookup, position: Position, context: ReferenceContext): Location[] | null {
   const usage = siteAt(model, position, (site) => site.kind === 'heading' && !site.declaration)
   if (!usage) return null
-  const declaration = findDeclarationById(model, usage.key)
+  const declaration = findDeclarationById(model, usage.key, usage.node?.type === 'xref')
   if (declaration === null) return []
   return collectRefs(uri, model, usage.key, declaration, context)
 }
@@ -114,17 +140,15 @@ function resolveHeadingGroup(
  */
 function resolveCaptionDeclarationGroup(
   uri: string,
-  model: ReferenceModel,
+  model: Lookup,
   position: Position,
   context: ReferenceContext,
 ): Location[] | null {
   const declared = captionIdDeclaredAt(model, position)
   if (declared === null) return null
-  const declaration = findDeclarationById(model, declared)
-  if (declaration === null) return []
   // A heading that reuses the id owns its references; this line declares nothing.
-  if (declaration.kind !== 'caption') return null
-  return collectRefs(uri, model, declared, declaration, context)
+  if (findDeclarationById(model, declared.id)?.kind !== 'caption') return null
+  return collectRefs(uri, model, declared.id, rootDeclaration(declared.line, 'caption'), context)
 }
 
 /**
@@ -132,12 +156,15 @@ function resolveCaptionDeclarationGroup(
  * the authored id is written on (an attribute line above, or since 0.2.3 the
  * host's own opener), which the reference model recorded as its key range.
  */
-function captionIdDeclaredAt(model: ReferenceModel, position: Position): string | null {
+function captionIdDeclaredAt(model: ReferenceModel, position: Position): { id: string, line: number } | null {
   if (!model.doc) return null
   // An id under the cursor wins over a host that merely shares its line (a panel opening with a table).
   const written = siteAt(model, position, (site) => site.kind === 'caption' && site.declaration && site.keyRange !== null && contains(site.keyRange, position))
   // On another block's id (a list item's marker attributes, say) the line declares nothing.
-  if (written) return captionTargetById(model.doc, written.key)?.pos === written.node?.pos ? written.key : null
+  if (written) {
+    const pos = written.node?.pos
+    return pos !== undefined && ownsId(model.doc, written.key, pos) ? { id: written.key, line: ownStartLine(pos, model.lines) } : null
+  }
   const lineIndex = position.line
   // Keyed by host, so another block reusing the id declares nothing for this one.
   const declaredOn = new Map<object, number>()
@@ -146,21 +173,27 @@ function captionIdDeclaredAt(model: ReferenceModel, position: Position): string 
   }
   for (const target of captionTargets(model.doc)) {
     // A host that lost its id to an earlier one reusing it declares nothing.
-    if (!target.pos || captionTargetById(model.doc, target.id) !== target) continue
+    if (!target.pos || !ownsId(model.doc, target.id, target.pos)) continue
     const hostLine = ownStartLine(target.pos, model.lines)
     const declares = lineIndex === hostLine || lineIndex === declaredOn.get(target.pos)
-    if (declares && position.character >= spanColumn(model, target.pos, lineIndex)) return target.id
+    if (declares && position.character >= spanColumn(model, target.pos, lineIndex)) return { id: target.id, line: hostLine }
   }
   return null
 }
 
+// A host owns its id when a fragment link or a crossref resolves to it: the first host, or the first numbered one.
+function ownsId(doc: Document, id: string, pos: object): boolean {
+  return captionTargetById(doc, id)?.pos === pos || crossrefTargetById(doc, id)?.pos === pos
+}
+
 // The id of the listing whose opener, or authored id line, is this line, when that listing is the id's crossref target.
-function listingDeclaredAt(model: ReferenceModel, lineIndex: number): string | null {
+function listingDeclaredAt(model: ReferenceModel, lineIndex: number): { id: string, line: number } | null {
   const site = model.sites.find((candidate) =>
     candidate.kind === 'caption' && candidate.declaration && candidate.node?.type === 'code_block' && candidate.node.pos !== undefined &&
     (ownStartLine(candidate.node.pos, model.lines) === lineIndex || candidate.keyRange?.start.line === lineIndex))
-  if (!site || !model.doc) return null
-  return captionTargetById(model.doc, site.key)?.pos === site.node?.pos ? site.key : null
+  const pos = site?.node?.pos
+  if (!site || !pos || !model.doc) return null
+  return ownsId(model.doc, site.key, pos) ? { id: site.key, line: ownStartLine(pos, model.lines) } : null
 }
 
 // Where the host's span starts on this line: an enclosing container's marker and attributes sit before it.
@@ -169,7 +202,18 @@ function spanColumn(model: ReferenceModel, pos: { startLine?: number; startColum
   return astColumnToCharacter(model.lines[lineIndex] ?? '', pos.startColumn)
 }
 
-type Declaration = { line: number; kind: 'heading' | 'caption'; text?: string }
+/** `at` names the target across files: a target an include contributes has no line in this document (-1). */
+type Declaration = { line: number; at: string; kind: 'heading' | 'caption'; text?: string }
+
+function rootDeclaration(line: number, kind: Declaration['kind'], text?: string): Declaration {
+  return { line, at: `\u0000${line}`, kind, ...(text === undefined ? {} : { text }) }
+}
+
+function declarationAt(model: Lookup, pos: SourcePosition, kind: Declaration['kind'], text?: string): Declaration {
+  const file = (pos as { file?: string }).file
+  if (file === undefined) return rootDeclaration(ownStartLine(pos, model.lines), kind, text)
+  return { line: -1, at: `${file}\u0000${pos.startLine}`, kind, ...(text === undefined ? {} : { text }) }
+}
 
 /**
  * Where a crossref id is declared, and WHAT declares it: a heading's own line,
@@ -183,21 +227,17 @@ type Declaration = { line: number; kind: 'heading' | 'caption'; text?: string }
  * looks for it must run for one kind and not the other.
  */
 function findDeclarationById(
-  model: ReferenceModel,
+  model: Lookup,
   targetId: string,
+  xref = false,
 ): Declaration | null {
-  const doc = model.doc
+  const doc = model.targets
   if (!doc) return null
-  const heading = findHeading(doc, (candidate) => headingId(candidate) === targetId)
-  if (heading?.pos) {
-    return {
-      line: ownStartLine(heading.pos, model.lines),
-      kind: 'heading',
-      text: implicitKey(headingPlainText(heading.children)),
-    }
-  }
-  const caption = captionTargetById(doc, targetId)
-  if (caption?.pos) return { line: ownStartLine(caption.pos, model.lines), kind: 'caption' }
+  const heading = findHeading(doc, (candidate) => anchorHeadingId(doc, candidate) === targetId)
+  if (heading?.pos) return declarationAt(model, heading.pos, 'heading', implicitKey(headingPlainText(resolvedNode(doc, heading).children)))
+  // A crossref takes the first numbered host, a fragment link the first host.
+  const caption = xref ? crossrefTargetById(doc, targetId) : captionTargetById(doc, targetId)
+  if (caption?.pos) return declarationAt(model, caption.pos, 'caption')
   return null
 }
 
@@ -223,7 +263,7 @@ function findHeading(doc: Document, matches: (heading: Heading) => boolean): Hea
  */
 function collectRefs(
   uri: string,
-  model: ReferenceModel,
+  model: Lookup,
   id: string,
   declaration: Declaration,
   context: ReferenceContext,
@@ -232,12 +272,23 @@ function collectRefs(
   const defLine = declaration.line
 
   // Optionally include the definition (the declaring line itself)
-  if (context.includeDeclaration) {
+  if (context.includeDeclaration && defLine >= 0) {
     locs.push(lineLocation(uri, defLine, 0, model.lines[defLine]?.length ?? 0))
   }
 
+  // A crossref and a fragment link spelling the same id can reach different hosts: keep the usages that reach this one.
+  const reaches = new Map<boolean, boolean>()
+  const reachesHere = (xref: boolean): boolean => {
+    let answer = reaches.get(xref)
+    if (answer === undefined) {
+      answer = findDeclarationById(model, id, xref)?.at === declaration.at
+      reaches.set(xref, answer)
+    }
+    return answer
+  }
   for (const site of model.sites) {
     if (site.kind !== 'heading' || site.declaration || site.key !== id) continue
+    if (!reachesHere(site.node?.type === 'xref')) continue
     // A collapsed [text][] reaches headings only, and only when it spells the
     // heading's text exactly - see the note on this function.
     if (site.implicit && (declaration.kind !== 'heading' || declaration.text !== implicitKey(site.label ?? ''))) continue

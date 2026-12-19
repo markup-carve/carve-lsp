@@ -9,6 +9,7 @@ export {
   parse,
   parseWithDiagnostics,
   render,
+  renderView,
   renderWithDiagnostics,
   format,
   formatWithDiagnostics,

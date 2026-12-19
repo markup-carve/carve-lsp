@@ -1,9 +1,9 @@
 import { type Position, type Range } from 'vscode-languageserver-types'
 import { parse, type Document } from './engine.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
-import { inCrossrefScope } from './crossref-scope.js'
+import { anchorHeadingId, inCrossrefScope, resolvedNode } from './crossref-scope.js'
 import { astColumnToCharacter, astOffsetToIndex } from './position.js'
-import { headingId, ownStartLine } from './tree.js'
+import { ownStartLine } from './tree.js'
 import { attributeTokens, lastId, openerAttributesStart, openerFence, type AttributeToken } from './attribute-tokens.js'
 
 export type SiteKind = 'heading' | 'caption' | 'footnote' | 'linkref' | 'snippet'
@@ -115,7 +115,7 @@ export function referenceModel(source: string): ReferenceModel {
     if (!at) return
     switch (node.type) {
       case 'heading': {
-        const id = headingId(node as { attrs?: { id?: string }; generatedId?: string })
+        const id = anchorHeadingId(doc, node as { attrs?: { id?: string }; generatedId?: string })
         if (!id || !anchored) return
         const children = Array.isArray(node.children) ? node.children as AstNode[] : []
         const first = children.find((child) => child.pos?.startOffset !== undefined)
@@ -193,8 +193,11 @@ export function referenceModel(source: string): ReferenceModel {
           const labelStart = collapsed ? at.start + open : at.end - 1 - rawLabel.length
           const written = text.slice(labelStart, labelStart + rawLabel.length) === rawLabel
           const keyRange = written ? range(labelStart, labelStart + rawLabel.length) : null
-          if (!definedLabels.has(key) && collapsed && href.startsWith('#')) {
-            sites.push({ kind: 'heading', key: href.slice(1), declaration: false, implicit: true, label: rawLabel, node, range: range(at.start, at.end), keyRange: null })
+          // The heading a collapsed reference reaches is the one a render links: a snippet in a heading moves ids.
+          const resolvedHref = resolvedNode(doc, node).href
+          const target = typeof resolvedHref === 'string' ? resolvedHref : ''
+          if (!definedLabels.has(key) && collapsed && target.startsWith('#')) {
+            sites.push({ kind: 'heading', key: target.slice(1), declaration: false, implicit: true, label: rawLabel, node, range: range(at.start, at.end), keyRange: null })
           } else {
             sites.push({ kind: 'linkref', key, declaration: false, node, range: range(at.start, at.end), keyRange })
           }

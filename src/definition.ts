@@ -1,6 +1,6 @@
 import { type Location, type Position } from 'vscode-languageserver-types'
 import { parse, type Document, type InlineNode } from './engine.js'
-import { headingId, ownStartLine } from './tree.js'
+import { ownStartLine } from './tree.js'
 import { astColumnToCharacter, sourceLines } from './position.js'
 import { smartPunctuationText } from './inline-text.js'
 import { captionTargetById, crossrefTargetById } from './captions.js'
@@ -8,7 +8,7 @@ import { includeDefinitionAt } from './include-definition.js'
 import { resolveIncludes, v2IncludeConfig, type IncludeOptions } from './includes.js'
 import { portableIncludePaths } from './include-paths.js'
 import { walkNodes } from './ast-walk.js'
-import { crossrefScopeNodes } from './crossref-scope.js'
+import { anchorHeadingId, crossrefScopeNodes, resolvedNode } from './crossref-scope.js'
 import { implicitKey, inVerbatim, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
 
 /**
@@ -45,10 +45,17 @@ export function definitionAt(
   //    [Heading][] with no matching definition
   const crossref = siteAt(model, position, (site) => site.kind === 'heading' && !site.declaration)
   if (crossref) {
-    const local = crossref.implicit ? headingLocation(uri, source, model, crossref.key, crossref.label) : findHeadingById(uri, source, model, crossref.key, crossref.node?.type === 'xref')
+    const xref = crossref.node?.type === 'xref'
+    // With a resolver the merged tree decides: an include can contribute the reference that numbers a root footnote first.
+    // A merge that ran answers misses as well as hits; the standalone document answers only when none ran.
+    if (!crossref.implicit) {
+      const merged = resolveCrossrefAcrossSeam(uri, source, crossref.key, includes, xref)
+      if (merged !== undefined) return merged
+    }
+    const local = crossref.implicit ? headingLocation(uri, source, model, crossref.key, crossref.label) : findHeadingById(uri, source, model, crossref.key, xref)
     if (local) return local
     // 2b. The same reference, satisfied by a heading an include contributed.
-    return resolveCrossrefAcrossSeam(source, crossref.key, includes, crossref.node?.type === 'xref')
+    return crossref.implicit ? resolveCrossrefAcrossSeam(uri, source, crossref.key, includes, xref) ?? null : null
   }
 
   // 3. Footnote reference [^name]
@@ -122,7 +129,8 @@ function findCitationDef(model: ReferenceModel, lines: string[], key: string): n
 // ---------------------------------------------------------------------------
 
 /**
- * A crossref whose target an INCLUDE contributes.
+ * A crossref resolved through the merged document: its target may sit in an
+ * INCLUDE, or in the root at a place the includes' references decide.
  *
  * Resolved through the merged document rather than by searching each child's
  * own source, because the id the author writes is the id the MERGE produced: a
@@ -136,25 +144,21 @@ function findCitationDef(model: ReferenceModel, lines: string[], key: string): n
  * looks like a path and opens nothing.
  */
 function resolveCrossrefAcrossSeam(
+  uri: string,
   source: string,
   targetId: string,
   includes: IncludeOptions | undefined,
   xref: boolean,
-): Location | null {
-  if (!includes?.resolver) return null
+): Location | null | undefined {
+  if (!includes?.resolver) return undefined
 
-  const resolution = resolveIncludes(source, includes)
-  const config = v2IncludeConfig(includes)
-  if (!config) return null
+  // One resolution pass: the merged tree and the child sources its positions point into come from the same reads.
   // Resolved after the merge, so a heading carries the id the whole document
   // gives it: a slug is generated against the merged content, and an explicit
   // id the merge renamed is already renamed here.
-  let merged: Document
-  try {
-    merged = parse(source, { includes: config })
-  } catch {
-    return null
-  }
+  const resolution = resolveIncludes(source, includes)
+  const merged = resolution.expanded
+  if (!merged) return undefined
   // A crossref reaches a CAPTIONED HOST as well - a figure, a table, a
   // composite figure or one of its panels (PART 9R R4) - and reaches it in the
   // open document already. An include seam that resolved only headings would
@@ -162,14 +166,14 @@ function resolveCrossrefAcrossSeam(
   const pos =
     findHeadingWithId(merged, targetId)?.pos ??
     (xref ? crossrefTargetById(merged, targetId) : captionTargetById(merged, targetId))?.pos
-  if (!pos || pos.file === undefined) return null
-
-  const child = resolution.documents.find((document) => document.id === pos.file)
-  if (child?.watch === undefined) return null
+  if (!pos) return null
+  // A target in the root itself sits in the open document.
+  const child = pos.file === undefined ? { source, watch: undefined } : resolution.documents.find((document) => document.id === pos.file)
+  if (!child || (pos.file !== undefined && child.watch === undefined)) return null
 
   const childLine = ownStartLine(pos, sourceLines(child.source))
   return {
-    uri: (includes.paths ?? portableIncludePaths).toUri(child.watch),
+    uri: child.watch === undefined ? uri : (includes.paths ?? portableIncludePaths).toUri(child.watch),
     range: {
       start: { line: childLine, character: 0 },
       end: {
@@ -231,7 +235,7 @@ function findHeadingById(uri: string, source: string, model: ReferenceModel, tar
 function headingLocation(uri: string, source: string, model: ReferenceModel, targetId: string, text?: string): Location | null {
   const heading = model.doc ? findHeadingWithId(model.doc, targetId) : null
   if (!heading?.pos) return null
-  if (text !== undefined && implicitKey(headingPlainText(heading.children)) !== implicitKey(text)) return null
+  if (text !== undefined && implicitKey(headingPlainText(resolvedNode(model.doc!, heading).children)) !== implicitKey(text)) return null
   const line = ownStartLine(heading.pos, sourceLines(source))
   return {
     uri,
@@ -274,7 +278,7 @@ function findHeading(doc: Document, matches: (heading: Heading) => boolean): Hea
 }
 
 function findHeadingWithId(doc: Document, targetId: string): Heading | null {
-  return findHeading(doc, (heading) => headingId(heading) === targetId)
+  return findHeading(doc, (heading) => anchorHeadingId(doc, heading) === targetId)
 }
 
 // ---------------------------------------------------------------------------
