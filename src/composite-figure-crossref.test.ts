@@ -403,3 +403,8 @@ test('a crossref label reads inlines as the engine does', () => {
   assert.equal(label('Listing #tag'), 'Listing #tag 1')
   assert.equal(label('Listing :term[:foo:]'), 'Listing 1')
 })
+
+test('an unnumbered listing does not shadow a numbered host with the same id', () => {
+  const source = '{#x}\n```js\nx\n```\n\n{#x}\n![a](a.png)\n^ Figure #: A\n\nSee </#x>.\n'
+  assert.equal(captionTargetById(parse(source), 'x')?.text, 'Figure 1')
+})

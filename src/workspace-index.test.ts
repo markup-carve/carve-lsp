@@ -463,3 +463,11 @@ test('a `>` inside a list marker\'s attribute value is no quote marker', () => {
   index.update('file:///a.crv', '-{title="x > y"} {#outer}\n  > {id=outer}\n  > {#inner}\n  > hi\n\n[o](#outer)\n', 1)
   assert.deepEqual(index.definitions('heading', 'outer').map((definition) => definition.range.start), [{ line: 0, character: 19 }])
 })
+
+test('an unclosed footnote opener in a marker title keeps the quote prefix scan linear', () => {
+  const index = new WorkspaceIndex()
+  const started = performance.now()
+  index.update('file:///a.crv', `-{title="${'[^'.repeat(8000)}"} {#outer}\n  > {id=outer}\n  > {#inner}\n  > hi\n\n[o](#outer)\n`, 1)
+  assert.equal(index.definitions('heading', 'outer')[0]?.range.start.line, 0)
+  assert.ok(performance.now() - started < 1000)
+})

@@ -311,11 +311,35 @@ function quoteDepth(text: string): number {
 function ownQuoteDepth(lines: string[], pos: AstNode['pos']): number {
   const line = lines[(pos?.startLine ?? 1) - 1] ?? ''
   const before = pos?.startColumn ? astColumnToCharacter(line, pos.startColumn) : 0
-  // Only a standalone `>` is a marker; a footnote label (`[^a > b]:`) or a marker's attributes hold none.
-  const prefix = line.slice(0, before)
-    .replace(/\[\^(?:\\.|[^\]\\])*\]:/g, '')
-    .replace(/\{(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^}"'])*\}/g, '')
-  return (prefix.match(/(?<![^\s>])>(?![^\s>])/g) ?? []).length + 1
+  return quoteMarkers(line.slice(0, before)) + 1
+}
+
+// Standalone `>` marks in a container prefix, in one pass: a footnote label (`[^a > b]:`)
+// or a marker's attributes (`-{title="x > y"}`) hold none.
+function quoteMarkers(prefix: string): number {
+  let count = 0
+  for (let at = 0; at < prefix.length; at += 1) {
+    const char = prefix[at]
+    if (char === '{' || prefix.startsWith('[^', at)) {
+      at = skipGroup(prefix, at, char === '{' ? '}' : ']')
+      continue
+    }
+    if (char === '>' && /^[\s>]?$/.test(prefix[at - 1] ?? '') && /^[\s>]?$/.test(prefix[at + 1] ?? '')) count += 1
+  }
+  return count
+}
+
+// The index of the group's closing character, past escapes and quoted values; the end when unclosed.
+function skipGroup(text: string, open: number, close: string): number {
+  let quote = ''
+  for (let at = open + 1; at < text.length; at += 1) {
+    const char = text[at]
+    if (char === '\\') at += 1
+    else if (quote !== '') { if (char === quote) quote = '' }
+    else if (close === '}' && (char === '"' || char === "'")) quote = char
+    else if (char === close) return at
+  }
+  return text.length
 }
 
 const COMMENT_LINE = /^\s*(?:>\s*)*%%/

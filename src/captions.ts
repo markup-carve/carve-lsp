@@ -90,7 +90,9 @@ function collectTargets(doc: Document): CaptionTarget[] {
     } else if (block.type === 'table') {
       pushTarget(targets, block, 'table', captionRefText(captionInlines(block.caption)))
     } else if (block.type === 'code_block') {
-      pushTarget(targets, block, 'listing', captionRefText(captionInlines(block.caption)))
+      // Only a numbered listing: an unnumbered one would shadow a numbered host that reuses its id.
+      const text = captionRefText(captionInlines(block.caption))
+      if (text !== null) pushTarget(targets, block, 'listing', text)
     }
   })
   return targets
