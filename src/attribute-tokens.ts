@@ -104,7 +104,7 @@ function skipComment(line: string, open: number): number {
  */
 export function openerAttributesStart(line: string, column: number): number {
   const opener = openerFence(line, column)
-  if (!opener || !line.trimEnd().endsWith('}')) return -1
+  if (!opener || !trimPadding(line).endsWith('}')) return -1
   let at = opener.start + opener.fence.length
   while (at < line.length) {
     const char = line[at]!
@@ -138,7 +138,7 @@ export function openerFence(line: string, column: number): { fence: string; star
 export function openerRunAccepted(line: string, column: number): boolean {
   const opener = openerFence(line, column)
   if (!opener) return false
-  const probe = `{table}\n${line.slice(opener.start).trimEnd()}{data-carve-lsp-probe=1}\n${opener.fence}\n`
+  const probe = `{table}\n${trimPadding(line.slice(opener.start))}{data-carve-lsp-probe=1}\n${opener.fence}\n`
   const [block] = parse(probe).children as Array<{ attrs?: { keyValues?: Array<[string, string]> } }>
   return block?.attrs?.keyValues?.some(([key]) => key === 'data-carve-lsp-probe') ?? false
 }
@@ -153,7 +153,12 @@ function gluedRunEnds(line: string, open: number): boolean {
     if (tokens.length === 0 || end === -1 || tokens.some((token) => /\s/.test(token.key))) return false
     at = end
   }
-  return line.slice(at).trim() === ''
+  return trimPadding(line.slice(at)) === ''
+}
+
+// Only spaces and tabs pad an opener; other whitespace is text the parser keeps.
+function trimPadding(text: string): string {
+  return text.replace(/[ \t]+$/, '')
 }
 
 /** The id a block of tokens sets: the last `#id` or `id=` (any case) wins. */

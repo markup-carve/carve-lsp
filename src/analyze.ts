@@ -129,7 +129,9 @@ export function analyzeCarve(source: string, options: AnalyzeOptions = {}): Anal
     ? safeParse(source, v2IncludeConfig(options.includes ?? {})!)
     : undefined
   report.engineFindings(lintDiagnostics, includes, included)
-  const tree = doc && prepared ? collectAnalysisTree(source, doc, prepared) : undefined
+  const tree = doc && prepared
+    ? collectAnalysisTree(source, doc, prepared, ruleOptedIn(options.lint?.severities, 'table-column-arity'))
+    : undefined
   report.structure(tree, doc, prepared)
   report.includeWarnings(includes)
 
@@ -198,7 +200,11 @@ class AnalysisDiagnostics {
   structure(tree: AnalysisTreeFacts | undefined, doc: Document | null, prepared?: PreparedLint): void {
     // The surplus arity check reports under the engine's `table-column-arity`, which 0.2.3 lint keeps off until opted in.
     if (ruleOptedIn(this.options.lint?.severities, 'table-column-arity')) {
-      this.diagnostics.push(...(tree?.tables ?? tableDiagnostics(this.source, doc ?? undefined)))
+      // A list the engine reports as invalid it ignores, so it has no entries to count (lint catalog).
+      const at = (item: Diagnostic) => `${item.range.start.line}:${item.range.start.character}`
+      const invalid = new Set(this.diagnostics.filter((item) => item.code === 'table-attribute-invalid').map(at))
+      const tables = tree?.tables ?? tableDiagnostics(this.source, doc ?? undefined)
+      this.diagnostics.push(...tables.filter((item) => !invalid.has(at(item))))
     }
     // The AST loses the source intent of a near closer, so this pass supplements lint.
     for (const fence of (tree?.fences ?? colonFenceStructure(this.source, prepared)).diagnostics) {
