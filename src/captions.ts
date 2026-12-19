@@ -6,7 +6,7 @@ import {
   type Position as SourcePosition,
 } from './engine.js'
 import { smartPunctuationText } from './inline-text.js'
-import { walkNodes } from './ast-walk.js'
+import { crossrefScopeNodes } from './crossref-scope.js'
 import { captionInlines, isFigure } from './tree.js'
 
 /**
@@ -76,11 +76,10 @@ function indexed(doc: Document): { list: readonly CaptionTarget[], byId: Map<str
 function collectTargets(doc: Document): CaptionTarget[] {
   const targets: CaptionTarget[] = []
   const panels = new Set<unknown>()
-  // Every container is walked, list items and footnote bodies included: a
-  // captioned figure there is a crossref target like any other.
-  walkNodes(doc, (node) => {
+  // Every container is walked, list items and referenced footnote bodies included, in the engine's anchor order.
+  for (const node of crossrefScopeNodes(doc)) {
     const block = node as unknown as BlockNode
-    if (panels.has(node)) return
+    if (panels.has(node)) continue
     if (block.type === 'figure_group') {
       const groupText = captionRefText(captionInlines(block.caption))
       pushTarget(targets, block, 'composite figure', groupText)
@@ -94,7 +93,7 @@ function collectTargets(doc: Document): CaptionTarget[] {
       const text = captionRefText(captionInlines(block.caption))
       if (text !== null) pushTarget(targets, block, 'listing', text)
     }
-  })
+  }
   return targets
 }
 
@@ -130,8 +129,9 @@ function collectPanels(
   for (const child of group.children) {
     if (!isPanel(child)) continue
     panels.add(child)
-    // Every captioned child draws a letter; figures, tables and (in a numbered group) listings are targets.
-    const anchored = isFigure(child) || child.type === 'table' || (child.type === 'code_block' && groupText !== null)
+    // Every panel of a numbered group is an anchor, a captioned quote as much as a figure (carve-js `panelAnchors`).
+    // An unnumbered group's listing stays out: its null text would shadow a numbered host reusing the id.
+    const anchored = groupText !== null || isFigure(child) || child.type === 'table'
     if (anchored) pushTarget(
       targets,
       child,
@@ -154,6 +154,8 @@ function pushTarget(
   kind: CaptionTarget['kind'],
   text: string | null,
 ): void {
+  // An include's attributes do not act on the included content, so its id anchors nothing (carve-js `attributesAct`).
+  if ((node as { type: string }).type === 'include') return
   const id = (node as { attrs?: { id?: string } }).attrs?.id
   if (!id) return
   targets.push({ id, kind, text, pos: node.pos })

@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { render } from './engine.js'
+import { completionAt } from './completion.js'
+import { definitionAt } from './definition.js'
+import { hoverAt } from './hover.js'
+import { referencesAt } from './references.js'
+
+/*
+ * Which host a `</#id>` names follows the engine's anchor order (carve-js
+ * `numberedXrefAnchors`, `panelAnchors`): every captioned panel of a numbered
+ * group, headings before numbered captions, the main body before referenced
+ * footnotes, unreferenced footnotes never. Each case is pinned against `render`.
+ */
+
+const refLine = (source: string): number => source.split('\n').findIndex((line) => line.startsWith('See '))
+const at = (source: string, id: string) => ({ line: refLine(source), character: source.split('\n')[refLine(source)]!.indexOf(`</#${id}>`) + 3 })
+const hoverText = (source: string, id: string): string => {
+  const hover = hoverAt(source, at(source, id))
+  return typeof hover?.contents === 'object' && 'value' in hover.contents ? hover.contents.value : ''
+}
+const definitionLine = (source: string, id: string): number | undefined =>
+  definitionAt('file:///d.crv', source, at(source, id))?.range.start.line
+const engineText = (source: string, id: string): string | null =>
+  new RegExp(`<a href="#${id}">([^<]*)</a>`).exec(render(source))?.[1] ?? null
+const completions = (source: string): Record<string, string | undefined> => {
+  const open = source.replace(/<\/#[^>]*>\./u, '</#')
+  const items = completionAt(open, { line: refLine(open), character: 7 })
+  return Object.fromEntries(items.map((item) => [item.label, item.detail]))
+}
+
+test('a captioned quote panel of a numbered group is a crossref target', () => {
+  const source = '{#g}\n::: figure\n{#q}\n> hi\n^ (a) Quote\n:::\n^ Figure #: G\n\nSee </#q>.\n'
+  assert.equal(engineText(source, 'q'), 'Figure 1a')
+  assert.match(hoverText(source, 'q'), /Resolves to \*\*Figure 1a\*\* \(panel\)/)
+  assert.equal(definitionLine(source, 'q'), 3)
+  const offered = completions(source)
+  assert.equal(offered.g, 'Figure 1 (composite figure)')
+  assert.equal(offered.q, 'Figure 1a (panel)')
+})
+
+test('every captioned panel kind takes its letter and its anchor', () => {
+  const source = '{#g}\n::: figure\n{#a}\n> quote\n^ (a) A\n\n{#b}\n| t |\n^ (b) B\n\n{#c}\n```js\nx\n```\n^ (c) C\n:::\n^ Figure #: G\n\nSee </#a> </#b> </#c>.\n'
+  for (const [id, text] of [['a', 'Figure 1a'], ['b', 'Figure 1b'], ['c', 'Figure 1c']] as const) {
+    assert.equal(engineText(source, id), text)
+    assert.match(hoverText(source, id), new RegExp(`Resolves to \\*\\*${text}\\*\\*`))
+  }
+})
+
+test('a heading sharing an id with a captioned host wins hover and definition', () => {
+  const source = '{#x}\n# Title\n\n{#x}\n![a](a.png)\n^ Figure #: A\n\nSee </#x>.\n'
+  assert.equal(engineText(source, 'x'), 'Title')
+  assert.doesNotMatch(hoverText(source, 'x'), /Figure 1/)
+  assert.match(hoverText(source, 'x'), /Cross-reference/)
+  assert.equal(definitionLine(source, 'x'), 1)
+  assert.equal(completions(source).x, 'Heading id')
+})
+
+test('a heading in an unreferenced footnote is no anchor', () => {
+  const source = 'Text.\n\n[^n]: {#x}\n    # Hidden\n\n{#x}\n![a](a.png)\n^ Figure #: A\n\nSee </#x>.\n'
+  assert.equal(engineText(source, 'x'), 'Figure 1')
+  assert.match(hoverText(source, 'x'), /Resolves to \*\*Figure 1\*\*/)
+  assert.equal(definitionLine(source, 'x'), 6)
+  assert.equal(completions(source).x, 'Figure 1 (figure)')
+  assert.deepEqual(
+    referencesAt('file:///d.crv', source, at(source, 'x'), { includeDeclaration: true })?.map((location) => location.range.start.line),
+    [6, refLine(source)],
+  )
+})
+
+test('a referenced footnote heading still wins over a main-body caption', () => {
+  const source = 'Text[^n].\n\n[^n]: {#x}\n    # Noted\n\n{#x}\n![a](a.png)\n^ Figure #: A\n\nSee </#x>.\n'
+  assert.equal(engineText(source, 'x'), 'Noted')
+  assert.equal(definitionLine(source, 'x'), 3)
+})
+
+test('the main body resolves before a footnote defined above it', () => {
+  const source = 'Text[^n].\n\n[^n]: {#x}\n    ![b](b.png)\n    ^ Figure #: B\n\n{#x}\n![a](a.png)\n^ Figure #: A\n\nSee </#x>.\n'
+  assert.equal(engineText(source, 'x'), 'Figure 1')
+  assert.match(hoverText(source, 'x'), /Resolves to \*\*Figure 1\*\*/)
+  assert.equal(definitionLine(source, 'x'), 7)
+})
+
+test('footnotes resolve in first-reference order, not definition order', () => {
+  const source = 'Text[^b] and[^a].\n\n[^a]: {#x}\n    ![a](a.png)\n    ^ Figure #: A\n\n[^b]: {#x}\n    | b |\n    ^ Table #: B\n\nSee </#x>.\n'
+  assert.equal(engineText(source, 'x'), 'Table 1')
+  assert.match(hoverText(source, 'x'), /Resolves to \*\*Table 1\*\*/)
+  assert.equal(definitionLine(source, 'x'), 7)
+})

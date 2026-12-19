@@ -12,6 +12,7 @@ import { captionTargetById, type CaptionTarget } from './captions.js'
 import { headingId } from './tree.js'
 import { colonFenceHover } from './colon-fences.js'
 import { walkNodes } from './ast-walk.js'
+import { crossrefScopeNodes } from './crossref-scope.js'
 import { resolvedDocument } from './parse-cache.js'
 
 interface HoverRule {
@@ -242,11 +243,11 @@ function documentHeadingIds(doc: Document): Set<string> {
   if (cached) return cached
   const ids = new Set<string>()
   headingIdsByDoc.set(doc, ids)
-  walkNodes(doc, (node) => {
-    if (node.type !== 'heading') return
+  for (const node of crossrefScopeNodes(doc)) {
+    if (node.type !== 'heading') continue
     const id = headingId(node as { attrs?: { id?: string }; generatedId?: string })
     if (id) ids.add(id)
-  })
+  }
   return ids
 }
 
