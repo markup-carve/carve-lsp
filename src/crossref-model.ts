@@ -74,7 +74,16 @@ export class CrossrefModel {
   /** The resolved copy of a root node: a collapsed reference's href, a heading's expanded text. */
   resolved<T>(node: T): T {
     const twin = this.twin(node)
-    return twin === undefined ? node : resolvedNode(this.targets, twin)
+    return twin === undefined ? node : this.resolvedTarget(twin)
+  }
+
+  private copies: Map<AstNode, AstNode> | undefined
+
+  /** The resolved copy of a target-tree node. */
+  resolvedTarget<T>(node: T): T {
+    this.copies ??= captionCopies(this.targets)
+    const copy = this.copies.get(node as AstNode) as T | undefined
+    return resolvedNode(this.targets, copy ?? node)
   }
 
   /** The first anchored heading the predicate accepts, in render order. */
@@ -203,8 +212,9 @@ const RENDERS_NOTHING = new Set(['include', 'link_reference_definition', 'abbrev
 
 /** Whether a node with an id renders it as a block anchor: among verbatim blocks only a code block does. */
 export function declaresBlockId(node: AstNode, ancestors: readonly AstNode[]): boolean {
+  // A snippet body renders only where it expands, as a copy whose ids are its own.
   return node.type !== 'heading' && !RENDERS_NOTHING.has(node.type!) && (!VERBATIM.has(node.type!) || node.type === 'code_block') &&
-    !ancestors.some((ancestor) => INLINE_HOSTS.has(ancestor.type!))
+    !ancestors.some((ancestor) => INLINE_HOSTS.has(ancestor.type!) || ancestor.type === 'snippet_definition')
 }
 
 const holdsIncludeByDoc = new WeakMap<Document, boolean>()
@@ -231,6 +241,32 @@ function placeKey(node: AstNode | undefined): string | null {
 }
 
 // Keyed by place: a root node occurs once in the merged tree, a child's nodes carry a file and never match.
+/**
+ * A code include's caption is authored on the directive and resolved on the code block the include becomes, as a
+ * copy without positions: each authored caption node maps to its copy.
+ */
+function captionCopies(tree: Document): Map<AstNode, AstNode> {
+  const copies = new Map<AstNode, AstNode>()
+  walkNodes(tree, (node) => {
+    if (node.type !== 'include' || !Array.isArray(node.children)) return
+    const block = (node.children as AstNode[])[0]
+    if (node.caption && block?.caption) pairNodes(node.caption as AstNode, block.caption as AstNode, copies)
+  })
+  return copies
+}
+
+function pairNodes(authored: AstNode, copy: AstNode, copies: Map<AstNode, AstNode>): void {
+  const stack: Array<[AstNode, AstNode]> = [[authored, copy]]
+  for (let pair = stack.pop(); pair !== undefined; pair = stack.pop()) {
+    const [from, to] = pair
+    if (from.type !== to.type) continue
+    copies.set(from, to)
+    const fromChildren = Array.isArray(from.children) ? from.children as AstNode[] : []
+    const toChildren = Array.isArray(to.children) ? to.children as AstNode[] : []
+    for (let at = 0; at < Math.min(fromChildren.length, toChildren.length); at++) stack.push([fromChildren[at]!, toChildren[at]!])
+  }
+}
+
 function rootTwins(tree: Document): Map<string, AstNode> {
   const twins = new Map<string, AstNode>()
   walkNodes(tree, (node) => {

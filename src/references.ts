@@ -5,7 +5,7 @@ import { astColumnToCharacter } from './position.js'
 import { smartPunctuationText } from './inline-text.js'
 import { captionTargets } from './captions.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
-import { crossrefScopeNodes, inCrossrefScope, resolvedNode } from './crossref-scope.js'
+import { crossrefScopeNodes, inCrossrefScope } from './crossref-scope.js'
 import { type CrossrefModel } from './crossref-model.js'
 import { type IncludeOptions } from './includes.js'
 import { contains, inVerbatim, normalizeLabel, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
@@ -131,6 +131,8 @@ function lookup(source: string, includes: IncludeOptions | undefined): Lookup {
 function usageGroup(uri: string, model: Lookup, position: Position, context: ReferenceContext): Location[] | null {
   const usage = siteAt(model, position, (site) => site.kind === 'heading' && !site.declaration)
   if (!usage) return null
+  // A usage in a shadowed snippet body or an unreferenced footnote renders nothing and reaches nothing.
+  if (model.crossref && usage.node && !model.crossref.anchored(usage.node)) return []
   const declaration = findDeclarationById(model, usage.key, usage.node?.type === 'xref')
   if (declaration === null) return []
   return collectRefs(uri, model, usage.key, declaration, context)
@@ -328,7 +330,7 @@ function includedUsages(crossref: CrossrefModel, id: string, declaration: Declar
 function usesId(crossref: CrossrefModel, node: AstNode, id: string, declaration: Declaration, authored: boolean): boolean {
   if (node.type !== 'xref' && node.type !== 'link' && node.type !== 'image') return false
   if (node.type === 'xref' && node.namespace !== 'heading') return false
-  const href = authored && node.type === 'xref' ? `#${String(node.key)}` : resolvedNode(crossref.targets, node).href
+  const href = authored && node.type === 'xref' ? `#${String(node.key)}` : crossref.resolvedTarget(node).href
   if (href !== `#${id}`) return false
   // A collapsed reference reaches a heading only (PART 9R R1).
   return node.namespace !== 'link' || declaration.kind === 'heading'

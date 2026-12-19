@@ -285,3 +285,40 @@ test('block fragment targets follow anchor order', () => {
   assert.equal(location?.uri, childUri('child.crv'))
   assert.equal(location?.range.start.line, 4)
 })
+
+test('a numbered display-math paragraph is a crossref target', () => {
+  const includes = includesOf({ '/book/child.crv': 'Child.\n' })
+  const source = '{{ child.crv }}\n\n{#eq}\n$$`x=1`\n^ Equation #: t\n\nSee </#eq>.\n'
+  assert.match(rendered(source, includes), /See <a href="#eq">Equation 1<\/a>\./)
+  const index = indexOf({ [ROOT]: source })
+  assert.equal(definitionRequest(index, ROOT, source, on(source, '</#eq>', 4), includes)?.range.start.line, 3)
+  const hover = hoverAt(source, on(source, '</#eq>', 4), includes)
+  const text = typeof hover?.contents === 'object' && 'value' in hover.contents ? hover.contents.value : ''
+  assert.match(text, /Resolves to \*\*Equation 1\*\* \(equation\)\./)
+})
+
+test('a reference in a shadowed root snippet reaches nothing', () => {
+  const includes = includesOf({ '/book/child.crv': '{$s}: plain\n\n# A\n' })
+  const source = '{{ child.crv }}\n\n{$s}: See [A][].\n\nUse {{ $s }} and </#A>.\n'
+  const index = indexOf({ [ROOT]: source })
+  assert.deepEqual(referencesRequest(index, ROOT, source, on(source, '[A][]', 1), { includeDeclaration: true }, includes), [])
+  assert.equal(definitionRequest(index, ROOT, source, on(source, '[A][]', 1), includes), null)
+})
+
+test('a reference in the caption of a code include follows the render', () => {
+  const files = { '/book/child.js': 'x = 1\n' }
+  const includes = includesOf(files)
+  const source = '# A\n\n{{ child.js @code:js }}\n^ Listing #: See [A][].\n'
+  assert.match(rendered(source, includes), /Listing 1: See <a href="#A">A<\/a>\./)
+  const usage = on(source, '[A][]', 0)
+  assert.deepEqual(spots(referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, { line: 0, character: 2 }, { includeDeclaration: true }, includes)),
+    [[ROOT, 0, 0], [ROOT, usage.line, usage.character]])
+  assert.equal(definitionAt(ROOT, source, on(source, '[A][]', 1), includes)?.range.start.line, 0)
+})
+
+test('an id inside an included snippet body anchors nothing', () => {
+  const includes = includesOf({ '/book/child.crv': '{$s}: [here]{#p}\n' })
+  const source = '{{ child.crv }}\n\nUse {{ $s }}. See [go](#p).\n'
+  assert.doesNotMatch(rendered(source, includes), /id="p"/)
+  assert.equal(definitionRequest(indexOf({ [ROOT]: source }), ROOT, source, on(source, '[go](#p)', 6), includes), null)
+})

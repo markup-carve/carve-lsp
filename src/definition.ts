@@ -159,7 +159,8 @@ function findCitationDef(model: ReferenceModel, lines: string[], key: string): n
  */
 function crossrefDefinition(uri: string, source: string, model: ReferenceModel, site: ReferenceSite): Location | null {
   const crossref = model.crossref
-  if (!crossref) return null
+  // A reference in a shadowed snippet body or an unreferenced footnote renders nothing.
+  if (!crossref || (site.node && !crossref.anchored(site.node))) return null
   // A crossref reaches a CAPTIONED HOST as well - a figure, a table, a composite figure or one of its panels (PART 9R R4).
   const target = crossref.target(site.key, site.node?.type === 'xref')
   if (!target) return null
