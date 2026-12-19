@@ -199,3 +199,22 @@ test('agrees with the parse on rows, comments and literal braces', () => {
   const big = '|= n |\n| 9007199254740993 |\n| 9007199254740992 |\n'
   assert.equal(apply(big, 1, 2, 'Sort table rows by column (ascending)'), '|= n               |\n| 9007199254740992 |\n| 9007199254740993 |\n')
 })
+
+test('reads bare positional keys, document references, exact decimals and the row tail', () => {
+  assert.equal(tableEditingCodeActions(uri, '{header-rows}\n| a |\n| b |\n', { line: 1, character: 2 }, true).length, 0)
+  const refs = '|= l |\n| [z][link] |\n| b |\n\n[link]: https://example.com\n'
+  assert.ok(actions(refs, 1, 2).has('Sort table rows by column (ascending)'), 'the link sorts by its text `z`')
+  assert.ok(!actions(refs, 1, 2).has('Sort table rows by column (descending)'))
+  const decimals = '|= n |\n| 9007199254740993 |\n| 9007199254740992.0 |\n| -0.5 |\n| 0 |\n'
+  assert.deepEqual(apply(decimals, 1, 2, 'Sort table rows by column (ascending)').split('\n').slice(1, 5).map(line => line.replace(/[| ]/g, '')),
+    ['-0.5', '0', '9007199254740992.0', '9007199254740993'])
+  const tail = '|= a |= b |\n| x | 123 |{#record}\n'
+  const inTail = [...actions(tail, 1, 15).keys()]
+  assert.ok(inTail.includes('Insert table row above') && !inTail.some(title => title.includes('column')), 'only row actions in a row attribute')
+  assert.ok(actions(tail, 1, 10).has('Delete table column'))
+})
+
+test('keeps CRLF for a single-row table at the end of the document', () => {
+  const action = tableEditingCodeActions(uri, 'Text\r\n\r\n| a |', { line: 2, character: 2 }).find(candidate => candidate.title === 'Insert table row below')!
+  assert.equal(action.edit!.changes![uri]![0]!.newText, '| a |\r\n|   |')
+})

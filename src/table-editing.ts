@@ -5,7 +5,7 @@
  * re-align the table. A table this module cannot edit safely gets no action,
  * and an edit whose result does not parse to the expected table is dropped.
  */
-import { format, parse, render } from './engine.js'
+import { format, parse } from './engine.js'
 import { CodeAction, CodeActionKind, Range, TextEdit } from 'vscode-languageserver-types'
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { resolvedDocument } from './parse-cache.js'
@@ -28,6 +28,8 @@ interface PipeTable {
   eol: string
   endCharacter: number
   fingerprint: string
+  /** The table in the resolved document, where reference links already show their text. */
+  node: AstNode
 }
 
 /** The parsed table: each row's group and its cells as JSON without positions, and each column's resolved alignment. */
@@ -41,11 +43,11 @@ interface Expected { rows: { group: string; cells: CellExpectation[] }[]; aligns
 interface Edit { title: string; rows: RawRow[]; head: number; expected: (shape: Shape) => Expected }
 
 /** Attributes that count rows or columns by position; an edit would shift what they select. */
-const POSITIONAL_KEYS = /(?:^|[\s{])[\w-]*(?:rows|cols|aligns|widths)\s*=/
+const POSITIONAL_KEYS = /(?:^|[\s{])[\w-]*(?:rows|cols|aligns|widths)(?=[\s}=])/
 const ATTRIBUTE_LINE = /^\{.*\}[ \t]*$/
 const ATTRIBUTE_BLOCKS = /^(?:\{(?:[^}"']|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*\})+/
 const SEPARATOR_CELL = /^\s*:?-+:?\s*$/
-const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i
+const NUMBER = /^([+-]?)(\d*)(?:\.(\d*))?$/
 const MARK_KEY: Record<Alignment, string> = { left: '<', center: '~', right: '>' }
 /** Building every edit formats the table once per action; clients that resolve lazily have no such bound. */
 const MAX_EAGER_ROWS = 50
@@ -124,8 +126,9 @@ function readTable(source: string, node: AstNode): PipeTable | null {
   if (!rows || !isSafe(rows)) return null
   return {
     startLine, endLine, firstRow, rows, headCount: countHead(rows), before, after: split.after,
-    eol: eols[startLine] || '\n', endCharacter: texts[endLine]!.length,
+    eol: eols[startLine] || eols.find(eol => eol !== '') || '\n', endCharacter: texts[endLine]!.length,
     fingerprint: `${startLine}:${fnv1a(texts.slice(startLine, endLine + 1).join('\n'))}`,
+    node,
   }
 }
 
@@ -141,8 +144,9 @@ function countHead(rows: readonly RawRow[]): number {
   return index === -1 ? rows.length : index
 }
 
-/** The column whose cell holds `character`; the pipe before a cell belongs to it. */
-function columnAt(row: RawRow, character: number): number {
+/** The column whose cell holds `character`; the pipe before a cell belongs to it. Null inside the row attribute or comment. */
+function columnAt(row: RawRow, character: number): number | null {
+  if (row.tail !== '' && character > rowText(row).length - row.tail.length - 1) return null
   let start = 0
   for (let column = 0; column < row.cells.length; column++) {
     start += 1 + (column === 0 ? 0 : row.cells[column - 1]!.length)
@@ -194,26 +198,31 @@ function matches(actual: Shape, expected: Expected): boolean {
 
 const asExpected = (shape: Shape): Expected => ({ rows: shape.rows.map(row => ({ group: row.group, cells: [...row.cells] })), aligns: shape.aligns })
 
-/** The text each cell shows, read from the rendered table: the sort key. */
-function cellTexts(source: string, rows: number, width: number): string[][] | null {
-  const html = render(source)
-  const texts = [...html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)].map(row =>
-    [...row[1]!.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/g)].map(cell => decodeText(cell[1]!)))
+/** The text each cell of the resolved table shows, comments left out: the sort key. */
+function cellTexts(table: AstNode, rows: number, width: number): string[][] | null {
+  const texts: string[][] = []
+  for (const group of (table.children ?? []) as AstNode[]) {
+    for (const row of (group.children ?? []) as AstNode[]) {
+      if (row.type === 'table_row') texts.push(((row.children ?? []) as AstNode[]).map(shownText))
+    }
+  }
   return texts.length === rows && texts.every(row => row.length === width) ? texts : null
 }
 
-function decodeText(html: string): string {
-  return html.replace(/<[^>]*>/g, '').replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos|#39);/gi, (_, entity: string) => {
-    const named: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
-    if (entity[0] !== '#') return named[entity.toLowerCase()] ?? ''
-    return String.fromCodePoint(entity[1] === 'x' || entity[1] === 'X' ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10))
-  }).trim()
+function shownText(cell: AstNode): string {
+  const parts: string[] = []
+  walkNodes(cell, node => {
+    if (node.type === 'comment') return false
+    if (typeof node.value === 'string') parts.push(node.value)
+    else if (node.type === 'autolink' && typeof node.href === 'string') parts.push(node.href)
+  })
+  return parts.join('').trim()
 }
 
 /** Numbers compare by value and before text; text compares with the locale's collation. */
 function compareKeys(a: string, b: string): number {
-  const numberA = NUMBER.test(a), numberB = NUMBER.test(b)
-  if (numberA && numberB) return compareNumbers(a, b)
+  const numberA = isNumber(a), numberB = isNumber(b)
+  if (numberA && numberB) return compareDecimals(a, b)
   if (numberA !== numberB) return numberA ? -1 : 1
   return collator.compare(a, b)
 }
@@ -223,13 +232,22 @@ function splitsBack(row: RawRow): boolean {
   return split !== null && split.attrs === row.tail && split.cells.length === row.cells.length && split.cells.every((cell, index) => cell === row.cells[index])
 }
 
-function compareNumbers(a: string, b: string): number {
-  const integer = /^[+-]?\d+$/
-  if (integer.test(a) && integer.test(b)) {
-    const difference = BigInt(a) - BigInt(b)
-    return difference === 0n ? 0 : difference < 0n ? -1 : 1
-  }
-  return Number(a) - Number(b)
+function isNumber(text: string): boolean {
+  return NUMBER.test(text) && /\d/.test(text)
+}
+
+/** Compares two decimal spellings exactly, digit by digit, so no precision is lost. */
+function compareDecimals(a: string, b: string): number {
+  const [, signA, integerA, fractionA] = NUMBER.exec(a)!
+  const [, signB, integerB, fractionB] = NUMBER.exec(b)!
+  const magnitude = (integer = '', fraction = '') => ({ integer: integer.replace(/^0+/, ''), fraction: fraction.replace(/0+$/, '') })
+  const left = magnitude(integerA, fractionA), right = magnitude(integerB, fractionB)
+  const zero = (value: typeof left) => value.integer === '' && value.fraction === ''
+  const negativeA = signA === '-' && !zero(left), negativeB = signB === '-' && !zero(right)
+  if (negativeA !== negativeB) return negativeA ? -1 : 1
+  const order = left.integer.length - right.integer.length || (left.integer < right.integer ? -1 : left.integer > right.integer ? 1 : 0)
+    || (left.fraction < right.fraction ? -1 : left.fraction > right.fraction ? 1 : 0)
+  return negativeA ? -order : order
 }
 
 function swap<T>(items: readonly T[], from: number, to: number): T[] {
@@ -263,7 +281,8 @@ export function withHorizontalMark(raw: string, mark: string): string | null {
 class TableEditor {
   private readonly shape: Shape | null
 
-  constructor(readonly uri: string, readonly table: PipeTable, readonly row: number, readonly column: number) {
+  /** With the caret in the row attribute or comment, `column` is null and only row actions are offered. */
+  constructor(readonly uri: string, readonly table: PipeTable, readonly row: number, private readonly caretColumn: number | null) {
     const shape = shapeOf(this.text(table.rows))
     // The raw split must agree with the parse: a pipe inside a quoted row attribute is no separator for the engine.
     const agrees = shape !== null && shape.rows.length === table.rows.length
@@ -278,10 +297,14 @@ class TableEditor {
    */
   edits(): Edit[] {
     if (!this.shape) return []
-    return [
-      ...this.rowInsertions(), ...this.columnInsertions(), ...this.deletions(),
-      ...this.rowMoves(), ...this.columnMoves(), ...this.alignments(), ...this.sorts(),
-    ].filter(edit => countHead(edit.rows) === edit.head && edit.rows.every(splitsBack))
+    const columnEdits = this.caretColumn === null ? [] : [
+      ...this.columnInsertions(), ...this.columnDeletion(), ...this.columnMoves(), ...this.alignments(), ...this.sorts(),
+    ]
+    return [...this.rowInsertions(), ...this.rowDeletion(), ...this.rowMoves(), ...columnEdits].filter(edit => countHead(edit.rows) === edit.head && edit.rows.every(splitsBack))
+  }
+
+  private get column(): number {
+    return this.caretColumn ?? -1
   }
 
   private text(rows: readonly RawRow[]): string {
@@ -332,17 +355,20 @@ class TableEditor {
     return [insert(this.column, 'Insert table column left'), insert(this.column + 1, 'Insert table column right')]
   }
 
-  private deletions(): Edit[] {
+  private rowDeletion(): Edit[] {
     const { rows, headCount } = this.table
-    const edits: Edit[] = []
-    if (rows.length > 1) edits.push({
+    return rows.length < 2 ? [] : [{
       title: 'Delete table row',
       rows: rows.filter((_, index) => index !== this.row),
       head: headCount - (this.row < headCount ? 1 : 0),
       // Deleting a head row may remove the mark that aligned a column (C2-B-213).
       expected: shape => ({ aligns: this.row < headCount ? null : shape.aligns, rows: asExpected(shape).rows.filter((_, index) => index !== this.row) }),
-    })
-    if (rows[0]!.cells.length > 1) edits.push({
+    }]
+  }
+
+  private columnDeletion(): Edit[] {
+    const { rows, headCount } = this.table
+    return rows[0]!.cells.length < 2 ? [] : [{
       title: 'Delete table column',
       rows: rows.map(row => ({ ...row, cells: row.cells.filter((_, index) => index !== this.column) })),
       head: headCount,
@@ -350,8 +376,7 @@ class TableEditor {
         aligns: shape.aligns.filter((_, index) => index !== this.column),
         rows: shape.rows.map(row => ({ group: row.group, cells: row.cells.filter((_, index) => index !== this.column) })),
       }),
-    })
-    return edits
+    }]
   }
 
   /** A move stays inside the head or the body, so it never changes which rows form the head. */
@@ -420,7 +445,7 @@ class TableEditor {
   private sorts(): Edit[] {
     const { rows, headCount } = this.table
     if (this.row < headCount || rows.length - headCount < 2) return []
-    const texts = cellTexts(this.text(rows), rows.length, rows[0]!.cells.length)
+    const texts = cellTexts(this.table.node, rows.length, rows[0]!.cells.length)
     if (!texts) return []
     const keys = texts.map(cells => cells[this.column]!)
     const edits: Edit[] = []
