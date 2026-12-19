@@ -52,7 +52,6 @@ class ScopeWalk {
   private readonly snippets = new Map<string, AstNode>()
   // The shallowest depth each snippet was expanded at: a shallower use can reach further below the depth limit.
   private readonly expandedAt = new Map<AstNode, number>()
-  private depth = 0
   private hasInclude = false
   private drained = 0
   private flat = false
@@ -94,39 +93,50 @@ class ScopeWalk {
     return this.definitions.get(`${fileOf(ref)}\u0000${key}`) ?? this.definitions.get(`\u0000${key}`)
   }
 
+  // Iterative, so snippet bodies expanded inside deeply nested inlines add no call-stack frames.
+  // Pre-order like `walkNodes`: every property but `pos` and `attrs`, a snippet's body right where it is used.
   private walkBody(body: unknown): void {
-    walkNodes(body, (node) => {
-      // A definition is no content where it is written; a snippet's body counts where it is used.
-      if (node.type === 'footnote' || node.type === 'snippet_definition') return false
-      if (node.type === 'inline_footnote') {
-        this.queue(node)
-        return false
+    const stack: Array<{ value: unknown, depth: number }> = [{ value: body, depth: 0 }]
+    for (let item = stack.pop(); item !== undefined; item = stack.pop()) {
+      const { value, depth } = item
+      if (Array.isArray(value)) {
+        for (let at = value.length - 1; at >= 0; at--) stack.push({ value: value[at], depth })
+        continue
       }
-      if (!this.seen.has(node)) {
-        this.seen.add(node)
-        this.nodes.push(node)
-      }
-      if (node.type === 'snippet_use') this.expand(node)
-      if (node.type !== 'footnote_ref') return
+      if (!value || typeof value !== 'object') continue
+      const node = value as AstNode
+      if (typeof node.type === 'string' && !this.visit(node, depth, stack)) continue
+      const children = Object.entries(node).filter(([name]) => name !== 'pos' && name !== 'attrs')
+      for (let at = children.length - 1; at >= 0; at--) stack.push({ value: children[at]![1], depth })
+    }
+  }
+
+  /** Records one node; false skips its subtree. */
+  private visit(node: AstNode, depth: number, stack: Array<{ value: unknown, depth: number }>): boolean {
+    // A definition is no content where it is written; a snippet's body counts where it is used.
+    if (node.type === 'footnote' || node.type === 'snippet_definition') return false
+    if (node.type === 'inline_footnote') {
+      this.queue(node)
+      return false
+    }
+    if (!this.seen.has(node)) {
+      this.seen.add(node)
+      this.nodes.push(node)
+    }
+    if (node.type === 'footnote_ref') {
       const note = this.noteFor(node)
       if (note) this.queue(note)
-    })
-  }
-
-  private expand(use: AstNode): void {
-    const snippet = typeof use.name === 'string' ? this.snippets.get(use.name) : undefined
-    if (snippet && !this.flat) this.expandSnippet(snippet)
-  }
-
-  private expandSnippet(snippet: AstNode): void {
-    const depth = this.depth + 1
+    }
+    if (node.type !== 'snippet_use' || this.flat) return true
+    const snippet = typeof node.name === 'string' ? this.snippets.get(node.name) : undefined
     // Past the engine's nesting limit (`SNIPPET_DEPTH`) a use stays source text and expands nothing. A use no
     // shallower than an earlier one meets no footnote reference that one did not, so a chain of uses stays linear.
-    if (depth > SNIPPET_DEPTH || (this.expandedAt.get(snippet) ?? Infinity) <= depth) return
-    this.expandedAt.set(snippet, depth)
-    this.depth = depth
-    this.walkBody(snippet.children ?? [])
-    this.depth = depth - 1
+    const inner = depth + 1
+    if (!snippet || inner > SNIPPET_DEPTH || (this.expandedAt.get(snippet) ?? Infinity) <= inner) return true
+    this.expandedAt.set(snippet, inner)
+    // Pushed before the use's own children, so it is walked after them and before the use's next sibling.
+    stack.push({ value: snippet.children ?? [], depth: inner })
+    return true
   }
 }
 

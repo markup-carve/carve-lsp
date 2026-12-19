@@ -165,3 +165,10 @@ test('unused snippets are scanned flat, after the notes an include may reference
   deep += '{$s16}: end[^n].\n\n[^n]: {#x}\n    # N\n\nSee </#x>.\n'
   assert.ok(scanDocument('file:///d.crv', deep).length > 0)
 })
+
+test('a used snippet chain inside deep inline nesting does not overflow the stack', () => {
+  let deep = 'Use {{ $s0 }}.\n\n'
+  for (let level = 0; level < 16; level++) deep += `{$s${level}}: ${'['.repeat(195)}{{ $s${level + 1} }}${']{.x}'.repeat(195)}\n\n`
+  deep += '{$s16}: end[^n].\n\n[^n]: {#x}\n    # N\n\nSee </#x>.\n'
+  assert.ok(scanDocument('file:///d.crv', deep).length > 0)
+})
