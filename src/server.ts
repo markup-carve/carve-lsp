@@ -64,6 +64,7 @@ import { continuationEdits, formatDocument, formatRange, listContinuationEdits, 
 import { alignTableCodeAction, alignTablesInDocument, tableAlignmentEdits } from './table-alignment.js'
 import { listIndentCodeActions } from './list-indent-actions.js'
 import { tableConversionCodeActions } from './table-conversion.js'
+import { resolveTableEditingAction, tableEditingCodeActions } from './table-editing.js'
 import { hoverAt } from './hover.js'
 import { migrationCodeActions } from './migration-actions.js'
 import { planUpgrade, reviewSummary, upgradeCodeAction, upgradeEdit, UPGRADE_COMMAND, UPGRADE_KIND, wantsUpgrade, type UpgradePlan } from './upgrade-action.js'
@@ -123,6 +124,7 @@ let carveSettings: CarveSettings = DEFAULT_CARVE_SETTINGS
 let workspaceTrusted = false
 let exportClient: ExportSupport = { createFile: false, resolveEdit: false }
 let codeActionDisabledSupport = false
+let codeActionResolveEditSupport = false
 let documentChangesSupport = false
 const upgradePlans = new Map<string, { version: number, plan: Promise<UpgradePlan> }>()
 
@@ -191,6 +193,9 @@ connection.onInitialize((params) => {
   workspaceTrusted = readWorkspaceTrusted(params.initializationOptions)
   exportClient = exportSupport(params.capabilities)
   codeActionDisabledSupport = params.capabilities.textDocument?.codeAction?.disabledSupport === true
+  // A lazy action needs its `data` back on resolve, which `dataSupport` promises separately.
+  codeActionResolveEditSupport = params.capabilities.textDocument?.codeAction?.resolveSupport?.properties.includes('edit') === true
+    && params.capabilities.textDocument?.codeAction?.dataSupport === true
   documentChangesSupport = params.capabilities.workspace?.workspaceEdit?.documentChanges === true
   // Every folder, not just the first: a multi-root session roots each document
   // at the folder it actually lives in.
@@ -624,6 +629,7 @@ connection.onRequest(CodeActionRequest.type, async (params) => {
         ...(!params.context.only || params.context.only.some(kind => CodeActionKind.RefactorRewrite === kind || CodeActionKind.RefactorRewrite.startsWith(kind + '.'))
           ? [alignTableCodeAction(params.textDocument.uri, document.getText(), params.range.start.line),
               ...tableConversionCodeActions(params.textDocument.uri, document.getText(), params.range.start.line),
+              ...tableEditingCodeActions(params.textDocument.uri, document.getText(), params.range.start, codeActionResolveEditSupport),
               ...listIndentCodeActions(params.textDocument.uri, document.getText(), params.range.start.line)].filter(action => action !== null)
           : []),
         ...(carveSettings.exportActions ? exportCodeActions(params.textDocument.uri, exportClient, params.context.only, (format) => renderExport(document, format), readExportTarget) : []),
@@ -633,7 +639,7 @@ connection.onRequest(CodeActionRequest.type, async (params) => {
 })
 
 connection.onRequest(CodeActionResolveRequest.type, (action) =>
-  resolveExportAction(action, (uri, format) => {
+  resolveTableEditingAction(action, uri => documents.get(uri)?.getText() ?? null) ?? resolveExportAction(action, (uri, format) => {
     const document = documents.get(uri)
     return document ? renderExport(document, format) : null
   }, readExportTarget),
