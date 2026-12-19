@@ -445,3 +445,9 @@ test('a nested first quote\'s attribute lines do not set the outer quote\'s dept
   const edits = index.rename(uri, { line: 5, character: 6 }, 'o2')?.changes?.[uri]?.map((edit) => edit.range.start)
   assert.deepEqual(edits, [{ line: 0, character: 2 }, { line: 5, character: 5 }])
 })
+
+test('a `>` inside a footnote label is no quote marker', () => {
+  const index = new WorkspaceIndex()
+  index.update('file:///a.crv', '[^a>b]: {#outer}\n  > {id=outer}\n  > {#inner}\n  > hi\n\nSee [^a>b] [o](#outer).\n', 1)
+  assert.deepEqual(index.definitions('heading', 'outer').map((definition) => definition.range.start), [{ line: 0, character: 10 }])
+})

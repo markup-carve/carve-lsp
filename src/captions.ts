@@ -128,7 +128,8 @@ function collectPanels(
   for (const child of group.children) {
     if (!isPanel(child)) continue
     panels.add(child)
-    pushTarget(
+    // An include draws its letter but carries no anchor: the engine drops its attributes.
+    if (child.type !== 'include') pushTarget(
       targets,
       child,
       'panel',
@@ -169,12 +170,19 @@ function captionRefText(caption: readonly InlineNode[] | undefined): string | nu
       const n = (node as { n?: number }).n
       if (typeof n !== 'number') return null
       // The engine trims spaces, tabs and line feeds off the label, then writes one space before the number.
-      const label = out.replace(/[ \t\n]+$/, '')
+      const label = trimLabelEnd(out)
       return label === '' ? String(n) : `${label} ${n}`
     }
     out += plainText([node])
   }
   return null
+}
+
+// Spaces, tabs and line feeds only, scanned backward: a regex anchored at `$` retries every whitespace run.
+function trimLabelEnd(text: string): string {
+  let end = text.length
+  while (end > 0 && (text[end - 1] === ' ' || text[end - 1] === '\t' || text[end - 1] === '\n')) end -= 1
+  return text.slice(0, end)
 }
 
 function plainText(nodes: readonly InlineNode[]): string {
@@ -183,8 +191,10 @@ function plainText(nodes: readonly InlineNode[]): string {
     if (node.type === 'text') out += node.value
     else if ('children' in node && Array.isArray(node.children)) {
       out += plainText(node.children as InlineNode[])
-    } else if (node.type === 'code') out += node.value
+    } else if (node.type === 'code' || node.type === 'math') out += node.value
     else if (node.type === 'literal_inline') out += node.value
+    else if (node.type === 'non_breaking_space') out += '\u00a0'
+    else if (node.type === 'soft_break' || node.type === 'hard_break') out += ' '
     else out += smartPunctuationText(node)
   }
   return out

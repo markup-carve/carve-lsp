@@ -378,3 +378,18 @@ test('a crossref label keeps a no-break space the engine keeps', () => {
   const source = '{#f}\n![b](b.png)\n^ Fig.\u00a0 #: B\n\nSee </#'
   assert.deepEqual(completionAt(source, { line: 4, character: 7 }).map((item) => item.detail), ['Fig.\u00a0 1 (figure)'])
 })
+
+test('an include in a group draws a letter but is no crossref target', () => {
+  const source = '{#g}\n::: figure\n{#one}\n{{ demo.js @code }}\n^ (a) D\n\n{#two}\n![b](b.png)\n^ (b) B\n:::\n^ Figure #: G\n\nSee </#'
+  assert.deepEqual(completionAt(source, { line: 12, character: 7 }).map((item) => [item.label, item.detail]), [
+    ['g', 'Figure 1 (composite figure)'], ['two', 'Figure 1b (panel)'],
+  ])
+})
+
+test('a crossref label keeps an escaped space and a long space run stays linear', () => {
+  const listing = '{#one}\n```js\nx\n```\n^ My\\ Listing #: L\n\nSee </#'
+  assert.deepEqual(completionAt(listing, { line: 6, character: 7 }).map((item) => item.detail), ['My\u00a0Listing 1 (listing)'])
+  const started = performance.now()
+  captionTargets(parse(`{#f}\n![b](b.png)\n^ Figure${' '.repeat(40_000)}X #: L\n`))
+  assert.ok(performance.now() - started < 1000)
+})
