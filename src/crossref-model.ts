@@ -186,7 +186,7 @@ export class CrossrefModel {
   // an id nothing rendered claims.
   private anchorOf(node: AstNode, caption: CaptionTarget | undefined, block: boolean): { id: string, target: CrossrefTarget, fallback?: boolean } | null {
     const pos = node.pos as SourcePosition | undefined
-    if (!pos) return null
+    if (!pos || !rendersOwnId(node)) return null
     if (node.type === 'heading') {
       const id = anchorHeadingId(this.targets, node as { attrs?: { id?: string }; generatedId?: string })
       return id === undefined ? null : { id, target: { kind: 'heading', node: node as unknown as Heading, pos } }
@@ -278,6 +278,29 @@ export function declaresBlockId(node: AstNode, ancestors: readonly AstNode[]): b
   if (node.type === 'include') return (node.options as { code?: unknown } | undefined)?.code !== undefined
   return node.type !== 'heading' && !RENDERS_NOTHING.has(node.type!) && (!VERBATIM.has(node.type!) || node.type === 'code_block') &&
     !ancestors.some((ancestor) => INLINE_HOSTS.has(ancestor.type!) || ancestor.type === 'snippet_definition')
+}
+
+// carve-js `paragraph2`: a paragraph of comments renders nothing, and a bare uncaptioned image takes the paragraph's
+// attributes, its own id winning, so the paragraph's id renders only on an image without one.
+function rendersOwnId(node: AstNode): boolean {
+  if (node.type !== 'paragraph' || node.caption !== undefined) return true
+  const children = Array.isArray(node.children) ? node.children as AstNode[] : []
+  if (onlyComments(children)) return false
+  if (!bareImage(node, children)) return true
+  const id = (node.attrs as { id?: string } | undefined)?.id
+  return children.some((child) => child.type === 'image' && ((child.attrs as { id?: string } | undefined)?.id ?? id) === id)
+}
+
+function onlyComments(children: readonly AstNode[]): boolean {
+  return children.some((child) => child.type === 'comment') &&
+    children.every((child) => child.type === 'comment' || child.type === 'soft_break' || child.type === 'hard_break')
+}
+
+// carve-js `isBareImage`: an unresolved reference image (a key without a src) keeps the paragraph.
+function bareImage(node: AstNode, children: readonly AstNode[]): boolean {
+  if (node.role !== 'image' || node.dir !== undefined) return false
+  const image = children.find((child) => child.type === 'image')
+  return image !== undefined && (image.key === undefined || image.src !== undefined)
 }
 
 // Scope nodes in output order: the anchor order, except that a placement directive renders the notes the render

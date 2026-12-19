@@ -80,3 +80,46 @@ test('an unresolved code include yields its id to a heading that renders it', ()
   assert.doesNotMatch(render(source), /<p id="x"/)
   assert.equal(fragmentTarget(source), 4)
 })
+
+// An element the render writes without the id is never a fragment target (#746).
+test('a bare image with its own id drops the paragraph id: no fragment target', () => {
+  const source = '{#x}\n![a](a.png){#other}\n\nSee [go](#x).\n'
+  assert.doesNotMatch(render(source), /id="x"/)
+  assert.equal(fragmentTarget(source), undefined)
+})
+
+test('a bare image with its own id leaves the fragment link to a later heading', () => {
+  const source = '{#x}\n![a](a.png){#other}\n\n{#x}\n# H\n\nSee [go](#x).\n'
+  assert.match(render(source), /^<img src="a.png" alt="a" id="other">\n<section id="x">/)
+  assert.equal(fragmentTarget(source), 4)
+})
+
+test('a comment-only paragraph leaves the fragment link to a later heading', () => {
+  const source = '{#x}\n{% hidden %}\n\n{#x}\n# H\n\nSee [go](#x).\n'
+  assert.match(render(source), /^<section id="x">/)
+  assert.equal(fragmentTarget(source), 4)
+})
+
+test('a paragraph of several comments renders nothing: no fragment target', () => {
+  const source = '{#x}\n{% a %}\n{% b %}\n\nSee [go](#x).\n'
+  assert.doesNotMatch(render(source), /id="x"/)
+  assert.equal(fragmentTarget(source), undefined)
+})
+
+test('a bare image without an id carries the paragraph id and keeps the fragment link', () => {
+  const source = '{#x}\n![a](a.png)\n\n{#x}\n# H\n\nSee [go](#x).\n'
+  assert.match(render(source), /^<img src="a.png" alt="a" id="x">/)
+  assert.equal(fragmentTarget(source), 1)
+})
+
+test('a dropped id before a later paragraph and figure goes to the paragraph', () => {
+  const source = '{#x}\n![a](a.png){#o}\n\n{#x}\nPara\n\n{#x}\n![b](b.png)\n^ Figure #: B\n\nSee [go](#x).\n'
+  assert.match(render(source), /<p id="x">Para/)
+  assert.equal(fragmentTarget(source), 4)
+})
+
+test('a comment-only paragraph in a quote leaves the fragment link to a later heading', () => {
+  const source = '> {#x}\n> {% c %}\n>\n> q\n\n{#x}\n# H\n\nSee [go](#x).\n'
+  assert.equal((render(source).match(/id="x"/g) ?? []).length, 1)
+  assert.equal(fragmentTarget(source), 6)
+})
