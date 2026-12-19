@@ -56,7 +56,9 @@ const MAX_EAGER_CELLS = 400
 /** The aligned table pads every cell to its column's widest one; this bounds that size, in characters. */
 const MAX_EAGER_SIZE = 16_000
 /** Nodes whose shown text depends on the rest of the document; a column holding one is not sorted. */
-const UNKNOWN_TEXT = new Set(['xref', 'snippet_use', 'symbol'])
+const UNKNOWN_TEXT = new Set(['xref', 'snippet_use', 'symbol', 'raw_inline', 'inline_extension'])
+/** Containers whose body a table's raw lines stand in unchanged; a `+` can attach a column-1 table to a list item. */
+const EDITABLE_PARENTS = new Set(['document', 'div', 'admonition'])
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
 /** `|=` is the header mark where a space, a tab, `{`, an alignment mark or the cell end follows it (C2-B-171). */
@@ -111,13 +113,17 @@ function tableAt(source: string, line: number): PipeTable | null {
   // The engine counts lines at LF only, so a lone CR would shift the table's lines against the document's.
   if (/\r(?!\n)/.test(source)) return null
   let table: AstNode | null = null
-  walkNodes(resolvedDocument(source), node => {
+  let editable = false
+  walkNodes(resolvedDocument(source), (node, ancestors) => {
     if (table || node.type !== 'table') return
     const pos = node.pos
-    if (pos?.startLine !== undefined && pos.endLine !== undefined && pos.startLine - 1 <= line && line <= pos.endLine - 1) table = node
+    if (pos?.startLine !== undefined && pos.endLine !== undefined && pos.startLine - 1 <= line && line <= pos.endLine - 1) {
+      table = node
+      editable = ancestors.every(ancestor => EDITABLE_PARENTS.has(ancestor.type ?? ''))
+    }
     return false
   })
-  return table ? readTable(source, table) : null
+  return table && editable ? readTable(source, table) : null
 }
 
 function readTable(source: string, node: AstNode): PipeTable | null {
@@ -225,9 +231,13 @@ function shownText(cell: AstNode): string | null {
   return known ? citationPlainText(cell as unknown as CitationTextNode).trim() : null
 }
 
-function alignedSize(rows: readonly RawRow[]): number {
+/** The size of the formatted table: padded cells, row tails, attribute and caption lines. */
+function alignedSize(table: PipeTable): number {
+  const { rows } = table
   const widths = rows[0]!.cells.map((_, column) => Math.max(...rows.map(row => row.cells[column]!.length)))
-  return rows.length * widths.reduce((total, width) => total + width + 1, 1)
+  const tails = rows.reduce((total, row) => total + row.tail.length, 0)
+  const lines = [...table.before, ...table.after].reduce((total, line) => total + line.length + 1, 0)
+  return rows.length * widths.reduce((total, width) => total + width + 1, 1) + tails + lines
 }
 
 /** Numbers compare by value and before text; text compares with the locale's collation. */
@@ -243,6 +253,12 @@ function splitsBack(row: RawRow): boolean {
   return split !== null && split.attrs === row.tail && split.cells.length === row.cells.length && split.cells.every((cell, index) => cell === row.cells[index])
 }
 
+function withoutTrailingZeros(digits: string): string {
+  let end = digits.length
+  while (end > 0 && digits[end - 1] === '0') end--
+  return digits.slice(0, end)
+}
+
 function isNumber(text: string): boolean {
   return NUMBER.test(text) && /\d/.test(text)
 }
@@ -251,7 +267,7 @@ function isNumber(text: string): boolean {
 function compareDecimals(a: string, b: string): number {
   const [, signA, integerA, fractionA] = NUMBER.exec(a)!
   const [, signB, integerB, fractionB] = NUMBER.exec(b)!
-  const magnitude = (integer = '', fraction = '') => ({ integer: integer.replace(/^0+/, ''), fraction: fraction.replace(/0+$/, '') })
+  const magnitude = (integer = '', fraction = '') => ({ integer: integer.replace(/^0+/, ''), fraction: withoutTrailingZeros(fraction) })
   const left = magnitude(integerA, fractionA), right = magnitude(integerB, fractionB)
   const zero = (value: typeof left) => value.integer === '' && value.fraction === ''
   const negativeA = signA === '-' && !zero(left), negativeB = signB === '-' && !zero(right)
@@ -505,7 +521,7 @@ export function tableEditingCodeActions(uri: string, source: string, position: {
     const editor = editorAt(uri, source, position)
     if (!editor) return []
     const { rows } = editor.table
-    if (!lazy && (rows.length * rows[0]!.cells.length > MAX_EAGER_CELLS || alignedSize(rows) > MAX_EAGER_SIZE)) return []
+    if (!lazy && (rows.length * rows[0]!.cells.length > MAX_EAGER_CELLS || alignedSize(editor.table) > MAX_EAGER_SIZE)) return []
     const edits = editor.edits()
     if (!lazy) return edits.map(edit => editor.action(edit)).filter(action => action !== null)
     const { fingerprint } = editor.table

@@ -239,3 +239,13 @@ test('skips sorting by cross-references and eager edits of tables that align lar
   assert.equal(tableEditingCodeActions(uri, wide, { line: 1, character: 2 }).length, 0)
   assert.ok(tableEditingCodeActions(uri, wide, { line: 1, character: 2 }, true).length > 0)
 })
+
+test('leaves a table a list item took with `+`, and unknown text in sort columns', () => {
+  assert.equal(tableEditingCodeActions(uri, '- foo\n+\n|= h |\n| 1 | %% note\n| 3 |\n- bar\n', { line: 2, character: 2 }, true).length, 0)
+  assert.ok(tableEditingCodeActions(uri, '::: note\n|= a |\n| b |\n:::\n', { line: 2, character: 2 }).length > 0, 'an admonition body is editable')
+  assert.ok(![...actions('|= i |\n| :index[Zebra] |\n| apple |\n', 1, 2).keys()].some(title => title.startsWith('Sort')))
+  const caption = '|= a |\n| b |\n^ ' + 'c'.repeat(20_000) + '\n'
+  assert.equal(tableEditingCodeActions(uri, caption, { line: 1, character: 2 }).length, 0, 'the caption counts toward the eager size')
+  const zeros = '|= n |\n| 0.' + '0'.repeat(10_000) + '1 |\n| 0 |\n'
+  assert.ok(tableEditingCodeActions(uri, zeros, { line: 1, character: 2 }, true).some(action => action.title === 'Sort table rows by column (ascending)'))
+})
