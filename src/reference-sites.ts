@@ -99,8 +99,8 @@ export function referenceModel(source: string): ReferenceModel {
     if (at && attrId && node.type !== 'heading' && (!VERBATIM.has(node.type!) || (node.type === 'code_block' && node.caption)) &&
       !ancestors.some((ancestor) => INLINE_HOSTS.has(ancestor.type!))) {
       const blockLine = node.pos ? ownStartLine(node.pos, lines) : positionAt(at.start).line
-      // A paragraph has no opener, whatever its first line looks like.
-      const column = node.type === 'paragraph' ? undefined
+      // A paragraph or quote has no opener of its own, whatever its first line looks like.
+      const column = node.type === 'paragraph' || node.type === 'block_quote' ? undefined
         : node.pos?.startColumn ? astColumnToCharacter(lines[blockLine] ?? '', node.pos.startColumn) : positionAt(at.start).character
       const authored = authoredId(lines, firstLine(node, blockLine), blockLine, attrId, column)
       if (authored) sites.push({ kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored })

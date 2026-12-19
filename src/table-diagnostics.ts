@@ -44,7 +44,9 @@ export class TableDiagnosticCollector {
     for (let attrLine = node.pos.startLine - 1; attrLine < ownLine; attrLine += 1) {
       const text = this.lines[attrLine] ?? ''
       if (/^\s*(?:>\s*)*%%/.test(text)) continue
-      for (const attr of positionalAttributes(text)) merge(effective, { ...attr, line: attrLine })
+      // On the span's first line, attributes left of the table belong to a container marker.
+      const from = attrLine === node.pos.startLine - 1 ? astColumnToCharacter(text, node.pos.startColumn ?? 1) : 0
+      for (const attr of positionalAttributes(text, from)) merge(effective, { ...attr, line: attrLine })
     }
     const column = astColumnToCharacter(this.lines[ownLine] ?? '', node.pos.startColumn ?? 1)
     for (const attr of openerAttributes(this.lines[ownLine] ?? '', column)) merge(effective, { ...attr, line: ownLine })
@@ -70,9 +72,9 @@ function merge(effective: Map<string, PositionalAttribute & { line: number }>, a
 
 function positionalAttributes(line: string, from = 0): PositionalAttribute[] {
   return attributeTokens(line, from)
-    // A bare key is a key with an empty value: it overrides and keeps its spelling too.
+    // A bare key has no entries, but it overrides and keeps its spelling like any key.
     .filter((token) => (token.kind === 'pair' || token.kind === 'word') && POSITIONAL.has(token.key.toLowerCase()))
-    .map((token) => ({ name: token.key, values: token.value.split(','), start: token.start, end: token.end }))
+    .map((token) => ({ name: token.key, values: token.kind === 'word' ? [] : token.value.split(','), start: token.start, end: token.end }))
 }
 
 // The trailing attribute blocks of a code fence opener (a CSV or TSV table).

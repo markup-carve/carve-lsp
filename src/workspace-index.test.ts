@@ -109,6 +109,7 @@ test('the declared id is the one the attribute block sets, quoted text aside', (
   assert.deepEqual(declared('  {.foo}\n::: figure {#fig}\n![a](a.png)\n:::\n^ Figure #: g\n'), [{ line: 1, character: 13 }])
   // Blocks that are not one glued run ending the opener are no attributes.
   assert.deepEqual(declared('{#fig}\n::: note {#b} {.x}\nabc\n:::\n'), [{ line: 0, character: 2 }])
+  assert.deepEqual(declared('  {#fig}\n::: note {#inner}{}\nbody\n:::\n'), [{ line: 0, character: 4 }])
   // 0.2 has no tilde fence: the escaped text is paragraph content.
   assert.deepEqual(declared('{#fig}\n~~~ \\{#fig}\n'), [{ line: 0, character: 2 }])
   // A captioned code block is a numbered listing, whichever line carries its id.
@@ -129,6 +130,13 @@ test('a comment block and an uncaptioned code block are no declarations', () => 
     index.update('file:///a.crv', source, 1)
     assert.deepEqual(index.definitions('heading', 'hidden'), [], source)
   }
+})
+
+test('a quote keeps its own id when a nested opener has another', () => {
+  const index = new WorkspaceIndex()
+  index.update('file:///a.crv', '{#outer}\n> ::: note {#inner}\n> body\n> :::\n', 1)
+  assert.deepEqual(index.definitions('heading', 'outer').map((definition) => definition.range.start), [{ line: 0, character: 2 }])
+  assert.deepEqual(index.definitions('heading', 'inner').map((definition) => definition.range.start), [{ line: 1, character: 13 }])
 })
 
 test('a fence-like run in an indented paragraph is no opener', () => {

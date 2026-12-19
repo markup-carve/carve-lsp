@@ -119,7 +119,13 @@ export function openerAttributesStart(line: string, column: number): number {
 // Opener attributes are one run of glued blocks that ends the line; anything else is no attribute.
 function gluedRunEnds(line: string, open: number): boolean {
   let at = open
-  while (line[at] === '{') at = blockTokens(line, at + 1, [])
+  while (line[at] === '{') {
+    const tokens: AttributeToken[] = []
+    const end = blockTokens(line, at + 1, tokens)
+    // An empty or unclosed block voids the whole run.
+    if (tokens.length === 0 || line[end - 1] !== '}') return false
+    at = end
+  }
   return line.slice(at).trim() === ''
 }
 
