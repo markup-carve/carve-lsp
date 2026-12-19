@@ -1,6 +1,6 @@
 import { type Location, type Position, type ReferenceContext } from 'vscode-languageserver-types'
 import { documentReferences, referencesAt } from './references.js'
-import { mayResolveToHeading, referenceModel, siteAt } from './reference-sites.js'
+import { mayResolveToHeading, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
 import { type WorkspaceIndex } from './workspace-index.js'
 import { type IncludeOptions } from './includes.js'
 
@@ -22,7 +22,7 @@ export function referencesRequest(
   const crossrefToken = token.kind === 'heading' || token.kind === 'caption'
   // The standalone index reads a collapsed reference only a merge resolves as a link reference.
   const collapsed = token.kind === 'linkref' && includes?.resolver !== undefined &&
-    siteAt(referenceModel(source), position, mayResolveToHeading) !== null
+    isCollapsedAt(referenceModel(source), position)
   if (!crossrefToken && !collapsed) return index.references(token.kind, token.key, context.includeDeclaration, uri)
   // A usage is looked up as a usage, so a heading line around it does not take over. A usage that resolves in this
   // document always reaches itself; none reaching it means the id is declared elsewhere - unless a merge ran, whose
@@ -38,4 +38,8 @@ export function referencesRequest(
   const declaration = token.declaration && !inner
   if (local.locations === null || (!declaration && local.locations.length === 0)) return workspace
   return [...local.locations, ...workspace.filter((location) => location.uri !== uri)]
+}
+
+function isCollapsedAt(model: ReferenceModel, position: Position): boolean {
+  return siteAt(model, position, (site) => mayResolveToHeading(model, site)) !== null
 }

@@ -418,3 +418,25 @@ test('an included usage range skips a byte order mark', () => {
   const locations = referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, { line: 2, character: 2 }, { includeDeclaration: false }, includes)
   assert.deepEqual(locations?.map((location) => [location.range.start.character, location.range.end.character]), [[4, 9]])
 })
+
+test('a footnote reached only through an unexpanded snippet holds no usage', () => {
+  const includes = includesOf({ '/book/child.crv': '{$s}: See[^b].\n\n[^b]: See </#A>.\n' })
+  const source = '{{ child.crv }}\n\n# A\n'
+  assert.doesNotMatch(rendered(source, includes), /href="#A"/)
+  assert.deepEqual(referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, { line: 2, character: 2 }, { includeDeclaration: false }, includes), [])
+})
+
+test('a snippet expanded only in an unreferenced footnote holds no usage', () => {
+  const includes = includesOf({ '/book/child.crv': '{$s}: See </#A>.\n' })
+  const source = '{{ child.crv }}\n\n# A\n\n[^b]: Use {{ $s }}.\n'
+  assert.doesNotMatch(rendered(source, includes), /href="#A"/)
+  assert.deepEqual(referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, { line: 2, character: 2 }, { includeDeclaration: false }, includes), [])
+})
+
+test('a collapsed reference with attributes reaches its heading', () => {
+  const includes = includesOf({ '/book/child.crv': '# A\n' })
+  const source = '{{ child.crv }}\n\nSee [A][]{.highlight}.\n'
+  assert.match(rendered(source, includes), /<a href="#A" class="highlight">A<\/a>/)
+  const location = definitionAt(ROOT, source, on(source, '[A][]', 1), includes)
+  assert.equal(location?.uri, childUri('child.crv'))
+})

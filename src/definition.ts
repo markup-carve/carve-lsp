@@ -71,7 +71,7 @@ export function definitionLookup(
 function modelAt(source: string, position: Position, includes: IncludeOptions | undefined): ReferenceModel {
   const plain = referenceModel(source)
   if (!includes?.resolver) return plain
-  const needsMerge = siteAt(plain, position, (site) => !site.declaration && (site.kind === 'heading' || mayResolveToHeading(site)))
+  const needsMerge = siteAt(plain, position, (site) => !site.declaration && (site.kind === 'heading' || mayResolveToHeading(plain, site)))
   return needsMerge ? referenceModel(source, includes) : plain
 }
 

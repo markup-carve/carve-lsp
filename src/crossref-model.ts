@@ -1,8 +1,8 @@
 import { type Location } from 'vscode-languageserver-types'
-import { renderView, type Document, type Position as SourcePosition } from './engine.js'
+import { type Document, type Position as SourcePosition } from './engine.js'
 import { type AstNode, walkNodes } from './ast-walk.js'
 import { captionTargetById, crossrefTargetById, type CaptionTarget } from './captions.js'
-import { anchorHeadingId, crossrefScopeNodes, inCrossrefScope, resolvedNode } from './crossref-scope.js'
+import { anchorHeadingId, crossrefScopeNodes, inCrossrefScope, markComplete, resolvedNode } from './crossref-scope.js'
 import { resolveIncludes, type IncludeOptions, type IncludeResolution } from './includes.js'
 import { portableIncludePaths } from './include-paths.js'
 import { astColumnToCharacter, sourceLines } from './position.js'
@@ -38,6 +38,7 @@ export class CrossrefModel {
     if (!includes?.resolver || !holdsInclude(root)) return new CrossrefModel(root, null)
     const resolution = resolveIncludes(source, includes)
     const tree = resolution.expanded
+    if (tree) markComplete(tree)
     return new CrossrefModel(root, tree ? { tree, resolution, includes } : null)
   }
 
@@ -65,18 +66,9 @@ export class CrossrefModel {
     return twin !== undefined && this.rendered(twin)
   }
 
-  private snippetBodies: { owner: Map<AstNode, string>, expanded: Set<string> } | undefined
-
-  /**
-   * Whether a target-tree node is rendered content: in crossref scope, and when a merge ran, not in the body of a
-   * snippet the merged document never expands (the scope keeps every winning body for the standalone file).
-   */
+  /** Whether a target-tree node is rendered content (a merged document's scope holds only expanded snippet bodies). */
   rendered(node: AstNode): boolean {
-    if (!inCrossrefScope(this.targets, node)) return false
-    if (!this.merge) return true
-    this.snippetBodies ??= snippetBodies(this.targets)
-    const name = this.snippetBodies.owner.get(node)
-    return name === undefined || this.snippetBodies.expanded.has(name)
+    return inCrossrefScope(this.targets, node)
   }
 
   /** The id a render gives this root heading. */
@@ -320,28 +312,6 @@ function byType(root: AstNode): Map<string, AstNode[]> {
   return nodes
 }
 
-// The snippet definition each node sits in, and the names the render expands.
-function snippetBodies(tree: Document): { owner: Map<AstNode, string>, expanded: Set<string> } {
-  const owner = new Map<AstNode, string>()
-  walkNodes(tree, (node, ancestors) => {
-    let body: AstNode | undefined
-    for (const ancestor of ancestors) if (ancestor.type === 'snippet_definition') body = ancestor
-    if (body && typeof body.name === 'string') owner.set(node, body.name)
-  })
-  const expanded = new Set<string>()
-  if (owner.size === 0) return { owner, expanded }
-  let view: unknown
-  try {
-    view = renderView(tree)
-  } catch {
-    return { owner, expanded }
-  }
-  walkNodes(view, (node) => {
-    const origin = node.origin as { kind?: unknown, name?: unknown } | undefined
-    if (origin?.kind === 'snippet' && typeof origin.name === 'string') expanded.add(origin.name)
-  })
-  return { owner, expanded }
-}
 
 function rootTwins(tree: Document): Map<string, AstNode> {
   const twins = new Map<string, AstNode>()

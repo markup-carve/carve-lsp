@@ -191,10 +191,13 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
         const rawRef = ref === undefined ? undefined : text.slice(at.start, at.end)
         if (rawRef !== undefined && ref !== undefined) {
           const key = normalizeLabel(ref)
-          const collapsed = rawRef.endsWith('[]')
+          // The parser's form, not the source text: attributes may follow a collapsed `[label][]`.
+          const collapsed = node.refForm === 'collapsed'
           const open = rawRef.startsWith('!') ? 2 : 1
-          const rawLabel = collapsed ? rawRef.slice(open, -3) : rawRef.slice(rawRef.lastIndexOf('[') + 1, -1)
-          const labelStart = collapsed ? at.start + open : at.end - 1 - rawLabel.length
+          // Inline attributes after the reference are part of the node's span.
+          const bare = rawRef.replace(/\{[^{}]*\}$/, '')
+          const rawLabel = collapsed ? bare.slice(open, -3) : bare.slice(bare.lastIndexOf('[') + 1, -1)
+          const labelStart = collapsed ? at.start + open : at.start + bare.length - 1 - rawLabel.length
           const written = text.slice(labelStart, labelStart + rawLabel.length) === rawLabel
           const keyRange = written ? range(labelStart, labelStart + rawLabel.length) : null
           // The heading a collapsed reference reaches is the one a render links: a snippet in a heading moves ids.
@@ -239,8 +242,10 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
 }
 
 /** A collapsed link reference the standalone parse leaves unbound, which a merged document may resolve to a heading. */
-export function mayResolveToHeading(site: ReferenceSite): boolean {
-  return site.kind === 'linkref' && !site.declaration && site.node?.type === 'link' && site.node.refForm === 'collapsed'
+export function mayResolveToHeading(model: ReferenceModel, site: ReferenceSite): boolean {
+  if (site.kind !== 'linkref' || site.declaration || site.node?.type !== 'link' || site.node.refForm !== 'collapsed') return false
+  // A label this file defines binds it whatever an include adds.
+  return !model.sites.some((other) => other.kind === 'linkref' && other.declaration && other.key === site.key)
 }
 
 /** True when the string index lies inside code, raw, math or comment content. */

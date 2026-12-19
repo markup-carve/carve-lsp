@@ -37,6 +37,15 @@ export function resolvedNode<T>(doc: Document, node: T): T {
 type Scope = { nodes: AstNode[], resolved: Map<AstNode, AstNode>, members?: Set<unknown> }
 
 const scopeByDoc = new WeakMap<Document, Scope>()
+const completeDocs = new WeakSet<Document>()
+
+/**
+ * Marks a merged document, which holds every file a render sees: its scope keeps only the snippet bodies the render
+ * expands. A standalone file keeps every winning body, since a file that includes it may expand one.
+ */
+export function markComplete(doc: Document): void {
+  completeDocs.add(doc)
+}
 
 function scopeOf(doc: Document): Scope {
   let scope = scopeByDoc.get(doc)
@@ -48,7 +57,8 @@ function scopeOf(doc: Document): Scope {
 }
 
 function collectScope(doc: Document): Scope {
-  const own = new ScopeWalk(doc as unknown as AstNode)
+  const complete = completeDocs.has(doc)
+  const own = new ScopeWalk(doc as unknown as AstNode, complete)
   // Snippet expansion is the one step `parse` skips and a render runs; without a use the two trees resolve alike.
   if (!own.sawSnippetUse) return { nodes: own.nodes, resolved: new Map() }
   let view: AstNode
@@ -61,7 +71,7 @@ function collectScope(doc: Document): Scope {
   const twins = twinsOf(view, doc as unknown as AstNode)
   const nodes: AstNode[] = []
   const resolved = new Map<AstNode, AstNode>()
-  for (const copy of new ScopeWalk(view).nodes) {
+  for (const copy of new ScopeWalk(view, complete).nodes) {
     const twin = twins.get(copy)
     if (twin === undefined || resolved.has(twin)) continue
     resolved.set(twin, copy)
@@ -172,8 +182,10 @@ class ScopeWalk {
   private unresolvedInclude = false
   sawSnippetUse = false
   private drained = 0
+  // The snippets whose expanded copies the walk reached.
+  private readonly expanded = new Set<string>()
 
-  constructor(doc: AstNode) {
+  constructor(doc: AstNode, complete = false) {
     this.root = new NoteScope(null, doc)
     this.collectSnippets(doc, this.root)
     this.walkBody(doc.children, this.root)
@@ -181,8 +193,11 @@ class ScopeWalk {
     // An unresolved include may reference any root footnote, so with one present none is ruled out.
     if (this.unresolvedInclude) for (const note of this.root.notes.values()) this.queue(note, this.root)
     this.drain()
-    // Another file may use a snippet defined here: what its body references stays in scope, after the local uses.
-    for (const { node, scope } of this.snippets.values()) this.walkBody(node.children ?? [], scope)
+    // Another file may use a snippet defined here: what its body references stays in scope, after the local uses. A
+    // complete document has no other file: only the bodies the render expanded count.
+    for (const [name, { node, scope }] of this.snippets) {
+      if (!complete || this.expanded.has(name)) this.walkBody(node.children ?? [], scope)
+    }
     this.drain()
   }
 
@@ -256,6 +271,7 @@ class ScopeWalk {
   private copyScope(node: AstNode): NoteScope | undefined {
     const origin = node.origin as { kind?: unknown, name?: unknown } | undefined
     if (origin?.kind !== 'snippet' || typeof origin.name !== 'string') return undefined
+    this.expanded.add(origin.name)
     return this.snippets.get(origin.name)?.scope ?? this.root
   }
 
