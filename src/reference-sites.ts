@@ -102,7 +102,11 @@ export function referenceModel(source: string): ReferenceModel {
       // A paragraph or quote has no opener of its own, whatever its first line looks like.
       const column = node.type === 'paragraph' || node.type === 'block_quote' ? undefined
         : node.pos?.startColumn ? astColumnToCharacter(lines[blockLine] ?? '', node.pos.startColumn) : positionAt(at.start).character
-      const authored = authoredId(lines, firstLine(node, blockLine), blockLine, attrId, column)
+      const start = firstLine(node, blockLine)
+      // Inside a quote's span, an attribute line behind its own `>` belongs to the quote's first child.
+      const quoteColumn = node.type === 'block_quote' && node.pos?.startColumn ? astColumnToCharacter(lines[start] ?? '', node.pos.startColumn) : -1
+      const nested = (text: string) => quoteColumn !== -1 && /^[ \t]*>/.test(text.slice(quoteColumn))
+      const authored = authoredId(lines, start, blockLine, attrId, column, nested)
       if (authored) sites.push({ kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored })
     }
     if (VERBATIM.has(node.type!)) {
@@ -258,7 +262,9 @@ function firstLine(node: AstNode, blockLine: number): number {
  * The id an author wrote for a block, on its opener or on the attribute lines
  * of its span above it. Null when the id is the parser's own.
  */
-function authoredId(lines: string[], spanStart: number, blockLine: number, id: string, column?: number): Range | null {
+function authoredId(
+  lines: string[], spanStart: number, blockLine: number, id: string, column?: number, nested: (text: string) => boolean = () => false,
+): Range | null {
   // A fence or div opener's trailing attribute block overrides the lines above it.
   const from = column === undefined ? -1 : openerAttributesStart(lines[blockLine] ?? '', column)
   const own = from === -1 ? undefined : lastId(attributeTokens(lines[blockLine]!, from))
@@ -266,7 +272,7 @@ function authoredId(lines: string[], spanStart: number, blockLine: number, id: s
   if (own && openerId(lines[blockLine]!, column!) === own.value) return own.value === id ? idRange(blockLine, own) : null
   for (let line = blockLine - 1; line >= spanStart; line -= 1) {
     const text = lines[line]!
-    if (COMMENT_LINE.test(text)) continue
+    if (COMMENT_LINE.test(text) || nested(text)) continue
     if (!/\{[^{}]*\}\s*$/.test(text)) return null
     const found = lastId(attributeTokens(text))
     // Another id may belong to a nested block's attribute line (a quote's first child), so keep looking.

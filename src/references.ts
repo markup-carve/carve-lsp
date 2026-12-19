@@ -118,24 +118,19 @@ function resolveCaptionDeclarationGroup(
 
 /**
  * The caption id a source line DECLARES: the host's own first line, or the line
- * immediately above it, which is where the id is written. The attribute line
- * sits OUTSIDE the host's span, so it is matched by adjacency rather than by
- * containment.
- *
- * NO SHAPE TEST ON THE LINE ABOVE, deliberately. A `/^\s*\{.*\}\s*$/` guard
- * reads like a safety check and is not one: a host only HAS an id because a
- * block-attribute line gave it one, so the line above a host in this list is
- * that line by construction, and the guard can only ever reject a spelling of
- * it - `> {#fig}` inside a block quote, which the anchored brace does not
- * match. A check that cannot reject a wrong answer and can reject a right one
- * is worse than no check.
+ * the authored id is written on (an attribute line above, or since 0.2.3 the
+ * host's own opener), which the reference model recorded as its key range.
  */
 function captionIdDeclaredAt(model: ReferenceModel, lineIndex: number): string | null {
   if (!model.doc) return null
+  const declaredOn = new Map<string, number>()
+  for (const site of model.sites) {
+    if (site.kind === 'caption' && site.declaration && site.keyRange) declaredOn.set(site.key, site.keyRange.start.line)
+  }
   for (const target of captionTargets(model.doc)) {
     if (!target.pos) continue
     const hostLine = ownStartLine(target.pos, model.lines)
-    if (lineIndex === hostLine || lineIndex === hostLine - 1) return target.id
+    if (lineIndex === hostLine || lineIndex === declaredOn.get(target.id)) return target.id
   }
   return null
 }

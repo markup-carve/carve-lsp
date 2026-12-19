@@ -73,10 +73,10 @@ function merge(effective: Map<string, PositionalAttribute & { line: number }>, a
 
 const COLUMN_FIELD: Record<string, 'align' | 'valign' | 'width'> = { aligns: 'align', valigns: 'valign', widths: 'width' }
 
-// Whether the table takes the list: the parser sets a column field from it on a table as wide as the list.
+// Whether the table takes the list: the parser validates the whole list and then sets the first column's field.
 function positionalListValid(attr: PositionalAttribute): boolean {
   const value = attr.values.join(',').replace(/["\\]/g, '\\$&')
-  const [table] = parse(`{${attr.name}="${value}"}\n|${' x |'.repeat(attr.values.length)}\n`).children as AstNode[]
+  const [table] = parse(`{${attr.name}="${value}"}\n| x |\n`).children as AstNode[]
   const field = COLUMN_FIELD[attr.name]!
   return ((table?.columns ?? []) as Array<Record<string, unknown>>).some((column) => column[field] !== undefined)
 }
