@@ -193,19 +193,12 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
           const key = normalizeLabel(ref)
           // The parser's form, not the source text: attributes may follow a collapsed `[label][]`.
           const collapsed = node.refForm === 'collapsed'
-          const open = rawRef.startsWith('!') ? 2 : 1
-          // The label is bounded by the link text's own span, not the source text: attributes may follow the reference.
-          // An image's alt has no positioned children: without attributes its span ends at the label's closing bracket.
           const kids = Array.isArray(node.children) ? node.children as AstNode[] : []
           const lastEnd = kids[kids.length - 1]?.pos?.endOffset
-          const textEnd = lastEnd !== undefined ? index(lastEnd)
-            : collapsed ? (rawRef.endsWith('][]') ? at.end - 3 : -1)
-              : (rawRef.endsWith(']') ? at.start + rawRef.lastIndexOf('][') : -1)
-          const labelStart = collapsed ? at.start + open : textEnd + 2
-          // A full reference's label as authored: the parser's key folds its whitespace.
-          const rawLabel = textEnd < 0 ? '' : collapsed ? text.slice(labelStart, textEnd) : text.slice(labelStart, closingBracket(text, labelStart))
-          const written = rawLabel !== '' && text.slice(labelStart, labelStart + rawLabel.length) === rawLabel &&
-            text.startsWith(collapsed ? '][]' : ']', labelStart + rawLabel.length)
+          const label = labelSpan(rawRef, node.refForm, lastEnd === undefined ? undefined : index(lastEnd) - at.start)
+          const labelStart = at.start + (label?.start ?? 0)
+          const rawLabel = label === null ? '' : rawRef.slice(label.start, label.end)
+          const written = label !== null && rawLabel !== ''
           const keyRange = written ? range(labelStart, labelStart + rawLabel.length) : null
           // The heading a collapsed reference reaches is the one a render links: a snippet in a heading moves ids.
           const resolvedHref = crossref.resolved(node).href
@@ -248,6 +241,25 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
   return model
 }
 
+/**
+ * Where a reference's label is written inside its own span `raw`, as authored (the parser's key folds whitespace).
+ * `textEnd` is where the link text ends, when its children carry positions; attributes may follow the reference.
+ */
+function labelSpan(raw: string, form: unknown, textEnd: number | undefined): { start: number, end: number } | null {
+  const open = raw.startsWith('!') ? 2 : 1
+  if (form === 'collapsed' || form === 'shortcut') {
+    const tail = form === 'collapsed' ? '][]' : ']'
+    // An image's alt has no positioned children: then the span must end at the label's own brackets.
+    const end = textEnd ?? (raw.endsWith(tail) ? raw.length - tail.length : -1)
+    return end > open && raw.startsWith(tail, end) ? { start: open, end } : null
+  }
+  const close = textEnd ?? raw.lastIndexOf('][')
+  if (close < 0 || !raw.startsWith('][', close)) return null
+  const start = close + 2
+  const end = closingBracket(raw, start)
+  return end > start && end < raw.length ? { start, end } : null
+}
+
 // The index of the `]` closing a label that starts at `from`, skipping backslash escapes.
 function closingBracket(text: string, from: number): number {
   for (let at = from; at < text.length; at++) {
@@ -263,8 +275,12 @@ function closingBracket(text: string, from: number): number {
  */
 export function crossrefUsageAt(model: ReferenceModel, position: Position): ReferenceSite | null {
   const usage = siteAt(model, position, (site) => site.kind === 'heading' && !site.declaration)
-  if (usage?.key === '' && siteAt(model, position, (site) => site !== usage && site.kind !== 'heading') !== null) return null
+  if (usage?.key === '' && siteAt(model, position, (site) => site !== usage && site.kind !== 'heading' && within(site.range, usage.range)) !== null) return null
   return usage
+}
+
+function within(inner: Range, outer: Range): boolean {
+  return contains(outer, inner.start) && contains(outer, inner.end)
 }
 
 /** Whether the cursor is on a collapsed link reference the standalone parse leaves unbound, which a merge may resolve. */

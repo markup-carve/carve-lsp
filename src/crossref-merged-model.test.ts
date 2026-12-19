@@ -475,3 +475,20 @@ test('a footnote reference inside a literal collapsed reference still navigates'
   const position = on(source, '[^n]', 2)
   assert.equal(definitionRequest(index, ROOT, source, position, includes)?.range.start.line, 8)
 })
+
+test('a shortcut reference keeps its label range for rename', async () => {
+  const { prepareRename } = await import('./rename.js')
+  const source = '[A]: https://a\n\nSee [A] and [B].\n\n[A]\n'
+  const line = source.split('\n')[2]!
+  const range = prepareRename(source, { line: 2, character: line.indexOf('[A]') + 1 })?.range
+  assert.deepEqual(range && [range.start.character, range.end.character], [line.indexOf('[A]') + 1, line.indexOf('[A]') + 2])
+  const alone = prepareRename(source, { line: 4, character: 1 })?.range
+  assert.deepEqual(alone && [alone.start.character, alone.end.character], [1, 2])
+})
+
+test('a declaration around a literal collapsed reference does not take it over', () => {
+  const includes = includesOf({ '/book/child.js': 'x = 1\n' })
+  const source = '{{ child.crv }}\n\n{#listing}\n{{ child.js @code:js }}\n^ Listing #: See [Missing][].\n'
+  const index = indexOf({ [ROOT]: source })
+  assert.equal(definitionRequest(index, ROOT, source, on(source, '[Missing][]', 2), includes), null)
+})
