@@ -67,7 +67,7 @@ The server communicates over **stdio** (`--stdio` flag).
 | Completion | Container kinds (admonitions, placement markers, extension containers), code fence languages, attributes, semantic spans, citations, references, heading titles as `[Heading][]` links, workspace anchors, snippet names, and contained include paths, sections and options |
 | Navigation | Document links, go-to-definition, highlights, and references for anchors, captions, footnotes, citations, link labels, and snippets |
 | Rename | Namespace-aware rename: anchors, captions, citation keys and snippet names across the workspace, footnote and link labels within their document; generated heading ids become explicit when renamed |
-| Code actions | Migration and lint quick-fixes, table marker repair, table conversion, creation of missing definitions, export to Markdown or HTML, and the Carve 0.1 to 0.2 upgrade (`source.upgrade`) |
+| Code actions | Migration and lint quick-fixes, table marker repair, table conversion, table editing, creation of missing definitions, export to Markdown or HTML, and the Carve 0.1 to 0.2 upgrade (`source.upgrade`) |
 | Code lens | Reference counts for anchors, captions, citations, footnotes, link labels, and snippet definitions |
 | Selection and folding | Syntax-aware selection expansion and folding, with tolerant fallbacks during incomplete edits |
 | Formatting | Conservative document/range formatting, on-type continuation (see below), or explicit migration formatting |
@@ -79,6 +79,20 @@ The server communicates over **stdio** (`--stdio` flag).
 ### Table code actions
 
 Use **Align table** to line up pipe table cells. **Convert to pipe table** changes CSV or TSV tables, and **Convert to CSV table** changes plain pipe tables. Conversion is offered only when it preserves rendered HTML and every cell's text.
+
+With the caret in a pipe table, these actions edit the table and re-align it the way `carve fmt --align-tables` does:
+
+| Action | Effect |
+|---|---|
+| **Insert table row above** / **below** | Adds an empty row. A row added inside the head gets header cells. |
+| **Insert table column left** / **right** | Adds an empty column, with a header cell in each head row. |
+| **Delete table row** / **column** | Removes the row or column under the caret. Not offered for the last one. |
+| **Move table row up** / **down** | Swaps the row with its neighbor. Head rows and body rows do not move across the head boundary. |
+| **Move table column left** / **right** | Swaps the column with its neighbor, alignment marks included. |
+| **Align table column left** / **center** / **right** | Writes `\|={<}`, `\|={~}` or `\|={>}` on the column's cell in the last head row. Needs a head row. |
+| **Sort table rows by column (ascending)** / **(descending)** | Sorts the body rows by the column's text, numbers by value. The head stays on top. |
+
+The actions are not offered for a table inside a block quote or list item, a table with continuation rows, span marks, comment lines, rows of different lengths, a GFM separator row, or a `header-rows`, `footer-rows`, `aligns`, `valigns` or `widths` attribute. Clients that support `codeAction/resolve` get the edit when they apply the action.
 
 ### Lint quick fixes
 
