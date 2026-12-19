@@ -124,8 +124,8 @@ function gluedRunEnds(line: string, open: number): boolean {
   while (line[at] === '{') {
     const tokens: AttributeToken[] = []
     const end = blockTokens(line, at + 1, tokens)
-    // An empty or unclosed block voids the whole run.
-    if (tokens.length === 0 || end === -1) return false
+    // An empty or unclosed block, or a name holding other whitespace, voids the whole run.
+    if (tokens.length === 0 || end === -1 || tokens.some((token) => /\s/.test(token.key))) return false
     at = end
   }
   return line.slice(at).trim() === ''
