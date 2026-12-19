@@ -48,7 +48,7 @@ export function definitionAt(
     const local = crossref.implicit ? headingLocation(uri, source, model, crossref.key, crossref.label) : findHeadingById(uri, source, model, crossref.key, crossref.node?.type === 'xref')
     if (local) return local
     // 2b. The same reference, satisfied by a heading an include contributed.
-    return resolveCrossrefAcrossSeam(source, crossref.key, includes)
+    return resolveCrossrefAcrossSeam(source, crossref.key, includes, crossref.node?.type === 'xref')
   }
 
   // 3. Footnote reference [^name]
@@ -139,6 +139,7 @@ function resolveCrossrefAcrossSeam(
   source: string,
   targetId: string,
   includes: IncludeOptions | undefined,
+  xref: boolean,
 ): Location | null {
   if (!includes?.resolver) return null
 
@@ -160,7 +161,7 @@ function resolveCrossrefAcrossSeam(
   // make the target model depend on which file the host sits in.
   const pos =
     findHeadingWithId(merged, targetId)?.pos ??
-    captionTargetById(merged, targetId)?.pos
+    (xref ? crossrefTargetById(merged, targetId) : captionTargetById(merged, targetId))?.pos
   if (!pos || pos.file === undefined) return null
 
   const child = resolution.documents.find((document) => document.id === pos.file)

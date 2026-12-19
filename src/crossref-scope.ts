@@ -17,6 +17,8 @@ export function crossrefScopeNodes(doc: Document): readonly AstNode[] {
   return nodes
 }
 
+const SNIPPET_DEPTH = 16
+
 const scopeByDoc = new WeakMap<Document, readonly AstNode[]>()
 const memberByDoc = new WeakMap<Document, ReadonlySet<unknown>>()
 
@@ -49,6 +51,7 @@ class ScopeWalk {
   private readonly definitions = new Map<string, AstNode>()
   private readonly snippets = new Map<string, AstNode>()
   private readonly expanded = new Set<AstNode>()
+  private depth = 0
   private hasInclude = false
   private drained = 0
 
@@ -107,9 +110,12 @@ class ScopeWalk {
   private expand(use: AstNode): void {
     const snippet = typeof use.name === 'string' ? this.snippets.get(use.name) : undefined
     // Once per snippet: a later use meets no footnote reference the first did not, and a chain of uses stays linear.
-    if (!snippet || this.expanded.has(snippet)) return
+    // Past the engine's nesting limit (`SNIPPET_DEPTH`) a use stays source text and expands nothing.
+    if (!snippet || this.expanded.has(snippet) || this.depth + 1 > SNIPPET_DEPTH) return
     this.expanded.add(snippet)
+    this.depth++
     this.walkBody(snippet.children ?? [])
+    this.depth--
   }
 }
 

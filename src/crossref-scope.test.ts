@@ -133,3 +133,12 @@ test('a chain of snippet uses expands each snippet once', () => {
   assert.equal(definitionLine(source, 'x'), refLine(source) - 2)
   assert.ok(performance.now() - started < 1000)
 })
+
+test('snippet expansion stops at the engine depth limit and never overflows the stack', () => {
+  let source = '{$s0}: end[^b].\n\n'
+  for (let level = 1; level <= 2000; level++) source += `{$s${level}}: {{ $s${level - 1} }}\n\n`
+  source += 'Use {{ $s2000 }} then[^a].\n\n[^a]: {#x}\n    # A\n\n[^b]: {#x}\n    # B\n\nSee </#x>.\n'
+  assert.equal(engineText(source, 'x'), 'A')
+  assert.ok(scanDocument('file:///d.crv', source).length > 0)
+  assert.equal(definitionLine(source, 'x'), refLine(source) - 5)
+})
