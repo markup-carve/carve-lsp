@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-19
+
+### Fixed
+
+- The server's own `table-column-arity` check (a positional `aligns`, `valigns` or `widths` list with more entries than the table has columns) no longer raises an Error on every document. With carve-js 0.2.3 the eight style rules are opt-in, and this check now runs only when `severities` turns `table-column-arity` on. It also follows lint control comments (#717).
+- Fix All passes the lint settings to the engine, so it rewrites a style rule such as `plus-attach` only when the settings turn that rule on, and it respects enabled extensions (#717).
+
+### Improvements
+
+- Reads the attribute blocks that 0.2.3 fence and div openers carry: an id on an opener is a declaration for navigation and rename, a CSV fence opener's `aligns`, `valigns` and `widths` count for the arity check, and the near-miss key quick fix finds the key there. A code block's id is a fragment target, and listing captions are indexed (#717).
+- Pins carve-js 0.2.3 and the 0.2.3 spec, and token scopes follow the carve-grammars v0.2.8 TextMate grammar (#717).
+- The guide lists the opt-in style rules and shows how to turn them on (#717).
+
 ## [0.2.2] - 2026-12-15
 
 ### Improvements
