@@ -58,7 +58,7 @@ export class CrossrefModel {
   }
 
   /** Whether the render anchors anything on this root node. */
-  anchored(node: unknown): boolean {
+  anchored(node: AstNode): boolean {
     const twin = this.twin(node)
     return twin !== undefined && inCrossrefScope(this.targets, twin)
   }
@@ -93,8 +93,8 @@ export class CrossrefModel {
   }
 
   /** Whether a root node is the host `id` resolves to. */
-  owns(id: string, node: unknown): boolean {
-    const pos = this.twin(node as AstNode)?.pos
+  owns(id: string, node: AstNode | undefined): boolean {
+    const pos = node === undefined ? undefined : this.twin(node)?.pos
     return pos !== undefined && this.ownsPos(id, pos)
   }
 
@@ -160,7 +160,7 @@ function holdsInclude(doc: Document): boolean {
   return found
 }
 
-type Place = { file?: unknown, startOffset?: number, endOffset?: number } | undefined
+type Place = { file?: string, startOffset?: number, endOffset?: number } | undefined
 
 function placeKey(node: AstNode | undefined): string | null {
   const pos = node?.pos as Place
