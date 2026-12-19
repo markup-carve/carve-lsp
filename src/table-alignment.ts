@@ -4,7 +4,7 @@ import { walkNodes } from './ast-walk.js'
 import { tableDisplayWidth } from './table-display-width.js'
 import { resolvedDocument } from './parse-cache.js'
 
-function splitRow(line: string): { marker: string, cells: string[], attrs: string } | null {
+export function splitRow(line: string): { marker: string, cells: string[], attrs: string } | null {
   const marker = line[0]
   if (marker !== '|' && marker !== '+') return null
   const cells: string[] = []

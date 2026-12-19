@@ -424,7 +424,7 @@ function citationBounds(content: CitationTextNode[], model: ReturnType<typeof re
   return { start, end }
 }
 
-interface CitationTextNode {
+export interface CitationTextNode {
   type?: InlineNode['type']
   value?: string
   target?: string
@@ -438,7 +438,8 @@ interface CitationTextNode {
   children?: CitationTextNode[]
 }
 
-function citationPlainText(node: CitationTextNode): string {
+/** The text an inline node shows, without footnotes, comments and other silent nodes. */
+export function citationPlainText(node: CitationTextNode): string {
   if (node.type === 'inline_extension' && node.name === 'index') return ''
   if (CITATION_SILENT.has(node.type ?? '')) return ''
   if (node.type === 'mention') return `@${node.target ?? ''}`
