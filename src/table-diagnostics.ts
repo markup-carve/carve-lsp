@@ -42,7 +42,9 @@ export class TableDiagnosticCollector {
     const effective = new Map<string, PositionalAttribute & { line: number }>()
     const ownLine = ownStartLine(node.pos, this.lines)
     for (let attrLine = node.pos.startLine - 1; attrLine < ownLine; attrLine += 1) {
-      for (const attr of positionalAttributes(this.lines[attrLine] ?? '')) effective.set(attr.name, { ...attr, line: attrLine })
+      const text = this.lines[attrLine] ?? ''
+      if (/^\s*(?:>\s*)*%%/.test(text)) continue
+      for (const attr of positionalAttributes(text)) effective.set(attr.name, { ...attr, line: attrLine })
     }
     const column = astColumnToCharacter(this.lines[ownLine] ?? '', node.pos.startColumn ?? 1)
     for (const attr of openerAttributes(this.lines[ownLine] ?? '', column)) effective.set(attr.name, { ...attr, line: ownLine })
@@ -59,10 +61,11 @@ interface PositionalAttribute { name: string; values: string[]; start: number; e
 
 const POSITIONAL = new Set(['aligns', 'valigns', 'widths'])
 
+// Keys merge case-insensitively, so `name` is the lowercase key.
 function positionalAttributes(line: string, from = 0): PositionalAttribute[] {
   return attributeTokens(line, from)
-    .filter((token) => token.kind === 'pair' && POSITIONAL.has(token.key))
-    .map((token) => ({ name: token.key, values: token.value.split(','), start: token.start, end: token.end }))
+    .filter((token) => token.kind === 'pair' && POSITIONAL.has(token.key.toLowerCase()))
+    .map((token) => ({ name: token.key.toLowerCase(), values: token.value.split(','), start: token.start, end: token.end }))
 }
 
 // The trailing attribute blocks of a code fence opener (a CSV or TSV table).

@@ -95,12 +95,11 @@ export function referenceModel(source: string): ReferenceModel {
   walkNodes(doc, (node, ancestors) => {
     const at = span(node)
     const attrId = (node.attrs as { id?: string } | undefined)?.id
-    // A verbatim block is a target only with a caption (a numbered listing).
-    if (at && attrId && node.type !== 'heading' && (!VERBATIM.has(node.type!) || node.caption) &&
-      !ancestors.some((ancestor) => INLINE_HOSTS.has(ancestor.type!))) {
+    // A code block's id is a fragment target too; only its body is verbatim.
+    if (at && attrId && node.type !== 'heading' && !ancestors.some((ancestor) => INLINE_HOSTS.has(ancestor.type!))) {
       const blockLine = node.pos ? ownStartLine(node.pos, lines) : positionAt(at.start).line
       const column = node.pos?.startColumn ? astColumnToCharacter(lines[blockLine] ?? '', node.pos.startColumn) : positionAt(at.start).character
-      const authored = authoredId(lines, blockLine, attrId, column)
+      const authored = authoredId(lines, firstLine(node, blockLine), blockLine, attrId, column)
       if (authored) sites.push({ kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored })
     }
     if (VERBATIM.has(node.type!)) {
@@ -117,7 +116,7 @@ export function referenceModel(source: string): ReferenceModel {
         const lineIndex = node.pos ? ownStartLine(node.pos, lines) : positionAt(at.start).line
         const lineText = lines[lineIndex] ?? ''
         const prefix = lineText.slice(0, positionAt(at.start).character)
-        const authored = authoredId(lines, lineIndex, id)
+        const authored = authoredId(lines, firstLine(node, lineIndex), lineIndex, id)
         const textStart = first ? index(first.pos!.startOffset!) : at.end
         sites.push({
           kind: 'heading', key: id, declaration: true, node, prefix,
@@ -247,24 +246,31 @@ function size(range: Range): number {
 
 const INLINE_HOSTS = new Set(['paragraph', 'heading', 'table_cell', 'definition_term', 'line_block'])
 
+// The first line of the block's span, its attribute lines included (C2-A-148).
+function firstLine(node: AstNode, blockLine: number): number {
+  return node.pos?.startLine ? Math.min(blockLine, node.pos.startLine - 1) : blockLine
+}
+
 /**
- * The `#id` an author wrote for a block, on the attribute lines directly above
- * it. Null when the id is the parser's own.
+ * The id an author wrote for a block, on its opener or on the attribute lines
+ * of its span above it. Null when the id is the parser's own.
  */
-function authoredId(lines: string[], blockLine: number, id: string, column?: number): Range | null {
+function authoredId(lines: string[], spanStart: number, blockLine: number, id: string, column?: number): Range | null {
   // A fence or div opener's trailing attribute block overrides the lines above it.
   const from = column === undefined ? -1 : openerAttributesStart(lines[blockLine] ?? '', column)
   const own = from === -1 ? undefined : lastId(attributeTokens(lines[blockLine]!, from))
   if (own) return own.value === id ? idRange(blockLine, own) : null
-  for (let line = blockLine - 1; line >= 0; line -= 1) {
+  for (let line = blockLine - 1; line >= spanStart; line -= 1) {
     const text = lines[line]!
-    if (/^\s*(?:>\s*)*%%/.test(text)) continue
+    if (COMMENT_LINE.test(text)) continue
     if (!/\{[^{}]*\}\s*$/.test(text)) return null
     const found = lastId(attributeTokens(text))
     if (found) return found.value === id ? idRange(line, found) : null
   }
   return null
 }
+
+const COMMENT_LINE = /^\s*(?:>\s*)*%%/
 
 function idRange(line: number, token: AttributeToken): Range {
   return { start: { line, character: token.valueStart }, end: { line, character: token.valueEnd } }

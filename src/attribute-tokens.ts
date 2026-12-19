@@ -81,6 +81,12 @@ function quotedEnd(line: string, open: number): number {
   return Math.min(line.length, at + 1)
 }
 
+function labelEnd(line: string, open: number): number {
+  let at = open + 1
+  while (at < line.length && line[at] !== ']') at += line[at] === '\\' ? 2 : 1
+  return Math.min(line.length, at + 1)
+}
+
 function skipComment(line: string, open: number): number {
   const close = line.indexOf('%', open + 1)
   return close === -1 ? line.length : close + 1
@@ -89,16 +95,18 @@ function skipComment(line: string, open: number): number {
 /**
  * Where the trailing attribute blocks of a code fence or colon fence opener
  * start, or -1. `column` is the character the parser puts the block at, so a
- * fence-like run inside a heading or paragraph is no opener; a quoted title is
- * skipped, so braces inside it are no attributes.
+ * fence-like run inside a heading or paragraph is no opener; a quoted title and
+ * a bracketed label are skipped, so braces inside them are no attributes.
  */
 export function openerAttributesStart(line: string, column: number): number {
-  const fence = /^(?:`{3,}|~{3,}|:{3,})/.exec(line.slice(column))
+  // 0.2 has no tilde fence; the opener may sit indented past the column its attribute lines start at.
+  const fence = /^[ \t]*(?:`{3,}|:{3,})/.exec(line.slice(column))
   if (!fence || !/\}\s*$/.test(line)) return -1
   let at = column + fence[0].length
   while (at < line.length) {
     const char = line[at]!
     if (char === '"' || char === "'") { at = quotedEnd(line, at); continue }
+    if (char === '[') { at = labelEnd(line, at); continue }
     if (char === '{') return at
     if (char === '`') return -1
     at += 1
