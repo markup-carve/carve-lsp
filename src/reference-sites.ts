@@ -259,7 +259,7 @@ function blockIdRange(lines: string[], node: AstNode, id: string, start: Positio
   // Inside a quote's span, an attribute line behind its own `>` belongs to the quote's first child.
   // A fenced quote (`::: >`) has no marker of its own, so nothing above it is nested.
   const fenced = /^[\uFEFF \t>]*:{3,}[ \t]*>/.test(lines[blockLine] ?? '')
-  const ownDepth = node.type === 'block_quote' && !fenced ? quoteDepth(lines[blockLine] ?? '') : 0
+  const ownDepth = node.type === 'block_quote' && !fenced ? ownQuoteDepth(lines, node.pos) : 0
   const nested = (text: string) => ownDepth > 0 && quoteDepth(text) >= ownDepth
   return authoredId(lines, firstLine(node, blockLine), blockLine, id, column, nested)
 }
@@ -304,6 +304,14 @@ function openerId(line: string, column: number): string | undefined {
 // The number of quote marks in a line's container prefix.
 function quoteDepth(text: string): number {
   return (/^[\uFEFF \t>]*/.exec(text)?.[0].match(/>/g) ?? []).length
+}
+
+// A quote's own depth: the marks in front of its start column, plus its own. Its first
+// non-attribute line may belong to a nested first child, whose marker would count too.
+function ownQuoteDepth(lines: string[], pos: AstNode['pos']): number {
+  const line = lines[(pos?.startLine ?? 1) - 1] ?? ''
+  const before = pos?.startColumn ? astColumnToCharacter(line, pos.startColumn) : 0
+  return (line.slice(0, before).match(/>/g) ?? []).length + 1
 }
 
 const COMMENT_LINE = /^\s*(?:>\s*)*%%/

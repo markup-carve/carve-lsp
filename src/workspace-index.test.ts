@@ -436,3 +436,12 @@ test('citation rename reads back identically in prose and code contexts', () => 
   assert.equal(index.rename(uri, { line: 0, character: 7 }, 'a --> b'), null)
   assert.equal(index.rename(uri, { line: 0, character: 7 }, 'bar')?.changes?.[uri]?.length, 3)
 })
+
+test('a nested first quote\'s attribute lines do not set the outer quote\'s depth', () => {
+  const index = new WorkspaceIndex()
+  const uri = 'file:///a.crv'
+  index.update(uri, '{#outer}\n> {id=outer}\n> {#inner}\n> > hello\n\n[o](#outer)\n', 1)
+  assert.deepEqual(index.definitions('heading', 'outer').map((definition) => definition.range.start), [{ line: 0, character: 2 }])
+  const edits = index.rename(uri, { line: 5, character: 6 }, 'o2')?.changes?.[uri]?.map((edit) => edit.range.start)
+  assert.deepEqual(edits, [{ line: 0, character: 2 }, { line: 5, character: 5 }])
+})

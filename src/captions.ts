@@ -16,7 +16,7 @@ import { captionInlines, isFigure } from './tree.js'
  * naming a captioned figure - a construct that predates composite figures -
  * offered no completion, jumped nowhere and hovered as if the `#` inside it
  * opened a section. This is the other half of the crossref target set (PART 9R
- * R4): `figure`, `table`, `figure_group`, and a group's PANELS.
+ * R4): `figure`, `table`, `figure_group`, a group's PANELS, and a listing (a `code_block`).
  *
  * WHERE THE NUMBER COMES FROM. Not from here. A numbered caption carries a
  * `caption_number` node whose `n` the engine already resolved, so the text is
@@ -35,7 +35,7 @@ export interface CaptionTarget {
   /** The authored id, as written. */
   id: string
   /** What the host is, for a completion label and a hover heading. */
-  kind: 'figure' | 'table' | 'composite figure' | 'panel'
+  kind: 'figure' | 'table' | 'composite figure' | 'panel' | 'listing'
   /**
    * The text a `</#id>` resolves to - "Figure 2", "Figure 2a", "Table 1" - or
    * null when the host drew no number. §4c: an unnumbered group's panels are
@@ -89,6 +89,8 @@ function collectTargets(doc: Document): CaptionTarget[] {
       pushTarget(targets, block, 'figure', captionRefText(captionInlines((block as { caption?: CaptionNode }).caption)))
     } else if (block.type === 'table') {
       pushTarget(targets, block, 'table', captionRefText(captionInlines(block.caption)))
+    } else if (block.type === 'code_block') {
+      pushTarget(targets, block, 'listing', captionRefText(captionInlines(block.caption)))
     }
   })
   return targets

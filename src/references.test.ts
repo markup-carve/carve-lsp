@@ -207,3 +207,18 @@ test('the line above a figure whose id sits on its opener declares nothing', () 
   assert.equal(referencesAt(URI, source, { line: 0, character: 2 }, withDecl), null)
   assert.equal(referencesAt(URI, source, { line: 1, character: 2 }, withDecl)?.length, 2)
 })
+
+test('a numbered listing\'s references are found from its opener and from a usage', () => {
+  const source = '```js {#one}\nx\n```\n^ Listing #: L\n\nSee </#one>.\n'
+  for (const position of [{ line: 0, character: 8 }, { line: 5, character: 7 }]) {
+    const locs = referencesAt(URI, source, position, withDecl)
+    assert.deepEqual(locs?.map((l) => l.range.start.line), [0, 5])
+    assert.ok(locs![0]!.range.start.character <= 8 && locs![0]!.range.end.character >= 11)
+    assert.ok(locs![1]!.range.start.character <= 7 && locs![1]!.range.end.character >= 10)
+  }
+})
+
+test('a line inside a listing\'s code declares nothing', () => {
+  const source = '```js {#one}\nx\n```\n^ Listing #: L\n\nSee </#one>.\n'
+  assert.equal(referencesAt(URI, source, { line: 1, character: 0 }, withDecl), null)
+})

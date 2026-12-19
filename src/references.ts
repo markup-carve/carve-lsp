@@ -30,7 +30,8 @@ export function referencesAt(
   const model = referenceModel(source)
   const lines = model.lines
   const line = lines[position.line] ?? ''
-  if (inVerbatim(model, model.offsetAt(position))) return null
+  // A listing's opener is verbatim, yet its authored id declares: the caption family matches by line.
+  if (inVerbatim(model, model.offsetAt(position))) return resolveCaptionDeclarationGroup(uri, model, position, context)
 
   // Detect what construct the cursor sits on, then gather all locations.
 
