@@ -348,3 +348,17 @@ test('a duplicated caption id names its first host, from one index per tree', ()
   const hover = hoverAt(source, { line: 8, character: 7 })
   assert.match(String((hover?.contents as { value?: string })?.value), /Figure 1/)
 })
+
+test('a captioned listing in a group is a panel and takes a letter', () => {
+  const source = '{#g}\n::: figure\n{#one}\n```js\nx\n```\n^ (a) L\n\n```js\ny\n```\n\n{#two}\n![b](b.png)\n^ (b) B\n:::\n^ Figure #: G\n\nSee </#'
+  const items = completionAt(source, { line: 18, character: 7 })
+  assert.deepEqual(items.map((item) => [item.label, item.detail]), [
+    ['g', 'Figure 1 (composite figure)'], ['one', 'Figure 1a (panel)'], ['two', 'Figure 1b (panel)'],
+  ])
+})
+
+test('crossref text has one space before the number, as the engine renders it', () => {
+  const source = '{#one}\n```js\nx\n```\n^ Listing#: L\n\n{#f}\n![b](b.png)\n^ Fig.  #: B\n\nSee </#'
+  const items = completionAt(source, { line: 10, character: 7 })
+  assert.deepEqual(items.map((item) => [item.label, item.detail]), [['one', 'Listing 1 (listing)'], ['f', 'Fig. 1 (figure)']])
+})

@@ -222,3 +222,13 @@ test('a line inside a listing\'s code declares nothing', () => {
   const source = '```js {#one}\nx\n```\n^ Listing #: L\n\nSee </#one>.\n'
   assert.equal(referencesAt(URI, source, { line: 1, character: 0 }, withDecl), null)
 })
+
+test('inline code on a captioned host\'s line answers nothing', () => {
+  const source = '{#t}\n| `abc` |\n^ Table #: T\n\nSee </#t>.\n'
+  assert.equal(referencesAt(URI, source, { line: 1, character: 4 }, withDecl), null)
+})
+
+test('a listing\'s id on the attribute line above it finds its references', () => {
+  const source = '{#one}\n```js\nx\n```\n^ Listing #: L\n\nSee </#one>.\n'
+  assert.deepEqual(referencesAt(URI, source, { line: 0, character: 2 }, withDecl)?.map((l) => l.range.start.line), [1, 6])
+})

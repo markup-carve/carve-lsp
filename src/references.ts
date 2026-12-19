@@ -30,8 +30,10 @@ export function referencesAt(
   const model = referenceModel(source)
   const lines = model.lines
   const line = lines[position.line] ?? ''
-  // A listing's opener is verbatim, yet its authored id declares: the caption family matches by line.
-  if (inVerbatim(model, model.offsetAt(position))) return resolveCaptionDeclarationGroup(uri, model, position, context)
+  if (inVerbatim(model, model.offsetAt(position))) {
+    // A listing's id declares inside its verbatim span; other verbatim text answers nothing.
+    return onListingOpener(model, position.line) ? resolveCaptionDeclarationGroup(uri, model, position, context) : null
+  }
 
   // Detect what construct the cursor sits on, then gather all locations.
 
@@ -134,6 +136,13 @@ function captionIdDeclaredAt(model: ReferenceModel, lineIndex: number): string |
     if (lineIndex === hostLine || lineIndex === declaredOn.get(target.id)) return target.id
   }
   return null
+}
+
+// A listing's opener, or the attribute line its authored id is written on.
+function onListingOpener(model: ReferenceModel, lineIndex: number): boolean {
+  return model.sites.some((site) =>
+    site.kind === 'caption' && site.declaration && site.node?.type === 'code_block' && site.node.pos !== undefined &&
+    (ownStartLine(site.node.pos, model.lines) === lineIndex || site.keyRange?.start.line === lineIndex))
 }
 
 type Declaration = { line: number; kind: 'heading' | 'caption'; text?: string }
