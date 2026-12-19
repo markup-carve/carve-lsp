@@ -256,3 +256,9 @@ test('reads unresolved references, wide characters and language prefixes', () =>
   assert.equal(tableEditingCodeActions(uri, wide, { line: 1, character: 2 }).length, 0)
   assert.equal(apply('|={:fr} Nom |\n| a |\n', 1, 2, 'Align table column left').split('\n')[0], '|={< :fr} Nom |')
 })
+
+test('reads footnote references and resolved reference images', () => {
+  assert.ok(![...actions('|= n |\n| 2[^missing] |\n| 10 |\n', 1, 2).keys()].some(title => title.startsWith('Sort')))
+  const images = '|= i |\n| ![z][img] |\n| apple |\n\n[img]: z.png\n'
+  assert.ok(actions(images, 1, 2).has('Sort table rows by column (ascending)'))
+})

@@ -57,7 +57,7 @@ const MAX_EAGER_CELLS = 400
 /** The aligned table pads every cell to its column's widest one; this bounds that size, in characters. */
 const MAX_EAGER_SIZE = 16_000
 /** Nodes whose shown text depends on the rest of the document; a column holding one is not sorted. */
-const UNKNOWN_TEXT = new Set(['xref', 'snippet_use', 'symbol', 'raw_inline', 'inline_extension'])
+const UNKNOWN_TEXT = new Set(['xref', 'snippet_use', 'symbol', 'raw_inline', 'inline_extension', 'footnote_ref'])
 /** Containers whose body a table's raw lines stand in unchanged; a `+` can attach a column-1 table to a list item. */
 const EDITABLE_PARENTS = new Set(['document', 'div', 'admonition'])
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
@@ -230,10 +230,15 @@ function shownText(cell: AstNode): string | null {
   let known = true
   walkNodes(cell, node => {
     // An unresolved reference shows its source spelling, not its children.
-    const unresolved = (node.type === 'link' || node.type === 'image') && node.key !== undefined && node.href === undefined
+    const unresolved = node.key !== undefined && (node.type === 'link' && node.href === undefined || node.type === 'image' && node.src === undefined)
     if (unresolved || UNKNOWN_TEXT.has(node.type ?? '')) known = false
   })
   return known ? citationPlainText(cell as unknown as CitationTextNode).trim() : null
+}
+
+/** Checked before the table is parsed again, so an oversized table costs eager clients nothing more. */
+function fitsEager(table: PipeTable): boolean {
+  return table.rows.length * table.rows[0]!.cells.length <= MAX_EAGER_CELLS && alignedSize(table) <= MAX_EAGER_SIZE
 }
 
 /** The size of the formatted table: padded cells, row tails, attribute and caption lines. */
@@ -508,9 +513,9 @@ function isTableEditData(data: unknown): data is TableEditData {
     && typeof edit.title === 'string' && typeof edit.fingerprint === 'string'
 }
 
-function editorAt(uri: string, source: string, position: { line: number; character: number }): TableEditor | null {
+function editorAt(uri: string, source: string, position: { line: number; character: number }, eager = false): TableEditor | null {
   const table = tableAt(source, position.line)
-  if (!table) return null
+  if (!table || eager && !fitsEager(table)) return null
   const row = position.line - table.firstRow
   if (row < 0 || row >= table.rows.length) return null
   return new TableEditor(uri, table, row, columnAt(table.rows[row]!, position.character))
@@ -523,10 +528,8 @@ function editorAt(uri: string, source: string, position: { line: number; charact
  */
 export function tableEditingCodeActions(uri: string, source: string, position: { line: number; character: number }, lazy = false): CodeAction[] {
   try {
-    const editor = editorAt(uri, source, position)
+    const editor = editorAt(uri, source, position, !lazy)
     if (!editor) return []
-    const { rows } = editor.table
-    if (!lazy && (rows.length * rows[0]!.cells.length > MAX_EAGER_CELLS || alignedSize(editor.table) > MAX_EAGER_SIZE)) return []
     const edits = editor.edits()
     if (!lazy) return edits.map(edit => editor.action(edit)).filter(action => action !== null)
     const { fingerprint } = editor.table
