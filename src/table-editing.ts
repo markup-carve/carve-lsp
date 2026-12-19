@@ -11,6 +11,7 @@ import { walkNodes, type AstNode } from './ast-walk.js'
 import { resolvedDocument } from './parse-cache.js'
 import { splitRow } from './table-alignment.js'
 import { ownStartLine } from './tree.js'
+import { citationPlainText, type CitationTextNode } from './workspace-index.js'
 
 type Alignment = 'left' | 'center' | 'right'
 
@@ -42,15 +43,16 @@ interface Expected { rows: { group: string; cells: CellExpectation[] }[]; aligns
 
 interface Edit { title: string; rows: RawRow[]; head: number; expected: (shape: Shape) => Expected }
 
-/** Attributes that count rows or columns by position; an edit would shift what they select. */
-const POSITIONAL_KEYS = /(?:^|[\s{])[\w-]*(?:rows|cols|aligns|widths)(?=[\s}=])/
+/** Attributes that count rows or columns by position; an edit would shift what they select. Quoted values are removed first. */
+const POSITIONAL_KEYS = /(?:^|[\s{])(?:header-rows|footer-rows|body-rows|body-header-rows|body-header-cols|header-cols|aligns|valigns|widths)(?=[\s}=])/
+const QUOTED = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g
 const ATTRIBUTE_LINE = /^\{.*\}[ \t]*$/
 const ATTRIBUTE_BLOCKS = /^(?:\{(?:[^}"']|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*\})+/
 const SEPARATOR_CELL = /^\s*:?-+:?\s*$/
 const NUMBER = /^([+-]?)(\d*)(?:\.(\d*))?$/
 const MARK_KEY: Record<Alignment, string> = { left: '<', center: '~', right: '>' }
 /** Building every edit formats the table once per action; clients that resolve lazily have no such bound. */
-const MAX_EAGER_ROWS = 50
+const MAX_EAGER_CELLS = 400
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
 /** `|=` is the header mark where a space, a tab, `{`, an alignment mark or the cell end follows it (C2-B-171). */
@@ -102,6 +104,8 @@ function rowsAndCaption(lines: readonly string[]): { rows: string[]; after: stri
 }
 
 function tableAt(source: string, line: number): PipeTable | null {
+  // The engine counts lines at LF only, so a lone CR would shift the table's lines against the document's.
+  if (/\r(?!\n)/.test(source)) return null
   let table: AstNode | null = null
   walkNodes(resolvedDocument(source), node => {
     if (table || node.type !== 'table') return
@@ -119,7 +123,7 @@ function readTable(source: string, node: AstNode): PipeTable | null {
   const startLine = pos.startLine! - 1, endLine = pos.endLine! - 1
   const firstRow = ownStartLine(pos, texts)
   const before = texts.slice(startLine, firstRow)
-  if (before.some(text => !ATTRIBUTE_LINE.test(text) || POSITIONAL_KEYS.test(text))) return null
+  if (before.some(text => !ATTRIBUTE_LINE.test(text) || POSITIONAL_KEYS.test(text.replace(QUOTED, '""')))) return null
   const split = rowsAndCaption(texts.slice(firstRow, endLine + 1))
   if (!split || split.after.length > 0 && !node.caption) return null
   const rows = readRows(split.rows)
@@ -163,8 +167,10 @@ function rowText(row: RawRow): string {
   return '|' + row.cells.join('|') + '|' + row.tail
 }
 
-function withoutPos(key: string, value: unknown): unknown {
-  return key === 'pos' ? undefined : value
+/** Drops positions and the footnote numbers the engine assigns, which a row move renumbers. */
+function withoutPos(this: unknown, key: string, value: unknown): unknown {
+  if (key === 'pos') return undefined
+  return key === 'number' && /footnote/.test(String((this as { type?: unknown }).type)) ? undefined : value
 }
 
 /** The single table `source` parses to, or null; a cell that spans or is spanned also gives null. */
@@ -210,13 +216,7 @@ function cellTexts(table: AstNode, rows: number, width: number): string[][] | nu
 }
 
 function shownText(cell: AstNode): string {
-  const parts: string[] = []
-  walkNodes(cell, node => {
-    if (node.type === 'comment') return false
-    if (typeof node.value === 'string') parts.push(node.value)
-    else if (node.type === 'autolink' && typeof node.href === 'string') parts.push(node.href)
-  })
-  return parts.join('').trim()
+  return citationPlainText(cell as unknown as CitationTextNode).trim()
 }
 
 /** Numbers compare by value and before text; text compares with the locale's collation. */
@@ -491,7 +491,7 @@ function editorAt(uri: string, source: string, position: { line: number; charact
 export function tableEditingCodeActions(uri: string, source: string, position: { line: number; character: number }, lazy = false): CodeAction[] {
   try {
     const editor = editorAt(uri, source, position)
-    if (!editor || !lazy && editor.table.rows.length > MAX_EAGER_ROWS) return []
+    if (!editor || !lazy && editor.table.rows.length * editor.table.rows[0]!.cells.length > MAX_EAGER_CELLS) return []
     const edits = editor.edits()
     if (!lazy) return edits.map(edit => editor.action(edit)).filter(action => action !== null)
     const { fingerprint } = editor.table

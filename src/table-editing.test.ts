@@ -175,11 +175,11 @@ test('sorts numbers by value and links by their text', () => {
   assert.equal(apply(links, 1, 2, 'Sort table rows by column (ascending)'), '|= l              |\n| <https://a.org> |\n| <https://z.org> |\n')
 })
 
-test('builds eager edits only for tables up to 50 rows', () => {
+test('builds eager edits only for tables up to 400 cells', () => {
   const rows = (count: number) => '|= a |\n' + Array.from({ length: count }, (_, index) => `| ${index} |`).join('\n') + '\n'
-  assert.ok(tableEditingCodeActions(uri, rows(49), { line: 1, character: 2 }).length > 0)
-  assert.equal(tableEditingCodeActions(uri, rows(50), { line: 1, character: 2 }).length, 0)
-  assert.ok(tableEditingCodeActions(uri, rows(50), { line: 1, character: 2 }, true).length > 0)
+  assert.ok(tableEditingCodeActions(uri, rows(399), { line: 1, character: 2 }).length > 0)
+  assert.equal(tableEditingCodeActions(uri, rows(400), { line: 1, character: 2 }).length, 0)
+  assert.ok(tableEditingCodeActions(uri, rows(400), { line: 1, character: 2 }, true).length > 0)
 })
 
 test('does not move a lone backtick next to another one', () => {
@@ -217,4 +217,17 @@ test('reads bare positional keys, document references, exact decimals and the ro
 test('keeps CRLF for a single-row table at the end of the document', () => {
   const action = tableEditingCodeActions(uri, 'Text\r\n\r\n| a |', { line: 2, character: 2 }).find(candidate => candidate.title === 'Insert table row below')!
   assert.equal(action.edit!.changes![uri]![0]!.newText, '| a |\r\n|   |')
+})
+
+test('sorts by shown text, ignores footnote numbering, unrelated attributes and lone CR', () => {
+  const tags = '|= t |\n| #z |\n| #a |\n'
+  assert.ok(actions(tags, 1, 2).has('Sort table rows by column (ascending)'))
+  const mail = '|= m |\n| pear |\n| <z@x.com> |\n'
+  assert.ok(!actions(mail, 1, 2).has('Sort table rows by column (ascending)'), '`z@x.com` sorts after `pear`')
+  const notes = '|= a |\n| z ^[one] |\n| a ^[two] |\n'
+  const offered = actions(notes, 1, 2)
+  assert.ok(offered.has('Delete table row') && offered.has('Move table row down') && offered.has('Sort table rows by column (ascending)'))
+  for (const line of ['{title="Data rows by city"}', '{data-arrows="on"}'])
+    assert.ok(tableEditingCodeActions(uri, `${line}\n|= a |\n| b |\n`, { line: 1, character: 2 }).length > 0, line)
+  assert.equal(tableEditingCodeActions(uri, 'para\r| X | Q |\n| a | b |\n', { line: 1, character: 2 }).length, 0)
 })
