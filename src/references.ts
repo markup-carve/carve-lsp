@@ -137,7 +137,7 @@ function captionIdDeclaredAt(model: ReferenceModel, position: Position): string 
   if (written && captionTargetById(model.doc, written.key)?.pos === written.node?.pos) return written.key
   const lineIndex = position.line
   // Keyed by host, so another block reusing the id declares nothing for this one.
-  const declaredOn = new Map<unknown, number>()
+  const declaredOn = new Map<object, number>()
   for (const site of model.sites) {
     if (site.kind === 'caption' && site.declaration && site.keyRange && site.node?.pos) declaredOn.set(site.node.pos, site.keyRange.start.line)
   }

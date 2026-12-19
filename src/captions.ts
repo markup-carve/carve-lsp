@@ -200,7 +200,7 @@ interface LabelInline {
   text?: string
   href?: string
   alt?: string
-  children?: unknown
+  children?: InlineNode[]
   pairs?: ReadonlyArray<{ base: InlineNode[], annotation: InlineNode[] }>
 }
 
@@ -225,8 +225,8 @@ function labelText(node: LabelInline, symbols: boolean): string {
     case 'autolink': return node.text ?? node.href ?? ''
     case 'image': return node.alt ?? ''
     case 'ruby': return (node.pairs ?? []).map((pair) => `${plainText(pair.base, false)}(${plainText(pair.annotation, false)})`).join('')
-    case 'inline_extension': return node.name === 'index' ? '' : plainText(node.children as InlineNode[], false)
+    case 'inline_extension': return node.name === 'index' ? '' : plainText(node.children ?? [], false)
   }
   if (SILENT.has(node.type) || !Array.isArray(node.children)) return ''
-  return plainText(node.children as InlineNode[], symbols)
+  return plainText(node.children, symbols)
 }
