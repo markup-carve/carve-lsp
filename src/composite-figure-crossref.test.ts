@@ -420,3 +420,9 @@ test('a captioned quote in an unnumbered group does not shadow a numbered host',
   const source = '::: figure\n{#x}\n> q\n^ Quote\n:::\n\n{#x}\n![a](a.png)\n^ Figure #: A\n\nSee </#x>.\n'
   assert.equal(captionTargetById(parse(source), 'x')?.text, 'Figure 1')
 })
+
+test('a heading that carries a crossref id wins its hover over a captioned host', () => {
+  const source = '{#x}\n# Title\n\n```js {#x}\nx\n```\n^ Listing #: L\n\nSee </#x>.\n'
+  const contents = hoverAt(source, { line: 8, character: 7 })?.contents as { value: string } | undefined
+  assert.doesNotMatch(contents?.value ?? '', /Listing 1/)
+})

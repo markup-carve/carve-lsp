@@ -263,3 +263,9 @@ test('a list item id on a listing opener line is not the listing', () => {
   assert.equal(referencesAt(URI, source, { line: 0, character: 4 }, noDecl), null)
   assert.deepEqual(referencesAt(URI, source, { line: 0, character: 17 }, noDecl)?.map((l) => l.range.start.line), [5])
 })
+
+test('a list item id on a listing attribute line is not the listing', () => {
+  const source = '-{#item} {#x}\n  ```js\n  x\n  ```\n  ^ Listing #: Demo\n\nSee </#x>.\n'
+  assert.equal(referencesAt(URI, source, { line: 0, character: 4 }, noDecl), null)
+  assert.deepEqual(referencesAt(URI, source, { line: 0, character: 11 }, noDecl)?.map((l) => l.range.start.line), [6])
+})

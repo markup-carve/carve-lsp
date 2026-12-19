@@ -146,8 +146,8 @@ function captionIdDeclaredAt(model: ReferenceModel, position: Position): string 
   for (const target of captionTargets(model.doc)) {
     if (!target.pos) continue
     const hostLine = ownStartLine(target.pos, model.lines)
-    const declares = lineIndex === hostLine ? position.character >= hostColumn(model, target.pos, hostLine) : lineIndex === declaredOn.get(target.pos)
-    if (declares) return target.id
+    const declares = lineIndex === hostLine || lineIndex === declaredOn.get(target.pos)
+    if (declares && position.character >= spanColumn(model, target.pos, lineIndex)) return target.id
   }
   return null
 }
@@ -161,10 +161,10 @@ function listingDeclaredAt(model: ReferenceModel, lineIndex: number): string | n
   return captionTargetById(model.doc, site.key)?.pos === site.node?.pos ? site.key : null
 }
 
-// Where the host starts on its own line: an enclosing container's marker and attributes sit before it.
-function hostColumn(model: ReferenceModel, pos: { startLine?: number; startColumn?: number }, hostLine: number): number {
-  if (pos.startLine !== hostLine + 1 || pos.startColumn === undefined) return 0
-  return astColumnToCharacter(model.lines[hostLine] ?? '', pos.startColumn)
+// Where the host's span starts on this line: an enclosing container's marker and attributes sit before it.
+function spanColumn(model: ReferenceModel, pos: { startLine?: number; startColumn?: number }, lineIndex: number): number {
+  if (pos.startLine !== lineIndex + 1 || pos.startColumn === undefined) return 0
+  return astColumnToCharacter(model.lines[lineIndex] ?? '', pos.startColumn)
 }
 
 type Declaration = { line: number; kind: 'heading' | 'caption'; text?: string }
