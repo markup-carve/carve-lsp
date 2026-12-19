@@ -1,5 +1,6 @@
 import { render } from './engine.js'
 import { CodeActionKind, type CodeAction, type Diagnostic, type TextEdit } from 'vscode-languageserver-types'
+import { attributeTokens, openerAttributesStart } from './attribute-tokens.js'
 
 /** Safe, local rewrites for diagnostics emitted by lintCarve. */
 export function lintCodeActions(uri: string, source: string, diagnostics: Diagnostic[]): CodeAction[] {
@@ -115,20 +116,22 @@ function nearMissEdit(lines: string[], diagnostic: Diagnostic): { edit: TextEdit
   const match = /^"([^"]+)" is not a consumed key here; did you mean \{([^}]+)\}\?/.exec(diagnostic.message)
   if (!match) return null
   const [, wrong, right] = match as unknown as [string, string, string]
-  const word = new RegExp(`(?<=[{\\s])${wrong.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=[\\s=}])`, 'g')
   const hits: Array<{ line: number; character: number }> = []
   for (let line = diagnostic.range.start.line; line >= 0; line--) {
-    let text = lines[line] ?? ''
+    const text = lines[line] ?? ''
+    let from = 0
     if (!/^\s*(?:>\s*)*\{.*\}\s*$/.test(text)) {
-      if (line < diagnostic.range.start.line) break
+      if (line < diagnostic.range.start.line) {
+        if (/^\s*(?:>\s*)*%%/.test(text)) continue
+        break
+      }
       // The block's own line: only a fence opener's trailing attribute blocks hold keys.
-      const opener = /^\s*(?:>\s*)*(?:`{3,}|~{3,})[^{`]*(?=\{.*\}\s*$)/.exec(text)
-      if (!opener) continue
-      text = ' '.repeat(opener[0].length) + text.slice(opener[0].length)
+      from = openerAttributesStart(text)
+      if (from === -1) continue
     }
-    // Blank quoted values, keeping offsets, so only keys and bare words match.
-    const keys = text.replace(/"(?:[^"\\]|\\.)*"/g, (quoted) => ' '.repeat(quoted.length))
-    for (const hit of keys.matchAll(word)) hits.push({ line, character: hit.index! })
+    for (const token of attributeTokens(text, from)) {
+      if ((token.kind === 'word' || token.kind === 'pair') && token.key === wrong) hits.push({ line, character: token.start })
+    }
   }
   if (hits.length !== 1) return null
   const { line, character } = hits[0]!

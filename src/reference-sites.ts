@@ -3,6 +3,7 @@ import { parse, type Document } from './engine.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { astOffsetToIndex } from './position.js'
 import { headingId, ownStartLine } from './tree.js'
+import { attributeTokens, lastId, openerAttributesStart, type AttributeToken } from './attribute-tokens.js'
 
 export type SiteKind = 'heading' | 'caption' | 'footnote' | 'linkref' | 'snippet'
 
@@ -93,16 +94,18 @@ export function referenceModel(source: string): ReferenceModel {
   const sites = model.sites
   walkNodes(doc, (node, ancestors) => {
     const at = span(node)
+    const attrId = (node.attrs as { id?: string } | undefined)?.id
+    // A verbatim block is a target only with a caption (a numbered listing).
+    if (at && attrId && node.type !== 'heading' && (!VERBATIM.has(node.type!) || node.caption) &&
+      !ancestors.some((ancestor) => INLINE_HOSTS.has(ancestor.type!))) {
+      const authored = authoredId(lines, node.pos ? ownStartLine(node.pos, lines) : positionAt(at.start).line, attrId)
+      if (authored) sites.push({ kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored })
+    }
     if (VERBATIM.has(node.type!)) {
       if (at) model.verbatim.push(at)
       return false
     }
     if (!at) return
-    const attrId = (node.attrs as { id?: string } | undefined)?.id
-    if (attrId && node.type !== 'heading' && !ancestors.some((ancestor) => INLINE_HOSTS.has(ancestor.type!))) {
-      const authored = authoredId(lines, node.pos ? ownStartLine(node.pos, lines) : positionAt(at.start).line, attrId)
-      if (authored) sites.push({ kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored })
-    }
     switch (node.type) {
       case 'heading': {
         const id = headingId(node as { attrs?: { id?: string }; generatedId?: string })
@@ -247,26 +250,21 @@ const INLINE_HOSTS = new Set(['paragraph', 'heading', 'table_cell', 'definition_
  * it. Null when the id is the parser's own.
  */
 function authoredId(lines: string[], blockLine: number, id: string): Range | null {
-  const token = new RegExp(`[{\\s]#(${escapeRegExp(id)})(?=[\\s}])`)
   // A fence or div opener's trailing attribute block overrides the lines above it.
-  const opener = /^\s*(?:>\s*)*(?::{3,}|`{3,}|~{3,})[^{`]*(?=\{.*\}\s*$)/.exec(lines[blockLine] ?? '')
-  if (opener) {
-    const own = token.exec(lines[blockLine]!.slice(opener[0].length))
-    if (own) {
-      const start = opener[0].length + own.index + own[0].indexOf('#') + 1
-      return { start: { line: blockLine, character: start }, end: { line: blockLine, character: start + id.length } }
-    }
-  }
+  const from = openerAttributesStart(lines[blockLine] ?? '')
+  const own = from === -1 ? undefined : lastId(attributeTokens(lines[blockLine]!, from))
+  if (own) return own.value === id ? idRange(blockLine, own) : null
   for (let line = blockLine - 1; line >= 0; line -= 1) {
     const text = lines[line]!
     if (!/\{[^{}]*\}\s*$/.test(text)) return null
-    const match = token.exec(text)
-    if (match) {
-      const start = match.index + match[0].indexOf('#') + 1
-      return { start: { line, character: start }, end: { line, character: start + id.length } }
-    }
+    const found = lastId(attributeTokens(text))
+    if (found) return found.value === id ? idRange(line, found) : null
   }
   return null
+}
+
+function idRange(line: number, token: AttributeToken): Range {
+  return { start: { line, character: token.valueStart }, end: { line, character: token.valueEnd } }
 }
 
 function inlineText(nodes: AstNode[]): string {
@@ -276,8 +274,4 @@ function inlineText(nodes: AstNode[]): string {
     if (Array.isArray(node.children)) return inlineText(node.children as AstNode[])
     return ''
   }).join('').trim()
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }

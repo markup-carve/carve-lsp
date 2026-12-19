@@ -86,6 +86,22 @@ test('an id on a figure group opener is a declaration, ahead of the lines above 
   assert.deepEqual(figure?.range.start, { line: 1, character: 13 })
 })
 
+test('the declared id is the one the attribute block sets, quoted text aside', () => {
+  const declared = (source: string) => {
+    const index = new WorkspaceIndex()
+    index.update('file:///a.crv', `${source}\nSee </#fig>.\n`, 1)
+    assert.deepEqual(index.diagnostics('file:///a.crv').map(({ code }) => code), [], source)
+    return index.definitions('heading', 'fig').map((definition) => definition.range.start)
+  }
+  const group = '![a](a.png)\n^ (a) A\n:::\n^ Figure #: g\n'
+  assert.deepEqual(declared(`::: figure {title="See #fig here" #fig}\n${group}`), [{ line: 0, character: 35 }])
+  assert.deepEqual(declared(`::: figure {id="fig"}\n${group}`), [{ line: 0, character: 16 }])
+  assert.deepEqual(declared(`- ::: figure {#fig}\n  ${group.replaceAll('\n', '\n  ').trimEnd()}\n`), [{ line: 0, character: 15 }])
+  // A captioned code block is a numbered listing, whichever line carries its id.
+  assert.deepEqual(declared('```js {#fig}\nx\n```\n^ Listing #: Example\n'), [{ line: 0, character: 8 }])
+  assert.deepEqual(declared('{#fig}\n```js\nx\n```\n^ Listing #: Example\n'), [{ line: 0, character: 2 }])
+})
+
 test('reports workspace-wide dead references and duplicate declarations', () => {
   const index = new WorkspaceIndex()
   index.update('file:///a.crv', '{#same}\n# A\n', 1)

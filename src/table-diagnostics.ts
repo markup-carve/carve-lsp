@@ -3,6 +3,7 @@ import { walkNodes, type AstNode } from './ast-walk.js'
 import { ownStartLine, tableRows } from './tree.js'
 import { resolvedDocument } from './parse-cache.js'
 import type { Document } from './engine.js'
+import { attributeTokens, openerAttributesStart } from './attribute-tokens.js'
 
 /**
  * The draft #1344 table check the engine lint does not run: a positional
@@ -54,22 +55,18 @@ export class TableDiagnosticCollector {
 
 interface PositionalAttribute { name: string; values: string[]; start: number; end: number }
 
-// The trailing attribute blocks of a code fence opener (a CSV or TSV table).
-function openerAttributes(line: string): PositionalAttribute[] {
-  const opener = /^(?:[ \t]*>)*[ \t]*(?:`{3,}|~{3,})[^{`]*/.exec(line)
-  if (!opener) return []
-  return positionalAttributes(line.slice(opener[0].length)).map((attr) => ({
-    ...attr, start: attr.start + opener[0].length, end: attr.end + opener[0].length,
-  }))
+const POSITIONAL = new Set(['aligns', 'valigns', 'widths'])
+
+function positionalAttributes(line: string, from = 0): PositionalAttribute[] {
+  return attributeTokens(line, from)
+    .filter((token) => token.kind === 'pair' && POSITIONAL.has(token.key))
+    .map((token) => ({ name: token.key, values: token.value.split(','), start: token.start, end: token.end }))
 }
 
-function positionalAttributes(line: string): PositionalAttribute[] {
-  const attrs: PositionalAttribute[] = []
-  for (const match of line.matchAll(/\b(aligns|valigns|widths)=(?:"([^"]*)"|'([^']*)'|([^\s}]+))/g)) {
-    const raw = match[2] ?? match[3] ?? match[4] ?? ''
-    attrs.push({ name: match[1]!, values: raw.split(','), start: match.index!, end: match.index! + match[0].length })
-  }
-  return attrs
+// The trailing attribute blocks of a code fence opener (a CSV or TSV table).
+function openerAttributes(line: string): PositionalAttribute[] {
+  const from = openerAttributesStart(line)
+  return from === -1 ? [] : positionalAttributes(line, from)
 }
 
 function diagnostic(

@@ -37,6 +37,13 @@ test('the arity check reads the attributes that take effect, fence openers inclu
   // The opener's block and a later attribute line override the surplus value above them.
   assert.deepEqual(surplus('{aligns="left,right,center"}\n```csv {table aligns="right,left"}\na,b\n```\n'), [])
   assert.deepEqual(surplus('{aligns="left,right,center"}\n{aligns="right,left"}\n| a | b |\n'), [])
+  assert.deepEqual(surplus('- ```csv {table aligns="left,right,left"}\n  a,b\n  ```\n'),
+    [[{ line: 0, character: 16 }, 'aligns has 3 entries for a 2-column table.']])
+  // Only the keys themselves count: not a prefixed key, not text in a quoted value.
+  assert.deepEqual(surplus('```csv {table data-widths="1,2,3"}\na,b\n```\n'), [])
+  assert.deepEqual(surplus('{title="aligns=1,2,3"}\n| a | b |\n'), [])
+  assert.deepEqual(surplus('{aligns="left,right,center"}\n{data-aligns="left,right"}\n| a | b |\n'),
+    [[{ line: 0, character: 1 }, 'aligns has 3 entries for a 2-column table.']])
 })
 
 test('flags more positional entries than columns', () => {
