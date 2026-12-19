@@ -10,6 +10,7 @@ import { CodeAction, CodeActionKind, Range, TextEdit } from 'vscode-languageserv
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { resolvedDocument } from './parse-cache.js'
 import { splitRow } from './table-alignment.js'
+import { tableDisplayWidth } from './table-display-width.js'
 import { ownStartLine } from './tree.js'
 import { citationPlainText, type CitationTextNode } from './workspace-index.js'
 
@@ -227,14 +228,18 @@ function cellTexts(table: AstNode, rows: number, width: number): (string | null)
 
 function shownText(cell: AstNode): string | null {
   let known = true
-  walkNodes(cell, node => { if (UNKNOWN_TEXT.has(node.type ?? '')) known = false })
+  walkNodes(cell, node => {
+    // An unresolved reference shows its source spelling, not its children.
+    const unresolved = (node.type === 'link' || node.type === 'image') && node.key !== undefined && node.href === undefined
+    if (unresolved || UNKNOWN_TEXT.has(node.type ?? '')) known = false
+  })
   return known ? citationPlainText(cell as unknown as CitationTextNode).trim() : null
 }
 
 /** The size of the formatted table: padded cells, row tails, attribute and caption lines. */
 function alignedSize(table: PipeTable): number {
   const { rows } = table
-  const widths = rows[0]!.cells.map((_, column) => Math.max(...rows.map(row => row.cells[column]!.length)))
+  const widths = rows[0]!.cells.map((_, column) => Math.max(...rows.map(row => tableDisplayWidth(row.cells[column]!))))
   const tails = rows.reduce((total, row) => total + row.tail.length, 0)
   const lines = [...table.before, ...table.after].reduce((total, line) => total + line.length + 1, 0)
   return rows.length * widths.reduce((total, width) => total + width + 1, 1) + tails + lines
@@ -446,7 +451,7 @@ class TableEditor {
     const raw = rows[last]!.cells[this.column]!
     const parsed = JSON.parse(this.shape!.rows[last]!.cells[this.column]!) as Record<string, unknown>
     // `|={1} a |` holds the text `{1} a`: a brace block the engine did not read as a prefix gets no mark.
-    if (raw.startsWith('={') && !('attrs' in parsed || 'align' in parsed || 'valign' in parsed)) return []
+    if (raw.startsWith('={') && !['attrs', 'lang', 'align', 'valign'].some(field => field in parsed)) return []
     for (const align of ['left', 'center', 'right'] as const) {
       const cell = withHorizontalMark(raw, MARK_KEY[align])
       if (align === current || cell === null) continue

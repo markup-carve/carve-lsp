@@ -249,3 +249,10 @@ test('leaves a table a list item took with `+`, and unknown text in sort columns
   const zeros = '|= n |\n| 0.' + '0'.repeat(10_000) + '1 |\n| 0 |\n'
   assert.ok(tableEditingCodeActions(uri, zeros, { line: 1, character: 2 }, true).some(action => action.title === 'Sort table rows by column (ascending)'))
 })
+
+test('reads unresolved references, wide characters and language prefixes', () => {
+  assert.ok(![...actions('|= n |\n| [2][missing] |\n| 10 |\n', 1, 2).keys()].some(title => title.startsWith('Sort')))
+  const wide = '|= a |\n| ' + '界'.repeat(690) + ' |\n' + Array.from({ length: 20 }, () => '| y |').join('\n') + '\n'
+  assert.equal(tableEditingCodeActions(uri, wide, { line: 1, character: 2 }).length, 0)
+  assert.equal(apply('|={:fr} Nom |\n| a |\n', 1, 2, 'Align table column left').split('\n')[0], '|={< :fr} Nom |')
+})
