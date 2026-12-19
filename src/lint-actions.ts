@@ -138,19 +138,21 @@ function nearMissEdit(lines: string[], diagnostic: Diagnostic): { edit: TextEdit
   }
 }
 
-const LIST_MARKER = /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])(?:\s|\{)/
+// Stacked container prefixes (quote marks and list markers) before an attribute block.
+const ATTRIBUTE_LINE = /^\s*((?:(?:>|[-*+]|\d+[.)])\s*)*)\{.*\}\s*$/
+const LIST_MARKER = /^\s*(?:(?:>|[-*+]|\d+[.)])\s*)*?(?:[-*+]|\d+[.)])(?:\s|\{)/
 
 // The block's own line: a fence opener's trailing blocks, or the whole line when it is an attribute line.
 function ownLineFrom(text: string, column: number): number | 'skip' {
   const from = openerAttributesStart(text, column)
   if (from !== -1) return from
-  return /^\s*(?:>\s*)*\{.*\}\s*$/.test(text) ? 0 : 'skip'
+  return ATTRIBUTE_LINE.test(text) ? 0 : 'skip'
 }
 
-// An attribute line above the block, also after the marker of the item the block continues.
+// An attribute line above the block; one behind a list marker only for the item the block continues.
 function aboveLineFrom(text: string, itemContinues: boolean): number | 'skip' | 'stop' {
-  if (/^\s*(?:>\s*)*\{.*\}\s*$/.test(text)) return 0
-  if (itemContinues && /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s*\{.*\}\s*$/.test(text)) return 0
+  const attribute = ATTRIBUTE_LINE.exec(text)
+  if (attribute) return !itemContinues && /[-*+\d]/.test(attribute[1]!) ? 'stop' : 0
   return /^\s*(?:>\s*)*%%/.test(text) ? 'skip' : 'stop'
 }
 
