@@ -282,3 +282,12 @@ test('keeps every row when the formatter moves a trailing comment', () => {
   assert.match(result, /%% note/)
   assert.ok(tableEditingCodeActions(uri, '|= a |\n| b |\n\n{.a}\n%% note\n[z]: /url\n', { line: 1, character: 2 }).length > 0, 'a commented definition elsewhere')
 })
+
+test('reads a BOM-led definition and bounds combining marks and footnote bodies', () => {
+  const bom = '\uFEFF[z]: /url\n\n|= h |\n| \\[z] |\n'
+  assert.match(apply(bom, 3, 2, 'Insert table row below'), /\| \\\[z\] \|/)
+  const marks = '|= a |\n| e' + '\u0301'.repeat(20_000) + ' |\n'
+  assert.equal(tableEditingCodeActions(uri, marks, { line: 1, character: 2 }).length, 0)
+  const note = '|= a |\n| b ^[x] |\n\n[^n]:\n  |= big |\n  | ' + 'x'.repeat(2000) + ' |\n'
+  assert.ok(tableEditingCodeActions(uri, note, { line: 1, character: 2 }).length > 0)
+})

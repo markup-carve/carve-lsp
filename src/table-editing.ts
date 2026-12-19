@@ -137,7 +137,8 @@ function definitionContext(texts: readonly string[], document: unknown): string 
   walkNodes(document, node => {
     if (!DEFINITIONS.has(node.type ?? '')) return
     const pos = node.pos
-    if (pos?.startColumn === 1 && pos.startLine !== undefined && pos.endLine !== undefined) lines.push(...texts.slice(pos.startLine - 1, pos.endLine), '')
+    // The first line declares the label; a body (a footnote's table, say) is left out, so formatting it costs nothing.
+    if (pos?.startColumn === 1 && pos.startLine !== undefined) lines.push(texts[pos.startLine - 1]!.replace(/^\uFEFF/, ''), '')
     return false
   })
   return lines.join('\n')
@@ -262,7 +263,10 @@ function fitsEager(table: PipeTable): boolean {
 /** The size of the formatted table: padded cells, row tails, attribute and caption lines. */
 function alignedSize(table: PipeTable): number {
   const { rows } = table
-  const widths = rows[0]!.cells.map((_, column) => Math.max(...rows.map(row => tableDisplayWidth(row.cells[column]!))))
+  const raw = rows.reduce((total, row) => total + rowText(row).length, 0)
+  if (raw > MAX_EAGER_SIZE) return raw
+  // A cell's padded size is at least its length, also where combining marks make its display width small.
+  const widths = rows[0]!.cells.map((_, column) => Math.max(...rows.map(row => Math.max(row.cells[column]!.length, tableDisplayWidth(row.cells[column]!)))))
   const tails = rows.reduce((total, row) => total + row.tail.length, 0)
   const lines = [...table.before, ...table.after].reduce((total, line) => total + line.length + 1, 0)
   return rows.length * widths.reduce((total, width) => total + width + 1, 1) + tails + lines
