@@ -156,7 +156,9 @@ export class CrossrefModel {
     const blocks = new Map<string, AstNode>()
     for (const node of crossrefScopeNodes(this.targets)) {
       const id = (node.attrs as { id?: string } | undefined)?.id
-      if (id !== undefined && eligible.has(node) && !blocks.has(id)) blocks.set(id, node)
+      // A code include that produced no code block anchors nothing.
+      const failed = node.type === 'include' && !Array.isArray(node.children)
+      if (id !== undefined && eligible.has(node) && !blocks.has(id) && !(this.merge && failed)) blocks.set(id, node)
     }
     this.blocks = blocks
     return blocks
@@ -281,7 +283,17 @@ function pairNodes(authored: AstNode, copy: AstNode, copies: Map<AstNode, AstNod
     copies.set(from, to)
     const fromChildren = Array.isArray(from.children) ? from.children as AstNode[] : []
     const toChildren = Array.isArray(to.children) ? to.children as AstNode[] : []
-    for (let at = 0; at < Math.min(fromChildren.length, toChildren.length); at++) stack.push([fromChildren[at]!, toChildren[at]!])
+    // An expanded snippet use stands for the run of copies it expanded to.
+    let at = 0
+    for (const child of fromChildren) {
+      if (child.type === 'snippet_use') {
+        while (at < toChildren.length && (toChildren[at]!.origin as { kind?: unknown } | undefined)?.kind === 'snippet') at++
+        if (toChildren[at]?.type === 'snippet_use') at++
+        continue
+      }
+      const match = toChildren[at++]
+      if (match) stack.push([child, match])
+    }
   }
 }
 

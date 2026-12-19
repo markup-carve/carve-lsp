@@ -238,6 +238,11 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
   return model
 }
 
+/** A collapsed link reference the standalone parse leaves unbound, which a merged document may resolve to a heading. */
+export function mayResolveToHeading(site: ReferenceSite): boolean {
+  return site.kind === 'linkref' && !site.declaration && site.node?.type === 'link' && site.node.refForm === 'collapsed'
+}
+
 /** True when the string index lies inside code, raw, math or comment content. */
 export function inVerbatim(model: ReferenceModel, index: number): boolean {
   return model.verbatim.some((range) => index >= range.start && index < range.end)

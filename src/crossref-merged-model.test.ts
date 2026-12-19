@@ -367,3 +367,21 @@ test('references on a reference inside a heading group other files by its own id
   assert.deepEqual(spots(referencesRequest(index, ROOT, source, { line: inner.line, character: inner.character + 1 }, { includeDeclaration: false })),
     [[ROOT, inner.line, inner.character], [other, 0, 9]])
 })
+
+test('a code include that failed anchors nothing', () => {
+  const includes = includesOf({ '/book/child.crv': '{#p}\n{{ missing.js @code:js }}\n' })
+  const source = '{{ child.crv }}\n\n{#p}\nParagraph.\n\nSee [go](#p).\n'
+  assert.match(rendered(source, includes), /<p id="p">Paragraph\.<\/p>/)
+  const location = definitionAt(ROOT, source, on(source, '[go](#p)', 6), includes)
+  assert.equal(location?.uri, ROOT)
+  assert.equal(location?.range.start.line, 3)
+})
+
+test('a code include caption pairs its references past an expanded snippet', () => {
+  const includes = includesOf({ '/book/child.js': 'x = 1\n' })
+  const source = '{$s}: Hello *world*\n\n# A\n\n{{ child.js @code:js }}\n^ Listing #: {{ $s }} See [A][].\n'
+  assert.match(rendered(source, includes), /See <a href="#A">A<\/a>\./)
+  const location = definitionAt(ROOT, source, on(source, '[A][]', 1), includes)
+  assert.equal(location?.uri, ROOT)
+  assert.equal(location?.range.start.line, 2)
+})
