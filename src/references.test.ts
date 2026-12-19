@@ -247,3 +247,8 @@ test('an uncaptioned fence reusing a figure id answers nothing on its opener', (
   const source = '```js {#x}\nx\n```\n\n{#x}\n![a](a.png)\n^ Figure #: A\n\nSee </#x>.\n'
   assert.equal(referencesAt(URI, source, { line: 0, character: 8 }, withDecl), null)
 })
+
+test('a listing whose id a heading also claims answers nothing on its opener', () => {
+  const source = '{#x}\n# Title\n\n```js {#x}\nx\n```\n^ Listing #: L\n\nSee </#x> and [Title][].\n'
+  assert.equal(referencesAt(URI, source, { line: 3, character: 8 }, withDecl), null)
+})

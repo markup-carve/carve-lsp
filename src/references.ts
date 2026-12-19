@@ -35,7 +35,8 @@ export function referencesAt(
     const listing = listingDeclaredAt(model, position.line)
     if (listing === null) return null
     const declaration = findDeclarationById(model, listing)
-    return declaration === null ? [] : collectRefs(uri, model, listing, declaration, context)
+    // A heading that reuses the id wins it, and the listing then declares nothing.
+    return declaration?.kind === 'caption' ? collectRefs(uri, model, listing, declaration, context) : null
   }
 
   // Detect what construct the cursor sits on, then gather all locations.

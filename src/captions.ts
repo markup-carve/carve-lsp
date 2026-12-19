@@ -131,7 +131,8 @@ function collectPanels(
     if (!isPanel(child)) continue
     panels.add(child)
     // An include draws its letter but carries no anchor: the engine drops its attributes.
-    if (child.type !== 'include') pushTarget(
+    // A listing in an unnumbered group stays out too, so it cannot shadow a numbered host reusing its id.
+    if (child.type !== 'include' && !(child.type === 'code_block' && groupText === null)) pushTarget(
       targets,
       child,
       'panel',

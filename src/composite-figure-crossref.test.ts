@@ -408,3 +408,10 @@ test('an unnumbered listing does not shadow a numbered host with the same id', (
   const source = '{#x}\n```js\nx\n```\n\n{#x}\n![a](a.png)\n^ Figure #: A\n\nSee </#x>.\n'
   assert.equal(captionTargetById(parse(source), 'x')?.text, 'Figure 1')
 })
+
+test('a listing in an unnumbered group neither shadows a numbered host nor names its marker undefined', () => {
+  const source = '::: figure\n{#x}\n```js\nx\n```\n^ Listing #: Demo\n:::\n\n{#x}\n![a](a.png)\n^ Figure #: A\n\nSee </#x>.\n'
+  assert.equal(captionTargetById(parse(source), 'x')?.text, 'Figure 1')
+  const group = analyzeCarve(source).symbols.find((symbol) => symbol.detail === '1 panel')
+  assert.deepEqual(group?.children?.map((child) => child.name), ['Listing #: Demo'])
+})

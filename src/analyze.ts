@@ -611,7 +611,8 @@ function plainText(nodes: InlineNode[]): string {
     // A caption's resolved number. Without it a composite figure appeared in
     // the outline as "Figure : Group caption", with the gap where the number
     // the reader is looking for should be.
-    else if (node.type === 'caption_number') out += String(node.n)
+    // A panel's marker stays unresolved: the engine renders it as the literal `#`.
+    else if (node.type === 'caption_number') out += node.n === undefined ? '#' : String(node.n)
     else if (node.type === 'symbol') out += `:${node.name}:`
     else if (node.type === 'mention') out += `@${node.target}`
     else if (node.type === 'tag') out += `#${node.name}`
