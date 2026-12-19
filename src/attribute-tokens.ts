@@ -124,11 +124,13 @@ export function openerAttributesStart(line: string, column: number): number {
  * looked for after the quote prefix.
  */
 export function openerFence(line: string, column: number): { fence: string; start: number } | null {
-  // A first line may start with a BOM the parser's columns do not count.
-  const at = /^(\uFEFF?[ \t]*)(`{3,}|:{3,})/.exec(line.slice(column))
-  if (at) return { fence: at[2]!, start: column + at[1]!.length }
+  // Check from the line start (after optional BOM and blockquote markers) first
+  // so a stale column from an indented attribute line above cannot match a
+  // fence-like sequence inside a quoted title (e.g. `::: "::: demo" {#x}`).
   const quoted = /^(\uFEFF?(?:[ \t]*>)*[ \t]*)(`{3,}|:{3,})/.exec(line)
-  return quoted ? { fence: quoted[2]!, start: quoted[1]!.length } : null
+  if (quoted) return { fence: quoted[2]!, start: quoted[1]!.length }
+  const at = /^(\uFEFF?[ \t]*)(`{3,}|:{3,})/.exec(line.slice(column))
+  return at ? { fence: at[2]!, start: column + at[1]!.length } : null
 }
 
 /**

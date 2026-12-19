@@ -471,3 +471,10 @@ test('an unclosed footnote opener in a marker title keeps the quote prefix scan 
   assert.equal(index.definitions('heading', 'outer')[0]?.range.start.line, 0)
   assert.ok(performance.now() - started < 1000)
 })
+
+test('a fence-like run in a quoted title does not hide the opener behind a stale column', () => {
+  const index = new WorkspaceIndex()
+  index.update('file:///a.crv', '     {.x}\n::: "::: demo" {#x}\nbody\n:::\n\n[x](#x)\n', 1)
+  assert.deepEqual(index.diagnostics('file:///a.crv').map(({ code }) => code), [])
+  assert.deepEqual(index.definitions('heading', 'x').map((definition) => definition.range.start), [{ line: 1, character: 17 }])
+})
