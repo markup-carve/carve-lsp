@@ -115,3 +115,21 @@ test('with an include present, a root footnote it may reference stays an anchor'
   const source = 'Text.\n\n{{ child.crv }}\n\n[^n]: {#x}\n    # Parent\n\nSee </#x>.\n'
   assert.equal(definitionLine(source, 'x'), 5)
 })
+
+test('a fragment link keeps the first host while a crossref takes the first numbered one', () => {
+  const source = '{#x}\n| a |\n\n{#x}\n| b |\n^ Table #: B\n\nSee </#x> and [l](#x).\n'
+  assert.equal(engineText(source, 'x'), 'Table 1')
+  assert.equal(definitionLine(source, 'x'), 4)
+  const lines = source.split('\n')
+  const fragment = { line: refLine(source), character: lines[refLine(source)]!.indexOf('(#x)') + 2 }
+  assert.equal(definitionAt('file:///d.crv', source, fragment)?.range.start.line, 1)
+})
+
+test('a chain of snippet uses expands each snippet once', () => {
+  let source = '{$s0}: end[^n].\n\n'
+  for (let level = 1; level <= 40; level++) source += `{$s${level}}: {{ $s${level - 1} }} {{ $s${level - 1} }}\n\n`
+  source += 'Use {{ $s40 }}.\n\n[^n]: {#x}\n    # Deep\n\nSee </#x>.\n'
+  const started = performance.now()
+  assert.equal(definitionLine(source, 'x'), refLine(source) - 2)
+  assert.ok(performance.now() - started < 1000)
+})

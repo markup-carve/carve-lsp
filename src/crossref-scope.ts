@@ -48,7 +48,7 @@ class ScopeWalk {
   private readonly pending: AstNode[] = []
   private readonly definitions = new Map<string, AstNode>()
   private readonly snippets = new Map<string, AstNode>()
-  private readonly expanding = new Set<AstNode>()
+  private readonly expanded = new Set<AstNode>()
   private hasInclude = false
   private drained = 0
 
@@ -62,8 +62,8 @@ class ScopeWalk {
     })
     this.walkBody(doc.children)
     this.drain()
-    // An unresolved include may reference any root footnote, so with one present none is ruled out.
-    if (!this.hasInclude) return
+    // An include may reference any root footnote, and another file may use a snippet defined here, so neither rules one out.
+    if (!this.hasInclude && this.snippets.size === 0) return
     for (const note of this.definitions.values()) this.queue(note)
     this.drain()
   }
@@ -106,10 +106,10 @@ class ScopeWalk {
 
   private expand(use: AstNode): void {
     const snippet = typeof use.name === 'string' ? this.snippets.get(use.name) : undefined
-    if (!snippet || this.expanding.has(snippet)) return
-    this.expanding.add(snippet)
+    // Once per snippet: a later use meets no footnote reference the first did not, and a chain of uses stays linear.
+    if (!snippet || this.expanded.has(snippet)) return
+    this.expanded.add(snippet)
     this.walkBody(snippet.children ?? [])
-    this.expanding.delete(snippet)
   }
 }
 

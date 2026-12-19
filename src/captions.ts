@@ -49,29 +49,37 @@ export interface CaptionTarget {
 
 // One walk per parsed tree. Hover resolves every crossref in the document, so
 // walking per lookup made a single hover quadratic in the number of crossrefs.
-const targetsByDoc = new WeakMap<Document, { list: readonly CaptionTarget[], byId: Map<string, CaptionTarget> }>()
+const targetsByDoc = new WeakMap<Document, Index>()
 
 /** Every captioned host in the document that carries an id, in source order. */
 export function captionTargets(doc: Document): readonly CaptionTarget[] {
   return indexed(doc).list
 }
 
-/** The target an id names, or null. Ids compare exactly; the first numbered host wins, else the first host. */
+/** The host a fragment `#id` names, or null. Ids compare exactly; the first host wins. */
 export function captionTargetById(doc: Document, id: string): CaptionTarget | null {
   return indexed(doc).byId.get(id) ?? null
 }
 
-function indexed(doc: Document): { list: readonly CaptionTarget[], byId: Map<string, CaptionTarget> } {
+/** The host a `</#id>` names: the first numbered host, since an unnumbered one renders no crossref (carve-js `numberedXrefAnchors`). */
+export function crossrefTargetById(doc: Document, id: string): CaptionTarget | null {
+  const entry = indexed(doc)
+  return entry.numberedById.get(id) ?? entry.byId.get(id) ?? null
+}
+
+type Index = { list: readonly CaptionTarget[], byId: Map<string, CaptionTarget>, numberedById: Map<string, CaptionTarget> }
+
+function indexed(doc: Document): Index {
   let entry = targetsByDoc.get(doc)
   if (!entry) {
     const list = collectTargets(doc)
     const byId = new Map<string, CaptionTarget>()
-    // A numbered host wins its id over an earlier unnumbered one, which renders no crossref (carve-js `numberedXrefAnchors`).
+    const numberedById = new Map<string, CaptionTarget>()
     for (const target of list) {
-      const held = byId.get(target.id)
-      if (!held || (held.text === null && target.text !== null)) byId.set(target.id, target)
+      if (!byId.has(target.id)) byId.set(target.id, target)
+      if (target.text !== null && !numberedById.has(target.id)) numberedById.set(target.id, target)
     }
-    entry = { list, byId }
+    entry = { list, byId, numberedById }
     targetsByDoc.set(doc, entry)
   }
   return entry
