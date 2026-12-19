@@ -237,3 +237,8 @@ test('a listing that opens a captioned quote answers for itself, not the quote',
   const source = '{#g}\n::: figure\n{#q}\n> ```js {#l}\n> x\n> ```\n> ^ Listing #: L\n^ (a) Q\n:::\n^ Figure #: G\n\nSee </#q> </#l>.\n'
   assert.deepEqual(referencesAt(URI, source, { line: 3, character: 10 }, noDecl)?.map((l) => l.range.start), [{ line: 11, character: 10 }])
 })
+
+test('an id under the cursor wins over the panel that shares its line', () => {
+  const source = '{#g}\n::: figure\n{#q}\n> ```csv {table #l}\n> a,b\n> ```\n> ^ Table #: L\n^ (a) Q\n:::\n^ Figure #: G\n\nSee </#q> </#l>.\n'
+  assert.deepEqual(referencesAt(URI, source, { line: 3, character: 17 }, noDecl)?.map((l) => l.range.start), [{ line: 11, character: 10 }])
+})

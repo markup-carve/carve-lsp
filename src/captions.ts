@@ -202,13 +202,14 @@ interface LabelInline {
 }
 
 // The label text the engine's caption key reads (its `captionLabelText`), node by node.
-function plainText(nodes: readonly InlineNode[]): string {
+// Below an inline extension the engine reads plain text, where a symbol is silent.
+function plainText(nodes: readonly InlineNode[], symbols = true): string {
   let out = ''
-  for (const node of nodes) out += labelText(node as unknown as LabelInline)
+  for (const node of nodes) out += labelText(node as unknown as LabelInline, symbols)
   return out
 }
 
-function labelText(node: LabelInline): string {
+function labelText(node: LabelInline, symbols: boolean): string {
   switch (node.type) {
     case 'text': case 'code': case 'math': case 'literal_inline': return node.value ?? ''
     case 'non_breaking_space': return '\u00a0'
@@ -217,12 +218,12 @@ function labelText(node: LabelInline): string {
     case 'abbreviation': return node.key ?? ''
     case 'mention': return `@${node.target ?? ''}`
     case 'tag': return `#${node.name ?? ''}`
-    case 'symbol': return `:${node.name ?? ''}:`
+    case 'symbol': return symbols ? `:${node.name ?? ''}:` : ''
     case 'autolink': return node.text ?? node.href ?? ''
     case 'image': return node.alt ?? ''
-    case 'ruby': return (node.pairs ?? []).map((pair) => `${plainText(pair.base)}(${plainText(pair.annotation)})`).join('')
-    case 'inline_extension': if (node.name === 'index') return ''
+    case 'ruby': return (node.pairs ?? []).map((pair) => `${plainText(pair.base, false)}(${plainText(pair.annotation, false)})`).join('')
+    case 'inline_extension': return node.name === 'index' ? '' : plainText(node.children as InlineNode[], false)
   }
   if (SILENT.has(node.type) || !Array.isArray(node.children)) return ''
-  return plainText(node.children as InlineNode[])
+  return plainText(node.children as InlineNode[], symbols)
 }

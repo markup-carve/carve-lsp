@@ -401,4 +401,5 @@ test('a crossref label reads inlines as the engine does', () => {
   assert.equal(label('Listing ^[note]'), 'Listing 1')
   assert.equal(label('Listing [^n]'), 'Listing 1')
   assert.equal(label('Listing #tag'), 'Listing #tag 1')
+  assert.equal(label('Listing :term[:foo:]'), 'Listing 1')
 })

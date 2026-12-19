@@ -4,7 +4,7 @@ import { headingId, ownStartLine } from './tree.js'
 import { smartPunctuationText } from './inline-text.js'
 import { captionTargetById, captionTargets } from './captions.js'
 import { walkNodes } from './ast-walk.js'
-import { implicitKey, inVerbatim, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
+import { contains, implicitKey, inVerbatim, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
 
 /**
  * Find-references for Carve constructs (same-document scope).
@@ -115,7 +115,7 @@ function resolveCaptionDeclarationGroup(
   position: Position,
   context: ReferenceContext,
 ): Location[] | null {
-  const declared = captionIdDeclaredAt(model, position.line)
+  const declared = captionIdDeclaredAt(model, position)
   if (declared === null) return null
   const declaration = findDeclarationById(model, declared)
   if (declaration === null) return []
@@ -127,8 +127,12 @@ function resolveCaptionDeclarationGroup(
  * the authored id is written on (an attribute line above, or since 0.2.3 the
  * host's own opener), which the reference model recorded as its key range.
  */
-function captionIdDeclaredAt(model: ReferenceModel, lineIndex: number): string | null {
+function captionIdDeclaredAt(model: ReferenceModel, position: Position): string | null {
   if (!model.doc) return null
+  // An id under the cursor wins over a host that merely shares its line (a panel opening with a table).
+  const written = siteAt(model, position, (site) => site.kind === 'caption' && site.declaration && site.keyRange !== null && contains(site.keyRange, position))
+  if (written) return written.key
+  const lineIndex = position.line
   const declaredOn = new Map<string, number>()
   for (const site of model.sites) {
     if (site.kind === 'caption' && site.declaration && site.keyRange) declaredOn.set(site.key, site.keyRange.start.line)
