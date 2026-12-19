@@ -100,23 +100,42 @@ export class CrossrefModel {
   }
 
   /**
-   * What `id` names: a heading first, then the first numbered host for a crossref, or for a fragment link the first
-   * captioned host and then any other block that renders the id (a paragraph, an uncaptioned listing).
+   * What `id` names. A crossref: a heading first, then the first numbered host. A fragment link: whichever element
+   * the render gives the id first, as a browser follows document order (#738).
    */
   target(id: string, xref: boolean): CrossrefTarget | null {
     const doc = this.targets
     const heading = this.headingIds().get(id)
-    if (heading?.pos) return { kind: 'heading', node: heading, pos: heading.pos }
     if (xref) {
+      if (heading?.pos) return { kind: 'heading', node: heading, pos: heading.pos }
       // A crossref links only a numbered host (carve-js `numberedXrefAnchors`); an unnumbered one stays literal text.
       const caption = crossrefTargetById(doc, id)
       return caption?.pos && caption.text !== null ? { kind: 'caption', node: caption, pos: this.authoredAt(caption.pos) } : null
     }
-    // A fragment link reaches the first captioned host, else the first other block rendering the id.
     const caption = captionTargetById(doc, id)
-    if (caption?.pos) return { kind: 'caption', node: caption, pos: this.authoredAt(caption.pos) }
     const block = this.blockIds().get(id)
-    return block?.pos ? { kind: 'block', node: block, pos: this.authoredAt(block.pos as SourcePosition) } : null
+    const candidates: CrossrefTarget[] = []
+    if (heading?.pos) candidates.push({ kind: 'heading', node: heading, pos: heading.pos })
+    if (caption?.pos) candidates.push({ kind: 'caption', node: caption, pos: caption.pos })
+    if (block?.pos) candidates.push({ kind: 'block', node: block, pos: block.pos as SourcePosition })
+    const first = this.firstRendered(candidates)
+    return first && first.kind !== 'heading' ? { ...first, pos: this.authoredAt(first.pos) } : first
+  }
+
+  private order: Map<object, number> | undefined
+
+  // The candidate whose node comes first in render order; a caption target's pos is its host node's.
+  private firstRendered(candidates: CrossrefTarget[]): CrossrefTarget | null {
+    if (candidates.length < 2) return candidates[0] ?? null
+    if (!this.order) {
+      const order = new Map<object, number>()
+      crossrefScopeNodes(this.targets).forEach((node, index) => {
+        if (node.pos && !order.has(node.pos)) order.set(node.pos, index)
+      })
+      this.order = order
+    }
+    const rank = (candidate: CrossrefTarget): number => this.order!.get(candidate.pos) ?? Number.MAX_SAFE_INTEGER
+    return candidates.reduce((best, candidate) => rank(candidate) < rank(best) ? candidate : best)
   }
 
   private directives: Map<object, SourcePosition> | undefined

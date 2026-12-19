@@ -243,9 +243,10 @@ test('an id under the cursor wins over the panel that shares its line', () => {
   assert.deepEqual(referencesAt(URI, source, { line: 3, character: 17 }, noDecl)?.map((l) => l.range.start), [{ line: 11, character: 10 }])
 })
 
-test('an uncaptioned fence reusing a figure id answers nothing on its opener', () => {
-  const source = '```js {#x}\nx\n```\n\n{#x}\n![a](a.png)\n^ Figure #: A\n\nSee </#x>.\n'
-  assert.equal(referencesAt(URI, source, { line: 0, character: 8 }, withDecl), null)
+test('an uncaptioned fence reusing a figure id owns it for fragment links on its opener', () => {
+  // The render gives the fence the id first, so a fragment link reaches it; the crossref still names the figure (#738).
+  const source = '```js {#x}\nx\n```\n\n{#x}\n![a](a.png)\n^ Figure #: A\n\nSee </#x> and [f](#x).\n'
+  assert.deepEqual(referencesAt(URI, source, { line: 0, character: 8 }, withDecl)?.map((l) => [l.range.start.line, l.range.start.character]), [[0, 0], [8, 14]])
 })
 
 test('a listing whose id a heading also claims answers nothing on its opener', () => {
