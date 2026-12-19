@@ -1,5 +1,5 @@
 import { type Location } from 'vscode-languageserver-types'
-import { type Document, type Position as SourcePosition } from './engine.js'
+import { renderView, type Document, type Position as SourcePosition } from './engine.js'
 import { type AstNode, walkNodes } from './ast-walk.js'
 import { captionTargetById, crossrefTargetById, type CaptionTarget } from './captions.js'
 import { anchorHeadingId, crossrefScopeNodes, inCrossrefScope, resolvedNode } from './crossref-scope.js'
@@ -62,7 +62,21 @@ export class CrossrefModel {
   /** Whether the render anchors anything on this root node. */
   anchored(node: AstNode): boolean {
     const twin = this.twin(node)
-    return twin !== undefined && inCrossrefScope(this.targets, twin)
+    return twin !== undefined && this.rendered(twin)
+  }
+
+  private snippetBodies: { owner: Map<AstNode, string>, expanded: Set<string> } | undefined
+
+  /**
+   * Whether a target-tree node is rendered content: in crossref scope, and when a merge ran, not in the body of a
+   * snippet the merged document never expands (the scope keeps every winning body for the standalone file).
+   */
+  rendered(node: AstNode): boolean {
+    if (!inCrossrefScope(this.targets, node)) return false
+    if (!this.merge) return true
+    this.snippetBodies ??= snippetBodies(this.targets)
+    const name = this.snippetBodies.owner.get(node)
+    return name === undefined || this.snippetBodies.expanded.has(name)
   }
 
   /** The id a render gives this root heading. */
@@ -175,6 +189,11 @@ export class CrossrefModel {
     return this.target(id, false)?.pos === pos || this.target(id, true)?.pos === pos
   }
 
+  /** Where a host's id is written: a code include's generated code block maps back to its directive. */
+  hostPos(pos: SourcePosition): SourcePosition {
+    return this.authoredAt(pos)
+  }
+
   /** The included file a target-tree position sits in, when it has a real path; undefined for the root. */
   fileOf(pos: SourcePosition): { uri: string, lines: string[] } | null | undefined {
     const file = (pos as { file?: string }).file
@@ -184,7 +203,8 @@ export class CrossrefModel {
     // Split once per file: a references request maps every usage an included file holds.
     let lines = this.childLines.get(file)
     if (!lines) {
-      lines = sourceLines(child.source)
+      // AST columns do not count a leading byte order mark, and neither does an editor.
+      lines = sourceLines(child.source.replace(/^\uFEFF/, ''))
       this.childLines.set(file, lines)
     }
     return { uri: (this.merge!.includes.paths ?? portableIncludePaths).toUri(child.watch), lines }
@@ -275,26 +295,52 @@ function captionCopies(tree: Document): Map<AstNode, AstNode> {
   return copies
 }
 
+// Pairs the n-th authored node of a type with the n-th of the copy: an expanded snippet adds copies (marked with their
+// origin, skipped here) and its literal fallback can merge into the text around it, so indexes do not line up.
 function pairNodes(authored: AstNode, copy: AstNode, copies: Map<AstNode, AstNode>): void {
-  const stack: Array<[AstNode, AstNode]> = [[authored, copy]]
-  for (let pair = stack.pop(); pair !== undefined; pair = stack.pop()) {
-    const [from, to] = pair
-    if (from.type !== to.type) continue
-    copies.set(from, to)
-    const fromChildren = Array.isArray(from.children) ? from.children as AstNode[] : []
-    const toChildren = Array.isArray(to.children) ? to.children as AstNode[] : []
-    // An expanded snippet use stands for the run of copies it expanded to.
-    let at = 0
-    for (const child of fromChildren) {
-      if (child.type === 'snippet_use') {
-        while (at < toChildren.length && (toChildren[at]!.origin as { kind?: unknown } | undefined)?.kind === 'snippet') at++
-        if (toChildren[at]?.type === 'snippet_use') at++
-        continue
-      }
-      const match = toChildren[at++]
-      if (match) stack.push([child, match])
-    }
+  const copiesByType = byType(copy)
+  const seen = new Map<string, number>()
+  walkNodes(authored, (node) => {
+    if (node.type === 'snippet_use') return false
+    const at = seen.get(node.type!) ?? 0
+    seen.set(node.type!, at + 1)
+    const match = copiesByType.get(node.type!)?.[at]
+    if (match) copies.set(node, match)
+  })
+}
+
+function byType(root: AstNode): Map<string, AstNode[]> {
+  const nodes = new Map<string, AstNode[]>()
+  walkNodes(root, (node) => {
+    if ((node.origin as { kind?: unknown } | undefined)?.kind === 'snippet') return false
+    const list = nodes.get(node.type!)
+    if (list) list.push(node)
+    else nodes.set(node.type!, [node])
+  })
+  return nodes
+}
+
+// The snippet definition each node sits in, and the names the render expands.
+function snippetBodies(tree: Document): { owner: Map<AstNode, string>, expanded: Set<string> } {
+  const owner = new Map<AstNode, string>()
+  walkNodes(tree, (node, ancestors) => {
+    let body: AstNode | undefined
+    for (const ancestor of ancestors) if (ancestor.type === 'snippet_definition') body = ancestor
+    if (body && typeof body.name === 'string') owner.set(node, body.name)
+  })
+  const expanded = new Set<string>()
+  if (owner.size === 0) return { owner, expanded }
+  let view: unknown
+  try {
+    view = renderView(tree)
+  } catch {
+    return { owner, expanded }
   }
+  walkNodes(view, (node) => {
+    const origin = node.origin as { kind?: unknown, name?: unknown } | undefined
+    if (origin?.kind === 'snippet' && typeof origin.name === 'string') expanded.add(origin.name)
+  })
+  return { owner, expanded }
 }
 
 function rootTwins(tree: Document): Map<string, AstNode> {

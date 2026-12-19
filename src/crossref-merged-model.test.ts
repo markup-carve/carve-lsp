@@ -385,3 +385,36 @@ test('a code include caption pairs its references past an expanded snippet', () 
   assert.equal(location?.uri, ROOT)
   assert.equal(location?.range.start.line, 2)
 })
+
+test('a crossref in an included snippet nobody expands is no usage', () => {
+  const includes = includesOf({ '/book/child.crv': '{$s}: See </#A>.\n' })
+  const source = '{{ child.crv }}\n\n# A\n'
+  assert.doesNotMatch(rendered(source, includes), /href="#A"/)
+  assert.deepEqual(referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, { line: 2, character: 2 }, { includeDeclaration: false }, includes), [])
+})
+
+test('a code include caption pairs its references past an undefined snippet', () => {
+  const includes = includesOf({ '/book/child.js': 'x = 1\n' })
+  const source = '{$s}: Title\n\n# {{ $s }}\n\n{{ child.js @code:js }}\n^ Listing #: {{ $missing }} See [Title][].\n'
+  assert.match(rendered(source, includes), /See <a href="#Title">Title<\/a>\./)
+  const location = definitionAt(ROOT, source, on(source, '[Title][]', 1), includes)
+  assert.equal(location?.uri, ROOT)
+  assert.equal(location?.range.start.line, 2)
+})
+
+test('references on a code include directive line answer for its listing', () => {
+  const includes = includesOf({ '/book/child.js': 'x = 1\n' })
+  const source = '{#p}\n{{ child.js @code:js }}\n^ Listing #: L\n\nSee </#p>.\n'
+  const location = definitionAt(ROOT, source, on(source, '</#p>', 4), includes)
+  assert.equal(location?.range.start.line, 1)
+  const usage = on(source, '</#p>', 0)
+  assert.deepEqual(spots(referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, { line: 1, character: 4 }, { includeDeclaration: false }, includes)),
+    [[ROOT, usage.line, usage.character]])
+})
+
+test('an included usage range skips a byte order mark', () => {
+  const includes = includesOf({ '/book/child.crv': '\uFEFFSee </#A>.\n' })
+  const source = '{{ child.crv }}\n\n# A\n'
+  const locations = referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, { line: 2, character: 2 }, { includeDeclaration: false }, includes)
+  assert.deepEqual(locations?.map((location) => [location.range.start.character, location.range.end.character]), [[4, 9]])
+})

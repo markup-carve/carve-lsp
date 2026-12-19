@@ -5,7 +5,7 @@ import { astColumnToCharacter } from './position.js'
 import { smartPunctuationText } from './inline-text.js'
 import { captionTargets } from './captions.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
-import { crossrefScopeNodes, inCrossrefScope } from './crossref-scope.js'
+import { crossrefScopeNodes } from './crossref-scope.js'
 import { type CrossrefModel } from './crossref-model.js'
 import { type IncludeOptions } from './includes.js'
 import { contains, inVerbatim, normalizeLabel, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
@@ -190,10 +190,11 @@ function captionIdDeclaredAt(model: ReferenceModel, position: Position): { id: s
   }
   for (const target of captionTargets(crossref.targets)) {
     // A host an include contributed declares nothing here; one that lost its id to an earlier host declares nothing.
-    if (!target.pos || (target.pos as { file?: string }).file !== undefined) continue
-    const hostLine = ownStartLine(target.pos, model.lines)
-    const declares = lineIndex === hostLine || lineIndex === declaredOn.get(target.pos)
-    if (!declares || position.character < spanColumn(model, target.pos, lineIndex) || !crossref.ownsPos(target.id, target.pos)) continue
+    const pos = target.pos && crossref.hostPos(target.pos)
+    if (!pos || (pos as { file?: string }).file !== undefined) continue
+    const hostLine = ownStartLine(pos, model.lines)
+    const declares = lineIndex === hostLine || lineIndex === declaredOn.get(pos)
+    if (!declares || position.character < spanColumn(model, pos, lineIndex) || !crossref.ownsPos(target.id, pos)) continue
     return { id: target.id, line: hostLine }
   }
   return null
@@ -315,7 +316,7 @@ function includedUsages(crossref: CrossrefModel, id: string, declaration: Declar
   walkNodes(crossref.targets, (node, ancestors) => {
     const pos = node.pos as SourcePosition | undefined
     // A shadowed snippet body or an unreferenced footnote renders nothing, so it holds no usage.
-    if (pos === undefined || fileOf(node) === undefined || !inCrossrefScope(crossref.targets, node)) return
+    if (pos === undefined || fileOf(node) === undefined || !crossref.rendered(node)) return
     // A snippet body is resolved where it expands, and an expanded copy has no position: its authored id decides, as in the root.
     const authored = ancestors.some((ancestor) => ancestor.type === 'snippet_definition')
     if (!usesId(crossref, node, id, declaration, authored) || !reachesHere(node.type === 'xref')) return
