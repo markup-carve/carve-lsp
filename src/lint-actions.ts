@@ -124,7 +124,8 @@ function nearMissEdit(lines: string[], diagnostic: Diagnostic): { edit: TextEdit
   const candidates = nearMissCandidates(lines, diagnostic, wrong)
   // Each candidate costs a lint of the document, so a block with more of them gets no fix. The
   // finding must also be the document's own, not one published for an included file or stale.
-  if (!candidates || candidates.length > MAX_NEAR_MISS_CANDIDATES || !findingStaysOnLine(lines.join('\n'), diagnostic)) return null
+  if (!candidates || candidates.length === 0 || candidates.length > MAX_NEAR_MISS_CANDIDATES) return null
+  if (!findingStaysOnLine(lines.join('\n'), diagnostic)) return null
   const fixes = candidates.filter(({ line, character }) => {
     const edited = [...lines]
     edited[line] = edited[line]!.slice(0, character) + right + edited[line]!.slice(character + wrong.length)
@@ -165,8 +166,9 @@ function nearMissCandidates(lines: string[], diagnostic: Diagnostic, wrong: stri
   const hits: Array<{ line: number; character: number }> = []
   const first = diagnostic.range.start.line
   for (let line = first; line >= 0; line--) {
-    if (first - line > MAX_NEAR_MISS_LINES) return null
     const text = lines[line] ?? ''
+    // Past the limit, a line that still continues the run could hold another key.
+    if (first - line > MAX_NEAR_MISS_LINES) return bracesAtEnd(text) || /^\s*(?:>\s*)*%%/.test(text) ? null : hits
     let from = 0
     if (line === first) {
       const opener = openerAttributesStart(text, diagnostic.range.start.character)
