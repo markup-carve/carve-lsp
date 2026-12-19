@@ -44,12 +44,13 @@ export class TableDiagnosticCollector {
     for (let attrLine = node.pos.startLine - 1; attrLine < ownLine; attrLine += 1) {
       const text = this.lines[attrLine] ?? ''
       if (/^\s*(?:>\s*)*%%/.test(text)) continue
-      for (const attr of positionalAttributes(text)) effective.set(attr.name, { ...attr, line: attrLine })
+      for (const attr of positionalAttributes(text)) merge(effective, { ...attr, line: attrLine })
     }
     const column = astColumnToCharacter(this.lines[ownLine] ?? '', node.pos.startColumn ?? 1)
-    for (const attr of openerAttributes(this.lines[ownLine] ?? '', column)) effective.set(attr.name, { ...attr, line: ownLine })
+    for (const attr of openerAttributes(this.lines[ownLine] ?? '', column)) merge(effective, { ...attr, line: ownLine })
     for (const attr of effective.values()) {
-      if (attr.values.length > columns) {
+      // The table reads only the lowercase keys; another spelling is an ordinary attribute.
+      if (POSITIONAL.has(attr.name) && attr.values.length > columns) {
         this.diagnostics.push(diagnostic('table-column-arity', DiagnosticSeverity.Error, attr.line,
           attr.start, attr.end, `${attr.name} has ${attr.values.length} entries for a ${columns}-column table.`))
       }
@@ -61,11 +62,16 @@ interface PositionalAttribute { name: string; values: string[]; start: number; e
 
 const POSITIONAL = new Set(['aligns', 'valigns', 'widths'])
 
-// Keys merge case-insensitively, so `name` is the lowercase key.
+// Keys merge case-insensitively: the last value wins, the first spelling stays.
+function merge(effective: Map<string, PositionalAttribute & { line: number }>, attr: PositionalAttribute & { line: number }): void {
+  const key = attr.name.toLowerCase()
+  effective.set(key, { ...attr, name: effective.get(key)?.name ?? attr.name })
+}
+
 function positionalAttributes(line: string, from = 0): PositionalAttribute[] {
   return attributeTokens(line, from)
     .filter((token) => token.kind === 'pair' && POSITIONAL.has(token.key.toLowerCase()))
-    .map((token) => ({ name: token.key.toLowerCase(), values: token.value.split(','), start: token.start, end: token.end }))
+    .map((token) => ({ name: token.key, values: token.value.split(','), start: token.start, end: token.end }))
 }
 
 // The trailing attribute blocks of a code fence opener (a CSV or TSV table).

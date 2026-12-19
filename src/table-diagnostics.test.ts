@@ -43,6 +43,15 @@ test('the arity check reads the attributes that take effect, fence openers inclu
   assert.deepEqual(surplus('```csv {table data-widths="1,2,3"}\na,b\n```\n'), [])
   assert.deepEqual(surplus('{title="aligns=1,2,3"}\n| a | b |\n'), [])
   assert.deepEqual(surplus('```csv "{aligns=1,2,3}" {table}\na,b\n```\n'), [])
+  // Keys merge in any case and keep the first spelling; only lowercase keys are read.
+  assert.deepEqual(surplus('```csv {table aligns=left,right ALIGNS=right,left,right}\na,b\n```\n'),
+    [[{ line: 0, character: 32 }, 'aligns has 3 entries for a 2-column table.']])
+  assert.deepEqual(surplus('{ALIGNS=right,left,left}\n| a | b |\n'), [])
+  // A comment line sets nothing; the opener may sit indented below its attributes.
+  assert.deepEqual(surplus('{aligns=left,right,left}\n%% {aligns=right,left}\n| a | b |\n'),
+    [[{ line: 0, character: 1 }, 'aligns has 3 entries for a 2-column table.']])
+  assert.deepEqual(surplus('{.x}\n  ```csv {table aligns=left,right,left}\n  a,b\n  ```\n'),
+    [[{ line: 1, character: 16 }, 'aligns has 3 entries for a 2-column table.']])
   assert.deepEqual(surplus('```csv {width=50% table aligns=left,right,left}\na,b\n```\n'),
     [[{ line: 0, character: 24 }, 'aligns has 3 entries for a 2-column table.']])
   assert.deepEqual(surplus('{aligns="left,right,center"}\n{data-aligns="left,right"}\n| a | b |\n'),

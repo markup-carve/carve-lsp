@@ -95,10 +95,13 @@ export function referenceModel(source: string): ReferenceModel {
   walkNodes(doc, (node, ancestors) => {
     const at = span(node)
     const attrId = (node.attrs as { id?: string } | undefined)?.id
-    // A code block's id is a fragment target too; only its body is verbatim.
-    if (at && attrId && node.type !== 'heading' && !ancestors.some((ancestor) => INLINE_HOSTS.has(ancestor.type!))) {
+    // A verbatim block is a target only as a captioned code block (a numbered listing).
+    if (at && attrId && node.type !== 'heading' && (!VERBATIM.has(node.type!) || (node.type === 'code_block' && node.caption)) &&
+      !ancestors.some((ancestor) => INLINE_HOSTS.has(ancestor.type!))) {
       const blockLine = node.pos ? ownStartLine(node.pos, lines) : positionAt(at.start).line
-      const column = node.pos?.startColumn ? astColumnToCharacter(lines[blockLine] ?? '', node.pos.startColumn) : positionAt(at.start).character
+      // A paragraph has no opener, whatever its first line looks like.
+      const column = node.type === 'paragraph' ? undefined
+        : node.pos?.startColumn ? astColumnToCharacter(lines[blockLine] ?? '', node.pos.startColumn) : positionAt(at.start).character
       const authored = authoredId(lines, firstLine(node, blockLine), blockLine, attrId, column)
       if (authored) sites.push({ kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored })
     }

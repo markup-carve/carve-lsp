@@ -102,9 +102,36 @@ test('the declared id is the one the attribute block sets, quoted text aside', (
   assert.deepEqual(declared('{#fig}\n%% {id=fig}\n# Heading\n'), [{ line: 0, character: 2 }])
   assert.deepEqual(declared('{id=other ID=fig}\n# H\n'), [{ line: 0, character: 13 }])
   assert.deepEqual(declared('{#fig}\n```csv "{id=foo}" {table}\na,b\n```\n^ Table #: t\n'), [{ line: 0, character: 2 }])
+  assert.deepEqual(declared('{#fig}\n```js [example {#fig}] {foo}\nx\n```\n^ Listing #: L\n'), [{ line: 0, character: 2 }])
+  assert.deepEqual(declared("```js [don't] {#fig}\nx\n```\n^ Listing #: L\n"), [{ line: 0, character: 16 }])
+  assert.deepEqual(declared('::: figure [C:\\] {#fig}\n![a](a.png)\n:::\n^ Figure #: g\n'), [{ line: 0, character: 19 }])
+  assert.deepEqual(declared('{.x}\n  ```js {#fig}\n  x\n  ```\n^ Listing #: L\n'), [{ line: 1, character: 10 }])
+  // 0.2 has no tilde fence: the escaped text is paragraph content.
+  assert.deepEqual(declared('{#fig}\n~~~ \\{#fig}\n'), [{ line: 0, character: 2 }])
   // A captioned code block is a numbered listing, whichever line carries its id.
   assert.deepEqual(declared('```js {#fig}\nx\n```\n^ Listing #: Example\n'), [{ line: 0, character: 8 }])
   assert.deepEqual(declared('{#fig}\n```js\nx\n```\n^ Listing #: Example\n'), [{ line: 0, character: 2 }])
+})
+
+test('a generated heading id is not read from the heading above', () => {
+  const index = new WorkspaceIndex()
+  index.update('file:///a.crv', '# a \\{id=Fig}\n# Fig\n\nSee </#Fig>.\n', 1)
+  assert.deepEqual(index.definitions('heading', 'Fig').map((definition) => [definition.range.start, definition.generated]),
+    [[{ line: 1, character: 2 }, true]])
+})
+
+test('a comment block and an uncaptioned code block are no declarations', () => {
+  for (const source of ['{#hidden}\n%%%\ntext\n%%%\n', '```js {#hidden}\nx\n```\n']) {
+    const index = new WorkspaceIndex()
+    index.update('file:///a.crv', source, 1)
+    assert.deepEqual(index.definitions('heading', 'hidden'), [], source)
+  }
+})
+
+test('a fence-like run in an indented paragraph is no opener', () => {
+  const index = new WorkspaceIndex()
+  index.update('file:///a.crv', '{#real}\n  :::> {#real}\n', 1)
+  assert.deepEqual(index.definitions('heading', 'real').map((definition) => definition.range.start), [{ line: 0, character: 2 }])
 })
 
 test('reports workspace-wide dead references and duplicate declarations', () => {

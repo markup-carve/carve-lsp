@@ -81,10 +81,10 @@ function quotedEnd(line: string, open: number): number {
   return Math.min(line.length, at + 1)
 }
 
+// A label ends at its first `]`; a backslash does not escape it.
 function labelEnd(line: string, open: number): number {
-  let at = open + 1
-  while (at < line.length && line[at] !== ']') at += line[at] === '\\' ? 2 : 1
-  return Math.min(line.length, at + 1)
+  const close = line.indexOf(']', open + 1)
+  return close === -1 ? line.length : close + 1
 }
 
 function skipComment(line: string, open: number): number {
