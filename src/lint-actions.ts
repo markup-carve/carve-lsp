@@ -8,6 +8,7 @@ export function lintCodeActions(uri: string, source: string, diagnostics: Diagno
   const actions: CodeAction[] = []
   let rendered: string | undefined
   const original = () => (rendered ??= render(lines.join('\n')))
+  const nearMissBudget = { lints: MAX_NEAR_MISS_LINTS }
   for (const diagnostic of diagnostics) {
     const code = String(diagnostic.code ?? '')
     const line = lines[diagnostic.range.start.line] ?? ''
@@ -25,7 +26,7 @@ export function lintCodeActions(uri: string, source: string, diagnostics: Diagno
     } else if (code === 'description-separator-below-content-column') {
       actions.push(...markerColumnActions(uri, line, diagnostic, 'separator'))
     } else if (code === 'consumed-key-near-miss') {
-      const fix = nearMissEdit(lines, diagnostic)
+      const fix = nearMissEdit(lines, diagnostic, nearMissBudget)
       if (fix) ({ edit, title } = fix)
     } else if (code === 'deprecated-cell-alignment') {
       const fix = bracedAlignmentEdit(line, diagnostic)
@@ -117,7 +118,7 @@ function markerColumnActions(uri: string, line: string, diagnostic: Diagnostic, 
  * every candidate is applied and linted again: the fix is the one edit that
  * clears this finding, and there is none when no single edit does.
  */
-function nearMissEdit(lines: string[], diagnostic: Diagnostic): { edit: TextEdit; title: string } | null {
+function nearMissEdit(lines: string[], diagnostic: Diagnostic, budget: { lints: number }): { edit: TextEdit; title: string } | null {
   const match = /^"([^"]+)" is not a consumed key here; did you mean \{([^}]+)\}\?/.exec(diagnostic.message)
   if (!match) return null
   const [, wrong, right] = match as unknown as [string, string, string]
@@ -125,6 +126,9 @@ function nearMissEdit(lines: string[], diagnostic: Diagnostic): { edit: TextEdit
   // Each candidate costs a lint of the document, so a block with more of them gets no fix. The
   // finding must also be the document's own, not one published for an included file or stale.
   if (!candidates || candidates.length === 0 || candidates.length > MAX_NEAR_MISS_CANDIDATES) return null
+  // The lints of one code action request share a budget, so many findings cannot stall the server.
+  if (budget.lints < candidates.length + 1) return null
+  budget.lints -= candidates.length + 1
   if (!findingStaysOnLine(lines.join('\n'), diagnostic)) return null
   const fixes = candidates.filter(({ line, character }) => {
     const edited = [...lines]
@@ -140,6 +144,7 @@ function nearMissEdit(lines: string[], diagnostic: Diagnostic): { edit: TextEdit
 }
 
 const MAX_NEAR_MISS_CANDIDATES = 4
+const MAX_NEAR_MISS_LINTS = 12
 // Attribute lines above a block that the candidate scan reads at most.
 const MAX_NEAR_MISS_LINES = 16
 

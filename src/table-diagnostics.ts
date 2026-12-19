@@ -3,7 +3,7 @@ import { walkNodes, type AstNode } from './ast-walk.js'
 import { ownStartLine, tableRows } from './tree.js'
 import { resolvedDocument } from './parse-cache.js'
 import type { Document } from './engine.js'
-import { attributeTokens, openerAttributesStart } from './attribute-tokens.js'
+import { attributeTokens, openerAttributesStart, openerRunAccepted } from './attribute-tokens.js'
 import { astColumnToCharacter } from './position.js'
 
 /**
@@ -80,7 +80,8 @@ function positionalAttributes(line: string, from = 0): PositionalAttribute[] {
 // The trailing attribute blocks of a code fence opener (a CSV or TSV table).
 function openerAttributes(line: string, column: number): PositionalAttribute[] {
   const from = openerAttributesStart(line, column)
-  return from === -1 ? [] : positionalAttributes(line, from)
+  // Attributes the parser rejects (a word before them, an invalid block) neither count nor override.
+  return from === -1 || !openerRunAccepted(line, column) ? [] : positionalAttributes(line, from)
 }
 
 function diagnostic(

@@ -1,3 +1,5 @@
+import { parse } from './engine.js'
+
 /**
  * The tokens of Carve attribute blocks (`{.class #id key=value}`) on one source
  * line. A quoted value is one token, so text inside it never reads as a key or
@@ -122,10 +124,23 @@ export function openerAttributesStart(line: string, column: number): number {
  * looked for after the quote prefix.
  */
 export function openerFence(line: string, column: number): { fence: string; start: number } | null {
-  const at = /^([ \t]*)(`{3,}|:{3,})/.exec(line.slice(column))
+  // A first line may start with a BOM the parser's columns do not count.
+  const at = /^(\uFEFF?[ \t]*)(`{3,}|:{3,})/.exec(line.slice(column))
   if (at) return { fence: at[2]!, start: column + at[1]!.length }
-  const quoted = /^((?:[ \t]*>)*[ \t]*)(`{3,}|:{3,})/.exec(line)
+  const quoted = /^(\uFEFF?(?:[ \t]*>)*[ \t]*)(`{3,}|:{3,})/.exec(line)
   return quoted ? { fence: quoted[2]!, start: quoted[1]!.length } : null
+}
+
+/**
+ * Whether the parser accepts the opener's attribute run: a valid run stays
+ * valid with one more glued block, and only then does that block's key show.
+ */
+export function openerRunAccepted(line: string, column: number): boolean {
+  const opener = openerFence(line, column)
+  if (!opener) return false
+  const probe = `{table}\n${line.slice(opener.start).trimEnd()}{data-carve-lsp-probe=1}\n${opener.fence}\n`
+  const [block] = parse(probe).children as Array<{ attrs?: { keyValues?: Array<[string, string]> } }>
+  return block?.attrs?.keyValues?.some(([key]) => key === 'data-carve-lsp-probe') ?? false
 }
 
 // Opener attributes are one run of glued blocks that ends the line; anything else is no attribute.

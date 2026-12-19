@@ -166,6 +166,14 @@ test('replaces a near-miss consumed key in a fence opener\'s attribute block', (
   assert.equal(applyFirst('{tabel}\n```csv {tabel}\na,b\n```\n', 'Change "tabel"', {}), undefined)
 })
 
+test('near-miss fixes in one request share a lint budget', () => {
+  const source = '```csv {tabel}\na,b\n```\n\n'.repeat(200)
+  const findings = analyzeCarve(source).diagnostics.filter((d) => d.code === 'consumed-key-near-miss')
+  assert.equal(findings.length, 200)
+  const actions = lintCodeActions('file:///a.crv', source, findings)
+  assert.ok(actions.length > 0 && actions.length <= 6, String(actions.length))
+})
+
 test('Fix All rewrites a style rule only when the settings turn it on', () => {
   const source = '- +\ntext\n'
   const fixAll = (lint: NonNullable<Parameters<typeof analyzeCarve>[1]>['lint']) => migrationCodeActions(

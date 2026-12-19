@@ -49,6 +49,10 @@ test('the arity check reads the attributes that take effect, fence openers inclu
   assert.deepEqual(surplus('{ALIGNS=right,left,left}\n| a | b |\n'), [])
   assert.deepEqual(surplus('```csv {table ALIGNS aligns=left,left,left}\na,b\n```\n'), [])
   assert.deepEqual(surplus('```csv {table aligns}\n```\n'), [])
+  // A run the parser rejects counts for nothing; a BOM before a first-line opener is no obstacle.
+  assert.deepEqual(surplus('{table}\n```csv extra {aligns=left,right,left}\na,b\n```\n'), [])
+  assert.deepEqual(surplus('\uFEFF```csv {table aligns=left,right,left}\na,b\n```\n'),
+    [[{ line: 0, character: 15 }, 'aligns has 3 entries for a 2-column table.']])
   assert.deepEqual(surplus('```csv {table aligns=""}\n```\n'), [])
   assert.deepEqual(surplus('-{ALIGNS} {aligns=left,left,left}\n  | a | b |\n'),
     [[{ line: 0, character: 11 }, 'aligns has 3 entries for a 2-column table.']])

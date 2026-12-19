@@ -117,6 +117,7 @@ test('the declared id is the one the attribute block sets, quoted text aside', (
   assert.deepEqual(declared('::: figure {#fig width=50\u00a0%}\n![a](a.png)\n:::\n^ Figure #: g\n'), [{ line: 0, character: 13 }])
   assert.deepEqual(declared('{#fig title=a\u00a0#other}\n# H\n'), [{ line: 0, character: 2 }])
   assert.deepEqual(declared('{#fig}\n::: note {#inner}{\u00a0}\nbody\n:::\n'), [{ line: 0, character: 2 }])
+  assert.deepEqual(declared('\uFEFF::: figure {#fig}\n![a](a.png)\n:::\n^ Figure #: g\n'), [{ line: 0, character: 14 }])
   // 0.2 has no tilde fence: the escaped text is paragraph content.
   assert.deepEqual(declared('{#fig}\n~~~ \\{#fig}\n'), [{ line: 0, character: 2 }])
   // A captioned code block is a numbered listing, whichever line carries its id.
