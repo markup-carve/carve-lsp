@@ -457,3 +457,9 @@ test('a spaced `>` inside a footnote label is no quote marker either', () => {
   index.update('file:///a.crv', '[^a > b]: {#outer}\n  > {id=outer}\n  > {#inner}\n  > hi\n\nSee [^a > b] [o](#outer).\n', 1)
   assert.deepEqual(index.definitions('heading', 'outer').map((definition) => definition.range.start), [{ line: 0, character: 12 }])
 })
+
+test('a `>` inside a list marker\'s attribute value is no quote marker', () => {
+  const index = new WorkspaceIndex()
+  index.update('file:///a.crv', '-{title="x > y"} {#outer}\n  > {id=outer}\n  > {#inner}\n  > hi\n\n[o](#outer)\n', 1)
+  assert.deepEqual(index.definitions('heading', 'outer').map((definition) => definition.range.start), [{ line: 0, character: 19 }])
+})
