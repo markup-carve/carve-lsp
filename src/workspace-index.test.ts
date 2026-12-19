@@ -106,6 +106,9 @@ test('the declared id is the one the attribute block sets, quoted text aside', (
   assert.deepEqual(declared("```js [don't] {#fig}\nx\n```\n^ Listing #: L\n"), [{ line: 0, character: 16 }])
   assert.deepEqual(declared('::: figure [C:\\] {#fig}\n![a](a.png)\n:::\n^ Figure #: g\n'), [{ line: 0, character: 19 }])
   assert.deepEqual(declared('{.x}\n  ```js {#fig}\n  x\n  ```\n^ Listing #: L\n'), [{ line: 1, character: 10 }])
+  assert.deepEqual(declared('  {.foo}\n::: figure {#fig}\n![a](a.png)\n:::\n^ Figure #: g\n'), [{ line: 1, character: 13 }])
+  // Blocks that are not one glued run ending the opener are no attributes.
+  assert.deepEqual(declared('{#fig}\n::: note {#b} {.x}\nabc\n:::\n'), [{ line: 0, character: 2 }])
   // 0.2 has no tilde fence: the escaped text is paragraph content.
   assert.deepEqual(declared('{#fig}\n~~~ \\{#fig}\n'), [{ line: 0, character: 2 }])
   // A captioned code block is a numbered listing, whichever line carries its id.

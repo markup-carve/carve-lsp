@@ -99,19 +99,28 @@ function skipComment(line: string, open: number): number {
  * a bracketed label are skipped, so braces inside them are no attributes.
  */
 export function openerAttributesStart(line: string, column: number): number {
-  // 0.2 has no tilde fence; the opener may sit indented past the column its attribute lines start at.
+  // 0.2 has no tilde fence. `column` comes from the span's first line, which may be an
+  // attribute line indented differently, so the opener is also looked for after the quote prefix.
   const fence = /^[ \t]*(?:`{3,}|:{3,})/.exec(line.slice(column))
-  if (!fence || !/\}\s*$/.test(line)) return -1
-  let at = column + fence[0].length
+  const quoted = fence ? null : /^(?:[ \t]*>)*[ \t]*(?:`{3,}|:{3,})/.exec(line)
+  if ((!fence && !quoted) || !/\}\s*$/.test(line)) return -1
+  let at = fence ? column + fence[0].length : quoted![0].length
   while (at < line.length) {
     const char = line[at]!
     if (char === '"' || char === "'") { at = quotedEnd(line, at); continue }
     if (char === '[') { at = labelEnd(line, at); continue }
-    if (char === '{') return at
+    if (char === '{') return gluedRunEnds(line, at) ? at : -1
     if (char === '`') return -1
     at += 1
   }
   return -1
+}
+
+// Opener attributes are one run of glued blocks that ends the line; anything else is no attribute.
+function gluedRunEnds(line: string, open: number): boolean {
+  let at = open
+  while (line[at] === '{') at = blockTokens(line, at + 1, [])
+  return line.slice(at).trim() === ''
 }
 
 /** The id a block of tokens sets: the last `#id` or `id=` (any case) wins. */

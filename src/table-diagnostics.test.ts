@@ -47,6 +47,7 @@ test('the arity check reads the attributes that take effect, fence openers inclu
   assert.deepEqual(surplus('```csv {table aligns=left,right ALIGNS=right,left,right}\na,b\n```\n'),
     [[{ line: 0, character: 32 }, 'aligns has 3 entries for a 2-column table.']])
   assert.deepEqual(surplus('{ALIGNS=right,left,left}\n| a | b |\n'), [])
+  assert.deepEqual(surplus('```csv {table ALIGNS aligns=left,left,left}\na,b\n```\n'), [])
   // A comment line sets nothing; the opener may sit indented below its attributes.
   assert.deepEqual(surplus('{aligns=left,right,left}\n%% {aligns=right,left}\n| a | b |\n'),
     [[{ line: 0, character: 1 }, 'aligns has 3 entries for a 2-column table.']])

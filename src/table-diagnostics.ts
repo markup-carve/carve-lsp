@@ -70,7 +70,8 @@ function merge(effective: Map<string, PositionalAttribute & { line: number }>, a
 
 function positionalAttributes(line: string, from = 0): PositionalAttribute[] {
   return attributeTokens(line, from)
-    .filter((token) => token.kind === 'pair' && POSITIONAL.has(token.key.toLowerCase()))
+    // A bare key is a key with an empty value: it overrides and keeps its spelling too.
+    .filter((token) => (token.kind === 'pair' || token.kind === 'word') && POSITIONAL.has(token.key.toLowerCase()))
     .map((token) => ({ name: token.key, values: token.value.split(','), start: token.start, end: token.end }))
 }
 
