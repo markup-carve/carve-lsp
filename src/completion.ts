@@ -8,6 +8,7 @@ import {
 import { type Document } from './engine.js'
 import { captionTargets, type CaptionTarget } from './captions.js'
 import { walkNodes } from './ast-walk.js'
+import { crossrefScopeNodes } from './crossref-scope.js'
 import type { IndexedToken } from './workspace-index.js'
 import { resolvedDocument } from './parse-cache.js'
 import type { IncludeOptions } from './includes.js'
@@ -239,10 +240,10 @@ function headingTitles(source: string): string[] {
 function headingIds(source: string): string[] {
   const ids: string[] = []
   try {
-    walkNodes(resolvedDocument(source), (node) => {
+    for (const node of crossrefScopeNodes(resolvedDocument(source))) {
       const id = node.type === 'heading' ? headingId(node as { attrs?: { id?: string }; generatedId?: string }) : undefined
       if (id) ids.push(id)
-    })
+    }
   } catch {
     // Parsing may fail mid-edit; offer no ids rather than throwing.
   }
