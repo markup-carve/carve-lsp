@@ -275,3 +275,10 @@ test('lists actions in linear time for long backtick runs', () => {
   tableEditingCodeActions(uri, source, { line: 1, character: 2 }, true)
   assert.ok(performance.now() - started < 2000)
 })
+
+test('keeps every row when the formatter moves a trailing comment', () => {
+  const result = apply('|= A |\n| 1 | %% note\n| 2 |\n', 1, 2, 'Insert table row below')
+  assert.match(result, /\| 2 +\|/)
+  assert.match(result, /%% note/)
+  assert.ok(tableEditingCodeActions(uri, '|= a |\n| b |\n\n{.a}\n%% note\n[z]: /url\n', { line: 1, character: 2 }).length > 0, 'a commented definition elsewhere')
+})

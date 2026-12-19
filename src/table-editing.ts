@@ -37,7 +37,8 @@ interface PipeTable {
 }
 
 /** The parsed table: each row's group and its cells as JSON without positions, and each column's resolved alignment. */
-interface Shape { rows: { group: string; cells: string[] }[]; aligns: (string | null)[] }
+/** `lines` is how many source lines the table spans, attribute lines and caption included. */
+interface Shape { rows: { group: string; cells: string[] }[]; aligns: (string | null)[]; lines: number }
 
 /** A cell the result must hold: its exact JSON, any cell (`null`), or one the predicate accepts. */
 type CellExpectation = string | null | ((actual: string) => boolean)
@@ -203,8 +204,9 @@ function withoutPos(this: unknown, key: string, value: unknown): unknown {
 /** The single table `source` parses to, or null; a cell that spans or is spanned also gives null. */
 function shapeOf(source: string): Shape | null {
   const blocks = (parse(source).children ?? []) as unknown as AstNode[]
-  const table = blocks[0]?.type === 'table' && blocks.slice(1).every(block => DEFINITIONS.has(block.type ?? '')) ? blocks[0] : null
-  if (!table) return null
+  // Blocks after the table come from the appended definitions; a comment or attribute line among them is harmless.
+  const table = blocks[0]?.type === 'table' && blocks[0].pos?.startLine === 1 && blocks.slice(1).every(block => block.type !== 'table') ? blocks[0] : null
+  if (!table?.pos?.endLine) return null
   const rows: Shape['rows'] = []
   for (const group of (table.children ?? []) as AstNode[]) {
     for (const row of (group.children ?? []) as AstNode[]) {
@@ -215,7 +217,7 @@ function shapeOf(source: string): Shape | null {
     }
   }
   const aligns = ((table.columns ?? []) as { resolvedAlign?: string }[]).map(column => column.resolvedAlign ?? null)
-  return { rows, aligns }
+  return { rows, aligns, lines: table.pos.endLine }
 }
 
 function matches(actual: Shape, expected: Expected): boolean {
@@ -373,10 +375,10 @@ class TableEditor {
     try { formatted = format(this.text(edit.rows), { alignTables: true }) } catch { return null }
     const actual = shapeOf(formatted)
     if (!actual || !matches(actual, edit.expected(this.shape!))) return null
+    // The formatter may move a trailing comment onto its own line, so the table's extent comes from the parse.
     const lines = formatted.split('\n')
-    const count = this.table.before.length + edit.rows.length + this.table.after.length
-    if (this.table.context !== '' && lines[count] !== '') return null
-    const newText = lines.slice(0, count).join(this.table.eol)
+    if (lines[actual.lines] !== '') return null
+    const newText = lines.slice(0, actual.lines).join(this.table.eol)
     const range = Range.create(this.table.startLine, 0, this.table.endLine, this.table.endCharacter)
     return { title: edit.title, kind: CodeActionKind.RefactorRewrite, edit: { changes: { [this.uri]: [TextEdit.replace(range, newText)] } } }
   }
