@@ -16,7 +16,8 @@ export interface AttributeToken {
   valueEnd: number
 }
 
-const NAME_END = /[\s{}=%]/
+// Attribute separators are ASCII whitespace; a nonbreaking space is value text.
+const NAME_END = /[ \t\r\n{}=%]/
 
 /** Tokens of every attribute block on `line` that opens at or after `from`. */
 export function attributeTokens(line: string, from = 0): AttributeToken[] {
@@ -35,7 +36,7 @@ function blockTokens(line: string, from: number, tokens: AttributeToken[]): numb
   while (at < line.length) {
     const char = line[at]!
     if (char === '}') return at + 1
-    if (/\s/.test(char)) { at += 1; continue }
+    if (/[ \t\r\n]/.test(char)) { at += 1; continue }
     if (char === '%') { at = skipComment(line, at); continue }
     if (char === '"' || char === "'") { at = quotedEnd(line, at); continue }
     at = nameToken(line, at, tokens)
@@ -65,7 +66,7 @@ function nameToken(line: string, start: number, tokens: AttributeToken[]): numbe
 // An unquoted value runs to whitespace or the closing brace; `%` is a value character there.
 function scanValue(line: string, from: number): number {
   let at = from
-  while (at < line.length && !/[\s}]/.test(line[at]!)) at += 1
+  while (at < line.length && !/[ \t\r\n}]/.test(line[at]!)) at += 1
   return at
 }
 
