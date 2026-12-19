@@ -207,3 +207,70 @@ test('the line above a figure whose id sits on its opener declares nothing', () 
   assert.equal(referencesAt(URI, source, { line: 0, character: 2 }, withDecl), null)
   assert.equal(referencesAt(URI, source, { line: 1, character: 2 }, withDecl)?.length, 2)
 })
+
+test('a numbered listing\'s references are found from its opener and from a usage', () => {
+  const source = '```js {#one}\nx\n```\n^ Listing #: L\n\nSee </#one>.\n'
+  for (const position of [{ line: 0, character: 8 }, { line: 5, character: 7 }]) {
+    const locs = referencesAt(URI, source, position, withDecl)
+    assert.deepEqual(locs?.map((l) => l.range.start.line), [0, 5])
+    assert.ok(locs![0]!.range.start.character <= 8 && locs![0]!.range.end.character >= 11)
+    assert.ok(locs![1]!.range.start.character <= 7 && locs![1]!.range.end.character >= 10)
+  }
+})
+
+test('a line inside a listing\'s code declares nothing', () => {
+  const source = '```js {#one}\nx\n```\n^ Listing #: L\n\nSee </#one>.\n'
+  assert.equal(referencesAt(URI, source, { line: 1, character: 0 }, withDecl), null)
+})
+
+test('inline code on a captioned host\'s line answers nothing', () => {
+  const source = '{#t}\n| `abc` |\n^ Table #: T\n\nSee </#t>.\n'
+  assert.equal(referencesAt(URI, source, { line: 1, character: 4 }, withDecl), null)
+})
+
+test('a listing\'s id on the attribute line above it finds its references', () => {
+  const source = '{#one}\n```js\nx\n```\n^ Listing #: L\n\nSee </#one>.\n'
+  assert.deepEqual(referencesAt(URI, source, { line: 0, character: 2 }, withDecl)?.map((l) => l.range.start.line), [1, 6])
+})
+
+test('a listing that opens a captioned quote answers for itself, not the quote', () => {
+  const source = '{#g}\n::: figure\n{#q}\n> ```js {#l}\n> x\n> ```\n> ^ Listing #: L\n^ (a) Q\n:::\n^ Figure #: G\n\nSee </#q> </#l>.\n'
+  assert.deepEqual(referencesAt(URI, source, { line: 3, character: 10 }, noDecl)?.map((l) => l.range.start), [{ line: 11, character: 10 }])
+})
+
+test('an id under the cursor wins over the panel that shares its line', () => {
+  const source = '{#g}\n::: figure\n{#q}\n> ```csv {table #l}\n> a,b\n> ```\n> ^ Table #: L\n^ (a) Q\n:::\n^ Figure #: G\n\nSee </#q> </#l>.\n'
+  assert.deepEqual(referencesAt(URI, source, { line: 3, character: 17 }, noDecl)?.map((l) => l.range.start), [{ line: 11, character: 10 }])
+})
+
+test('an uncaptioned fence reusing a figure id answers nothing on its opener', () => {
+  const source = '```js {#x}\nx\n```\n\n{#x}\n![a](a.png)\n^ Figure #: A\n\nSee </#x>.\n'
+  assert.equal(referencesAt(URI, source, { line: 0, character: 8 }, withDecl), null)
+})
+
+test('a listing whose id a heading also claims answers nothing on its opener', () => {
+  const source = '{#x}\n# Title\n\n```js {#x}\nx\n```\n^ Listing #: L\n\nSee </#x> and [Title][].\n'
+  assert.equal(referencesAt(URI, source, { line: 3, character: 8 }, withDecl), null)
+})
+
+test('a paragraph id a heading also claims answers nothing', () => {
+  const source = '{#x}\n# Title\n\n{#x}\nPlain text\n\nSee </#x> and [Title][].\n'
+  assert.equal(referencesAt(URI, source, { line: 3, character: 2 }, withDecl), null)
+})
+
+test('a list item id on a listing opener line is not the listing', () => {
+  const source = '-{#item} ```js {#x}\n  x\n  ```\n  ^ Listing #: L\n\nSee </#x>.\n'
+  assert.equal(referencesAt(URI, source, { line: 0, character: 4 }, noDecl), null)
+  assert.deepEqual(referencesAt(URI, source, { line: 0, character: 17 }, noDecl)?.map((l) => l.range.start.line), [5])
+})
+
+test('a list item id on a listing attribute line is not the listing', () => {
+  const source = '-{#item} {#x}\n  ```js\n  x\n  ```\n  ^ Listing #: Demo\n\nSee </#x>.\n'
+  assert.equal(referencesAt(URI, source, { line: 0, character: 4 }, noDecl), null)
+  assert.deepEqual(referencesAt(URI, source, { line: 0, character: 11 }, noDecl)?.map((l) => l.range.start.line), [6])
+})
+
+test('a figure that lost its id to an earlier listing declares nothing on its lines', () => {
+  const source = '```js {#x}\nx\n```\n^ Listing #: L\n\n{#x}\n![a](a.png)\n^ Figure #: A\n\nSee </#x>.\n'
+  assert.equal(referencesAt(URI, source, { line: 6, character: 1 }, noDecl), null)
+})

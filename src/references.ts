@@ -1,10 +1,11 @@
 import { type Location, type Position, type ReferenceContext } from 'vscode-languageserver-types'
 import { type Document, type InlineNode } from './engine.js'
 import { headingId, ownStartLine } from './tree.js'
+import { astColumnToCharacter } from './position.js'
 import { smartPunctuationText } from './inline-text.js'
 import { captionTargetById, captionTargets } from './captions.js'
 import { walkNodes } from './ast-walk.js'
-import { implicitKey, inVerbatim, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
+import { contains, implicitKey, inVerbatim, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
 
 /**
  * Find-references for Carve constructs (same-document scope).
@@ -30,7 +31,14 @@ export function referencesAt(
   const model = referenceModel(source)
   const lines = model.lines
   const line = lines[position.line] ?? ''
-  if (inVerbatim(model, model.offsetAt(position))) return null
+  if (inVerbatim(model, model.offsetAt(position))) {
+    // A listing's id declares inside its verbatim span; other verbatim text answers nothing.
+    const listing = listingDeclaredAt(model, position.line)
+    if (listing === null) return null
+    const declaration = findDeclarationById(model, listing)
+    // A heading that reuses the id wins it, and the listing then declares nothing.
+    return declaration?.kind === 'caption' ? collectRefs(uri, model, listing, declaration, context) : null
+  }
 
   // Detect what construct the cursor sits on, then gather all locations.
 
@@ -109,10 +117,12 @@ function resolveCaptionDeclarationGroup(
   position: Position,
   context: ReferenceContext,
 ): Location[] | null {
-  const declared = captionIdDeclaredAt(model, position.line)
+  const declared = captionIdDeclaredAt(model, position)
   if (declared === null) return null
   const declaration = findDeclarationById(model, declared)
   if (declaration === null) return []
+  // A heading that reuses the id owns its references; this line declares nothing.
+  if (declaration.kind !== 'caption') return null
   return collectRefs(uri, model, declared, declaration, context)
 }
 
@@ -121,18 +131,41 @@ function resolveCaptionDeclarationGroup(
  * the authored id is written on (an attribute line above, or since 0.2.3 the
  * host's own opener), which the reference model recorded as its key range.
  */
-function captionIdDeclaredAt(model: ReferenceModel, lineIndex: number): string | null {
+function captionIdDeclaredAt(model: ReferenceModel, position: Position): string | null {
   if (!model.doc) return null
-  const declaredOn = new Map<string, number>()
+  // An id under the cursor wins over a host that merely shares its line (a panel opening with a table).
+  const written = siteAt(model, position, (site) => site.kind === 'caption' && site.declaration && site.keyRange !== null && contains(site.keyRange, position))
+  // On another block's id (a list item's marker attributes, say) the line declares nothing.
+  if (written) return captionTargetById(model.doc, written.key)?.pos === written.node?.pos ? written.key : null
+  const lineIndex = position.line
+  // Keyed by host, so another block reusing the id declares nothing for this one.
+  const declaredOn = new Map<object, number>()
   for (const site of model.sites) {
-    if (site.kind === 'caption' && site.declaration && site.keyRange) declaredOn.set(site.key, site.keyRange.start.line)
+    if (site.kind === 'caption' && site.declaration && site.keyRange && site.node?.pos) declaredOn.set(site.node.pos, site.keyRange.start.line)
   }
   for (const target of captionTargets(model.doc)) {
-    if (!target.pos) continue
+    // A host that lost its id to an earlier one reusing it declares nothing.
+    if (!target.pos || captionTargetById(model.doc, target.id) !== target) continue
     const hostLine = ownStartLine(target.pos, model.lines)
-    if (lineIndex === hostLine || lineIndex === declaredOn.get(target.id)) return target.id
+    const declares = lineIndex === hostLine || lineIndex === declaredOn.get(target.pos)
+    if (declares && position.character >= spanColumn(model, target.pos, lineIndex)) return target.id
   }
   return null
+}
+
+// The id of the listing whose opener, or authored id line, is this line, when that listing is the id's crossref target.
+function listingDeclaredAt(model: ReferenceModel, lineIndex: number): string | null {
+  const site = model.sites.find((candidate) =>
+    candidate.kind === 'caption' && candidate.declaration && candidate.node?.type === 'code_block' && candidate.node.pos !== undefined &&
+    (ownStartLine(candidate.node.pos, model.lines) === lineIndex || candidate.keyRange?.start.line === lineIndex))
+  if (!site || !model.doc) return null
+  return captionTargetById(model.doc, site.key)?.pos === site.node?.pos ? site.key : null
+}
+
+// Where the host's span starts on this line: an enclosing container's marker and attributes sit before it.
+function spanColumn(model: ReferenceModel, pos: { startLine?: number; startColumn?: number }, lineIndex: number): number {
+  if (pos.startLine !== lineIndex + 1 || pos.startColumn === undefined) return 0
+  return astColumnToCharacter(model.lines[lineIndex] ?? '', pos.startColumn)
 }
 
 type Declaration = { line: number; kind: 'heading' | 'caption'; text?: string }

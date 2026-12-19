@@ -12,7 +12,8 @@ export function captionInlines<T>(caption: CaptionNode | undefined): T[] {
   if (!caption) return []
   const out: T[] = []
   for (const block of caption.children) {
-    if ('children' in block && Array.isArray(block.children) && (block.type === 'paragraph')) out.push(...(block.children as T[]))
+    // No argument spread: a caption with tens of thousands of inlines overflows the call stack.
+    if ('children' in block && Array.isArray(block.children) && (block.type === 'paragraph')) for (const child of block.children as T[]) out.push(child)
   }
   return out
 }

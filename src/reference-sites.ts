@@ -259,7 +259,7 @@ function blockIdRange(lines: string[], node: AstNode, id: string, start: Positio
   // Inside a quote's span, an attribute line behind its own `>` belongs to the quote's first child.
   // A fenced quote (`::: >`) has no marker of its own, so nothing above it is nested.
   const fenced = /^[\uFEFF \t>]*:{3,}[ \t]*>/.test(lines[blockLine] ?? '')
-  const ownDepth = node.type === 'block_quote' && !fenced ? quoteDepth(lines[blockLine] ?? '') : 0
+  const ownDepth = node.type === 'block_quote' && !fenced ? ownQuoteDepth(lines, node.pos) : 0
   const nested = (text: string) => ownDepth > 0 && quoteDepth(text) >= ownDepth
   return authoredId(lines, firstLine(node, blockLine), blockLine, id, column, nested)
 }
@@ -304,6 +304,42 @@ function openerId(line: string, column: number): string | undefined {
 // The number of quote marks in a line's container prefix.
 function quoteDepth(text: string): number {
   return (/^[\uFEFF \t>]*/.exec(text)?.[0].match(/>/g) ?? []).length
+}
+
+// A quote's own depth: the marks in front of its start column, plus its own. Its first
+// non-attribute line may belong to a nested first child, whose marker would count too.
+function ownQuoteDepth(lines: string[], pos: AstNode['pos']): number {
+  const line = lines[(pos?.startLine ?? 1) - 1] ?? ''
+  const before = pos?.startColumn ? astColumnToCharacter(line, pos.startColumn) : 0
+  return quoteMarkers(line.slice(0, before)) + 1
+}
+
+// Standalone `>` marks in a container prefix, in one pass: a footnote label (`[^a > b]:`)
+// or a marker's attributes (`-{title="x > y"}`) hold none.
+function quoteMarkers(prefix: string): number {
+  let count = 0
+  for (let at = 0; at < prefix.length; at += 1) {
+    const char = prefix[at]
+    if (char === '{' || prefix.startsWith('[^', at)) {
+      at = skipGroup(prefix, at, char === '{' ? '}' : ']')
+      continue
+    }
+    if (char === '>' && /^[\s>]?$/.test(prefix[at - 1] ?? '') && /^[\s>]?$/.test(prefix[at + 1] ?? '')) count += 1
+  }
+  return count
+}
+
+// The index of the group's closing character, past escapes and quoted values; the end when unclosed.
+function skipGroup(text: string, open: number, close: string): number {
+  let quote = ''
+  for (let at = open + 1; at < text.length; at += 1) {
+    const char = text[at]
+    if (char === '\\') at += 1
+    else if (quote !== '') { if (char === quote) quote = '' }
+    else if (close === '}' && (char === '"' || char === "'")) quote = char
+    else if (char === close) return at
+  }
+  return text.length
 }
 
 const COMMENT_LINE = /^\s*(?:>\s*)*%%/
