@@ -219,7 +219,10 @@ export class CrossrefModel {
     const lines = file.lines
     const line = ownStartLine(pos, lines)
     // The end column counts codepoints, the range UTF-16 code units; without one, 199 stands for the whole line.
-    const end = pos.endColumn === undefined ? 199 : astColumnToCharacter(lines[line] ?? '', pos.endColumn)
+    // A node that ends on a later line ends this line where the line does.
+    const end = pos.endColumn === undefined ? 199
+      : pos.endLine - 1 !== line ? (lines[line] ?? '').length
+      : astColumnToCharacter(lines[line] ?? '', pos.endColumn)
     return { uri: file.uri, range: { start: { line, character: 0 }, end: { line, character: end } } }
   }
 

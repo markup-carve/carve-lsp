@@ -168,7 +168,7 @@ class NoteScope {
   }
 }
 
-type Item = { value: unknown, scope: NoteScope }
+type Item = { value: unknown, scope: NoteScope, caption?: boolean }
 
 // Leaves of the snippet registry walk (carve-js `HOLDS_NO_INCLUDE`).
 const HOLDS_NO_DEFINITION = new Set([
@@ -261,19 +261,22 @@ class ScopeWalk {
     for (let item = stack.pop(); item !== undefined; item = stack.pop()) {
       const { value } = item
       if (Array.isArray(value)) {
-        for (let at = value.length - 1; at >= 0; at--) stack.push({ value: value[at], scope: item.scope })
+        for (let at = value.length - 1; at >= 0; at--) stack.push({ value: value[at], scope: item.scope, caption: item.caption })
         continue
       }
       if (!value || typeof value !== 'object') continue
       const node = value as AstNode
       let inner = item.scope
+      // The render drops a snippet's expanded copy inside a caption (carve-js 6674): it expands nothing there.
+      const caption = item.caption === true || node.type === 'caption'
+      if (caption && node.origin !== undefined) continue
       if (typeof node.type === 'string') {
         inner = this.copyScope(node) ?? inner
         if (!this.visit(node, inner)) continue
         // A resolved include is a file scope of its own; its labels shadow the including file's.
         if (node.type === 'include' && Array.isArray(node.children)) inner = this.fileScope(node, inner)
       }
-      pushChildren(node, (child) => stack.push({ value: child, scope: inner }))
+      pushChildren(node, (child) => stack.push({ value: child, scope: inner, caption }))
     }
   }
 

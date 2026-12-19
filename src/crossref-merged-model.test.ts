@@ -539,3 +539,19 @@ test('a snippet used only in a failed code include caption holds no usage', () =
   assert.doesNotMatch(rendered(source, includes), /href="#A"/)
   assert.deepEqual(referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, { line: 2, character: 2 }, { includeDeclaration: false }, includes), [])
 })
+
+test('a snippet used only in an included caption holds no usage, as the render drops it', () => {
+  const includes = includesOf({ '/book/child.crv': '{$msg}: See </#A>.\n\n> q\n^ Quote #: {{ $msg }}\n' })
+  const source = '{{ child.crv }}\n\n# A\n'
+  assert.doesNotMatch(rendered(source, includes), /href="#A"/)
+  assert.deepEqual(referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, { line: 2, character: 2 }, { includeDeclaration: false }, includes), [])
+})
+
+test('an included multiline target ends on its own first line', () => {
+  const includes = includesOf({ '/book/child.crv': '{#l}\n- a\n- a much longer second item\n' })
+  const source = '{{ child.crv }}\n\n[go](#l)\n'
+  assert.match(rendered(source, includes), /<ul id="l">/)
+  const found = definitionRequest(indexOf({ [ROOT]: source }), ROOT, source, on(source, '#l', 1), includes)
+  assert.equal(found?.uri, childUri('child.crv'))
+  assert.deepEqual(found?.range, { start: { line: 1, character: 0 }, end: { line: 1, character: 3 } })
+})
