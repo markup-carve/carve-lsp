@@ -39,6 +39,7 @@ import {
 } from './includes.js'
 import type { IncludeParseCache } from './include-cache.js'
 import { tableDiagnostics } from './table-diagnostics.js'
+import { LintControls } from './lint-controls.js'
 import { colonFenceStructure } from './colon-fences.js'
 import { astOffsetToIndex, codepointOffsetToIndex, sourceLines, type AppliedByteEdit } from './position.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
@@ -200,7 +201,10 @@ class AnalysisDiagnostics {
   structure(tree: AnalysisTreeFacts | undefined, doc: Document | null, prepared?: PreparedLint): void {
     // The surplus arity check reports under the engine's `table-column-arity`, which 0.2.3 lint keeps off until opted in.
     if (ruleOptedIn(this.options.lint?.severities, 'table-column-arity')) {
-      this.diagnostics.push(...(tree?.tables ?? tableDiagnostics(this.source, doc ?? undefined)))
+      const tables = tree?.tables ?? tableDiagnostics(this.source, doc ?? undefined)
+      // The author's lint control comments cover this rule as they cover the engine's.
+      const controls = doc ? new LintControls(doc.children, sourceLines(this.source)) : undefined
+      this.diagnostics.push(...tables.filter((item) => !controls?.suppressed('table-column-arity', item.range.start.line)))
     }
     // The AST loses the source intent of a near closer, so this pass supplements lint.
     for (const fence of (tree?.fences ?? colonFenceStructure(this.source, prepared)).diagnostics) {

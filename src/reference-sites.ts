@@ -92,7 +92,7 @@ export function referenceModel(source: string): ReferenceModel {
   })
 
   const sites = model.sites
-  walkNodes(doc, (node, ancestors) => {
+  const visit = (node: AstNode, ancestors: readonly AstNode[]): boolean | void => {
     const at = span(node)
     const attrId = (node.attrs as { id?: string } | undefined)?.id
     // A verbatim block is a target only as a captioned code block (a numbered listing).
@@ -104,13 +104,17 @@ export function referenceModel(source: string): ReferenceModel {
         : node.pos?.startColumn ? astColumnToCharacter(lines[blockLine] ?? '', node.pos.startColumn) : positionAt(at.start).character
       const start = firstLine(node, blockLine)
       // Inside a quote's span, an attribute line behind its own `>` belongs to the quote's first child.
-      const quoteColumn = node.type === 'block_quote' && node.pos?.startColumn ? astColumnToCharacter(lines[start] ?? '', node.pos.startColumn) : -1
-      const nested = (text: string) => quoteColumn !== -1 && /^[ \t]*>/.test(text.slice(quoteColumn))
+      const ownDepth = node.type === 'block_quote' ? quoteDepth(lines[blockLine] ?? '') : Infinity
+      const nested = (text: string) => quoteDepth(text) >= ownDepth
       const authored = authoredId(lines, start, blockLine, attrId, column, nested)
       if (authored) sites.push({ kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored })
     }
     if (VERBATIM.has(node.type!)) {
-      if (at) model.verbatim.push(at)
+      // A listing's caption is markup: only the code above it is verbatim.
+      const caption = node.type === 'code_block' ? node.caption as AstNode | undefined : undefined
+      const captionAt = caption ? span(caption) : null
+      if (at) model.verbatim.push(captionAt ? { start: at.start, end: captionAt.start } : at)
+      if (caption) walkNodes(caption, visit)
       return false
     }
     if (!at) return
@@ -210,7 +214,8 @@ export function referenceModel(source: string): ReferenceModel {
         return
       }
     }
-  })
+  }
+  walkNodes(doc, visit)
 
   for (const node of doc.children) {
     if (node.type !== 'footnote' || node.pos === undefined) continue
@@ -273,7 +278,8 @@ function authoredId(
   for (let line = blockLine - 1; line >= spanStart; line -= 1) {
     const text = lines[line]!
     if (COMMENT_LINE.test(text) || nested(text)) continue
-    if (!/\{[^{}]*\}\s*$/.test(text)) return null
+    // Quoted values may hold braces, so only the line's end and an opening brace are checked.
+    if (!/\}[ \t]*$/.test(text) || !text.includes('{')) return null
     const found = lastId(attributeTokens(text))
     // Another id may belong to a nested block's attribute line (a quote's first child), so keep looking.
     if (found?.value === id) return idRange(line, found)
@@ -287,6 +293,11 @@ function openerId(line: string, column: number): string | undefined {
   if (!opener) return undefined
   const [block] = parse(`${line.slice(opener.start)}\n${opener.fence}\n`).children as AstNode[]
   return (block?.attrs as { id?: string } | undefined)?.id
+}
+
+// The number of quote marks in a line's container prefix.
+function quoteDepth(text: string): number {
+  return (/^[\uFEFF \t>]*/.exec(text)?.[0].match(/>/g) ?? []).length
 }
 
 const COMMENT_LINE = /^\s*(?:>\s*)*%%/
