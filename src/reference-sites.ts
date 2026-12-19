@@ -195,7 +195,7 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
           const collapsed = node.refForm === 'collapsed'
           const kids = Array.isArray(node.children) ? node.children as AstNode[] : []
           const lastEnd = kids[kids.length - 1]?.pos?.endOffset
-          const label = labelSpan(rawRef, node.refForm, lastEnd === undefined ? undefined : index(lastEnd) - at.start)
+          const label = labelSpan(rawRef, node.refForm, lastEnd === undefined ? undefined : index(lastEnd) - at.start, key)
           const labelStart = at.start + (label?.start ?? 0)
           const rawLabel = label === null ? '' : rawRef.slice(label.start, label.end)
           const written = label !== null && rawLabel !== ''
@@ -245,17 +245,32 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
  * Where a reference's label is written inside its own span `raw`, as authored (the parser's key folds whitespace).
  * `textEnd` is where the link text ends, when its children carry positions; attributes may follow the reference.
  */
-function labelSpan(raw: string, form: unknown, textEnd: number | undefined): { start: number, end: number } | null {
+function labelSpan(raw: string, form: unknown, textEnd: number | undefined, key: string): { start: number, end: number } | null {
   const open = raw.startsWith('!') ? 2 : 1
   // An image's alt has no positioned children: its text ends at the bracket matching the opening one.
   const close = textEnd ?? closingBracket(raw, open, true)
-  if (close >= raw.length || raw[close] !== ']') return null
-  if (form === 'shortcut') return close > open ? { start: open, end: close } : null
-  if (form === 'collapsed') return close > open && raw.startsWith('][]', close) ? { start: open, end: close } : null
-  if (!raw.startsWith('][', close)) return null
-  const start = close + 2
-  const end = closingBracket(raw, start, false)
-  return end > start && end < raw.length ? { start, end } : null
+  let span: { start: number, end: number } | null = null
+  if (close < raw.length && raw[close] === ']') {
+    if (form === 'shortcut' && close > open) span = { start: open, end: close }
+    else if (form === 'collapsed' && close > open && raw.startsWith('][]', close)) span = { start: open, end: close }
+    else if (form === 'full' && raw.startsWith('][', close)) {
+      const end = closingBracket(raw, close + 2, false)
+      if (end > close + 2 && end < raw.length) span = { start: close + 2, end }
+    }
+  }
+  // The scan cannot see code spans in alt text: a span is a label only when it spells the parsed key.
+  if (span && normalizeLabel(raw.slice(span.start, span.end)) === key) return span
+  return form === 'full' ? lastLabelSpelling(raw, key) : null
+}
+
+// The last `][label]` in the span whose label spells the key: the reference's own label follows its text.
+function lastLabelSpelling(raw: string, key: string): { start: number, end: number } | null {
+  for (let at = raw.lastIndexOf(']['); at >= 0; at = raw.lastIndexOf('][', at - 1)) {
+    const end = closingBracket(raw, at + 2, false)
+    if (end < raw.length && normalizeLabel(raw.slice(at + 2, end)) === key) return { start: at + 2, end }
+    if (at === 0) break
+  }
+  return null
 }
 
 // The index of the `]` closing text that starts at `from`, skipping backslash escapes; it may span lines. Link text

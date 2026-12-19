@@ -530,3 +530,25 @@ test('only the footnotes directive that places rendered notes loses its id', () 
   assert.match(rendered(missing, includes), /id="p"/)
   assert.equal(definitionRequest(indexOf({ [ROOT]: missing }), ROOT, missing, on(missing, '[go](#p)', 6), includes)?.range.start.line, 4)
 })
+
+test('an image label is the one that spells the parsed key, past code in the alt text', async () => {
+  const { referenceModel } = await import('./reference-sites.js')
+  const source = '[A]: img.png\n\n![x `][oops]`][A]\n'
+  const usage = referenceModel(source).sites.find((site) => site.kind === 'linkref' && !site.declaration)
+  const line = source.split('\n')[2]!
+  assert.deepEqual(usage?.keyRange && [usage.keyRange.start.character, usage.keyRange.end.character], [line.lastIndexOf('A'), line.lastIndexOf('A') + 1])
+})
+
+test('a footnotes directive nested in a quote keeps its id', () => {
+  const includes = includesOf({ '/book/child.crv': '> ::: footnotes {#q}\n> :::\n' })
+  const source = '{{ child.crv }}\n\nText[^n].\n\n[^n]: note\n\nSee [gq](#q).\n'
+  assert.match(rendered(source, includes), /id="q"/)
+  assert.equal(definitionRequest(indexOf({ [ROOT]: source }), ROOT, source, on(source, '[gq](#q)', 6), includes)?.uri, childUri('child.crv'))
+})
+
+test('references in the caption of a failed code include are no usages', () => {
+  const includes = includesOf({ '/book/child.crv': '{{ missing.js @code:js }}\n^ Listing #: See </#A> and [A][].\n' })
+  const source = '{{ child.crv }}\n\n# A\n'
+  assert.doesNotMatch(rendered(source, includes), /href="#A"/)
+  assert.deepEqual(referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, { line: 2, character: 2 }, { includeDeclaration: false }, includes), [])
+})

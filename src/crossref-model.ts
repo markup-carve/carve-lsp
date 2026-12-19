@@ -66,9 +66,14 @@ export class CrossrefModel {
     return twin !== undefined && this.rendered(twin)
   }
 
+  private dropped: Set<AstNode> | undefined
+
   /** Whether a target-tree node is rendered content (a merged document's scope holds only expanded snippet bodies). */
   rendered(node: AstNode): boolean {
-    return inCrossrefScope(this.targets, node)
+    if (!inCrossrefScope(this.targets, node)) return false
+    if (!this.merge) return true
+    this.dropped ??= failedCaptions(this.targets)
+    return !this.dropped.has(node)
   }
 
   /** The id a render gives this root heading. */
@@ -163,7 +168,7 @@ export class CrossrefModel {
     const scope = crossrefScopeNodes(this.targets)
     // The first `::: footnotes` directive is where rendered notes go, and its attributes go with it; any other, or
     // one with no note to place, is a div.
-    const placement = rendersNotes(this.targets) ? scope.find((node) => node.type === 'directive' && node.kind === 'footnotes') : undefined
+    const placement = rendersNotes(this.targets) ? placementDirective(this.targets) : undefined
     for (const node of scope) {
       if (node === placement) continue
       const id = (node.attrs as { id?: string } | undefined)?.id
@@ -252,6 +257,28 @@ export function declaresBlockId(node: AstNode, ancestors: readonly AstNode[]): b
   if (node.type === 'include') return (node.options as { code?: unknown } | undefined)?.code !== undefined
   return node.type !== 'heading' && !RENDERS_NOTHING.has(node.type!) && (!VERBATIM.has(node.type!) || node.type === 'code_block') &&
     !ancestors.some((ancestor) => INLINE_HOSTS.has(ancestor.type!) || ancestor.type === 'snippet_definition')
+}
+
+// The first top-level `::: footnotes` directive (in the root or an include's top level), where the render places notes.
+function placementDirective(doc: Document): AstNode | undefined {
+  let found: AstNode | undefined
+  walkNodes(doc, (node, ancestors) => {
+    if (found) return false
+    if (ancestors.some((ancestor) => ancestor.type !== 'document' && ancestor.type !== 'include')) return false
+    if (node.type === 'directive' && node.kind === 'footnotes') found = node
+  })
+  return found
+}
+
+// The caption of a code include that produced no code block renders as plain text: nothing in it links.
+function failedCaptions(doc: Document): Set<AstNode> {
+  const dropped = new Set<AstNode>()
+  walkNodes(doc, (node) => {
+    const code = (node.options as { code?: unknown } | undefined)?.code !== undefined
+    if (node.type !== 'include' || !code || Array.isArray(node.children) || !node.caption) return
+    walkNodes(node.caption, (inner) => { dropped.add(inner) })
+  })
+  return dropped
 }
 
 const holdsIncludeByDoc = new WeakMap<Document, boolean>()
