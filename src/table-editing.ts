@@ -137,8 +137,11 @@ function definitionContext(texts: readonly string[], document: unknown): string 
   walkNodes(document, node => {
     if (!DEFINITIONS.has(node.type ?? '')) return
     const pos = node.pos
-    // The first line declares the label; a body (a footnote's table, say) is left out, so formatting it costs nothing.
-    if (pos?.startColumn === 1 && pos.startLine !== undefined) lines.push(texts[pos.startLine - 1]!.replace(/^\uFEFF/, ''), '')
+    // Attribute lines and the line that declares the label; a body (a footnote's table, say) is left out.
+    if (pos?.startColumn === 1 && pos.startLine !== undefined) {
+      const label = ownStartLine(pos, texts)
+      lines.push(...texts.slice(pos.startLine - 1, label + 1).map(line => line.replace(/^\uFEFF/, '')), '')
+    }
     return false
   })
   return lines.join('\n')

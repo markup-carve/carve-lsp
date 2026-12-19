@@ -291,3 +291,8 @@ test('reads a BOM-led definition and bounds combining marks and footnote bodies'
   const note = '|= a |\n| b ^[x] |\n\n[^n]:\n  |= big |\n  | ' + 'x'.repeat(2000) + ' |\n'
   assert.ok(tableEditingCodeActions(uri, note, { line: 1, character: 2 }).length > 0)
 })
+
+test('copies a definition together with its attribute line', () => {
+  const source = '|= h |\n| \\[z] |\n\n{.a}\n[z]: /url\n'
+  assert.match(apply(source, 1, 2, 'Insert table row below'), /\| \\\[z\] \|/)
+})
