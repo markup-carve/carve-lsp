@@ -55,8 +55,8 @@ import {
   readWorkspaceTrusted,
   type IncludeSettings,
 } from './include-settings.js'
-import { definitionAt } from './definition.js'
 import { referencesRequest } from './references-request.js'
+import { definitionRequest } from './definition-request.js'
 import { codeLenses } from './codelens.js'
 import { completionAt } from './completion.js'
 import { foldingRanges } from './folding.js'
@@ -761,16 +761,7 @@ connection.onRequest(CodeLensRequest.type, (params) => {
 connection.onRequest(DefinitionRequest.type, (params) => {
   const document = documents.get(params.textDocument.uri)
   if (!document) return null
-  const local = definitionAt(
-        params.textDocument.uri,
-        document.getText(),
-        params.position,
-        includeOptions(document),
-      )
-  if (local) return local
-  const token = workspaceIndex.tokenAt(document.uri, params.position)
-  const target = token ? workspaceIndex.definitions(token.kind, token.key, document.uri)[0] : undefined
-  return target ? { uri: target.uri, range: target.range } : null
+  return definitionRequest(workspaceIndex, document.uri, document.getText(), params.position, includeOptions(document))
 })
 
 connection.onRequest(ReferencesRequest.type, (params) => {

@@ -13,6 +13,7 @@ import { colonFenceHover } from './colon-fences.js'
 import { walkNodes } from './ast-walk.js'
 import { anchorHeadingId, crossrefScopeNodes } from './crossref-scope.js'
 import { resolvedDocument } from './parse-cache.js'
+import { CrossrefModel } from './crossref-model.js'
 
 interface HoverRule {
   pattern: RegExp
@@ -88,7 +89,8 @@ export function hoverAt(source: string, position: Position, includes?: IncludeOp
 
   let rules = lexicalRules
   try {
-    const hover = astHoverAt(resolvedDocument(source), position, lines)
+    const doc = resolvedDocument(source)
+    const hover = astHoverAt(doc, position, lines, () => CrossrefModel.of(doc, source, includes).targets)
     if (hover) return hover
   } catch {
     // Guess at markup only for documents that do not parse.
@@ -120,7 +122,8 @@ export function hoverAt(source: string, position: Position, includes?: IncludeOp
   return null
 }
 
-function astHoverAt(doc: Document, position: Position, lines: string[]): Hover | null {
+/** `targets` gives the tree crossrefs resolve in, the merged document when includes merge; built only for a crossref. */
+function astHoverAt(doc: Document, position: Position, lines: string[], targets: () => Document): Hover | null {
   // The request counts UTF-16 code units and the AST may count codepoints, so
   // the cursor converts once here and every comparison below stays in the
   // parser's unit. The range converts back on the way out.
@@ -133,7 +136,10 @@ function astHoverAt(doc: Document, position: Position, lines: string[]): Hover |
   // scope for it while every other rule reads one node. It is looked up through
   // this resolver rather than from inside the inline walk.
   // A heading that carries the id wins it, as in definition and references (the engine renders the heading).
-  const resolveRef: RefResolver = (id) => documentHeadingIds(doc).has(id) ? null : crossrefTargetById(doc, id)
+  const resolveRef: RefResolver = (id) => {
+    const tree = targets()
+    return documentHeadingIds(tree).has(id) ? null : crossrefTargetById(tree, id)
+  }
   // Every node, footnote bodies and line blocks included.
   walkNodes(doc, (node) => {
     if (node.type === 'document') return

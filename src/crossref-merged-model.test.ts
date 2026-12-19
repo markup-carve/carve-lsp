@@ -1,0 +1,118 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { pathToFileURL } from 'node:url'
+import { render } from './engine.js'
+import { definitionAt } from './definition.js'
+import { definitionRequest } from './definition-request.js'
+import { hoverAt } from './hover.js'
+import { referencesRequest } from './references-request.js'
+import { WorkspaceIndex } from './workspace-index.js'
+import { v2IncludeConfig } from './includes.js'
+import type { IncludeResolved, IncludeResolver } from './include-path.js'
+
+/*
+ * With includes merged, every crossref feature answers from the merged document the render uses (#731). Each
+ * expectation is checked against carve-js render first.
+ */
+
+const ROOT = 'file:///book/main.crv'
+const childUri = (name: string): string => pathToFileURL(`/book/${name}`).toString()
+
+function includesOf(files: Record<string, string>) {
+  const resolver: IncludeResolver = (includePath): IncludeResolved => {
+    const id = `/book/${includePath}`
+    const source = files[id]
+    return source === undefined
+      ? { ok: false, id, denial: 'not-found' }
+      : { ok: true, id, watch: id, source, bytes: Buffer.byteLength(source, 'utf8') }
+  }
+  return { resolver, sourcePath: '/book/main.crv', includeRoot: '/book' }
+}
+
+const rendered = (source: string, includes: ReturnType<typeof includesOf>): string =>
+  render(source, { includes: v2IncludeConfig(includes)! })
+
+function on(source: string, needle: string, offset = 2) {
+  const lines = source.split('\n')
+  const line = lines.findIndex((text) => text.includes(needle))
+  return { line, character: lines[line]!.indexOf(needle) + offset }
+}
+
+const spots = (locations: Array<{ uri: string, range: { start: { line: number, character: number } } }> | null) =>
+  (locations ?? []).map((location) => [location.uri, location.range.start.line, location.range.start.character])
+
+function indexOf(files: Record<string, string>): WorkspaceIndex {
+  const index = new WorkspaceIndex()
+  for (const [uri, source] of Object.entries(files)) index.update(uri, source, 1)
+  return index
+}
+
+const overriddenRoot = '{{ child.crv }}\n\n{$s}: Local\n\n# {{ $s }}\n\nSee [Local][] and </#Local>.\n'
+const overriddenChild = { '/book/child.crv': '{$s}: First\n' }
+
+test('the overridden snippet: render links neither reference', () => {
+  const html = rendered(overriddenRoot, includesOf(overriddenChild))
+  assert.match(html, /<section id="First">/)
+  assert.match(html, /See \[Local\]\[\] and &lt;\/#Local&gt;\./)
+})
+
+test('a collapsed reference the merge leaves unresolved has no definition', () => {
+  const includes = includesOf(overriddenChild)
+  assert.equal(definitionAt(ROOT, overriddenRoot, on(overriddenRoot, '[Local][]'), includes), null)
+})
+
+test('the definition request does not fall back to the workspace index after a merged miss', () => {
+  const includes = includesOf(overriddenChild)
+  const index = indexOf({ [ROOT]: overriddenRoot })
+  assert.equal(definitionRequest(index, ROOT, overriddenRoot, on(overriddenRoot, '</#Local>', 4), includes), null)
+  assert.equal(definitionRequest(index, ROOT, overriddenRoot, on(overriddenRoot, '[Local][]'), includes), null)
+})
+
+test('the definition request still asks the workspace index when no merge ran', () => {
+  const index = indexOf({ [ROOT]: 'See </#Other>.\n', 'file:///book/other.crv': '# Other\n' })
+  const location = definitionRequest(index, ROOT, 'See </#Other>.\n', { line: 0, character: 8 }, includesOf({}))
+  assert.equal(location?.uri, 'file:///book/other.crv')
+})
+
+test('references on a crossref the merge leaves unresolved are empty', () => {
+  const includes = includesOf(overriddenChild)
+  const index = indexOf({ [ROOT]: overriddenRoot })
+  assert.deepEqual(referencesRequest(index, ROOT, overriddenRoot, on(overriddenRoot, '</#Local>', 4), { includeDeclaration: true }, includes), [])
+})
+
+test('references from a root heading the merge renamed find the usages of the renamed id', () => {
+  const includes = includesOf({ '/book/child.crv': '# A\n' })
+  const source = '{{ child.crv }}\n\n# A\n\nSee </#A-2>.\n'
+  assert.match(rendered(source, includes), /<section id="A-2">/)
+  const index = indexOf({ [ROOT]: source })
+  const context = { includeDeclaration: true }
+  assert.deepEqual(spots(referencesRequest(index, ROOT, source, { line: 2, character: 2 }, context, includes)), [[ROOT, 2, 0], [ROOT, 4, 4]])
+  assert.deepEqual(spots(referencesRequest(index, ROOT, source, on(source, '</#A-2>', 4), context, includes)), [[ROOT, 2, 0], [ROOT, 4, 4]])
+})
+
+test('references across files follow the merged target, not the spelling', () => {
+  const child = { '/book/child.crv': '# {{ $s }}\n' }
+  const includes = includesOf(child)
+  const source = '{$s}: Title\n\n# Title\n\n{{ child.crv }}\n\nSee </#Title> and </#Title-2>.\n'
+  const html = rendered(source, includes)
+  assert.match(html, /<section id="Title">/)
+  assert.match(html, /<section id="Title-2">/)
+  const index = indexOf({ [ROOT]: source, [childUri('child.crv')]: child['/book/child.crv'] })
+  const context = { includeDeclaration: true }
+  const row = source.split('\n').findIndex((line) => line.startsWith('See '))
+  const first = source.split('\n')[row]!.indexOf('</#Title>')
+  const second = source.split('\n')[row]!.indexOf('</#Title-2>')
+  assert.deepEqual(spots(referencesRequest(index, ROOT, source, { line: row, character: first + 4 }, context, includes)), [[ROOT, 2, 0], [ROOT, row, first]])
+  assert.deepEqual(spots(referencesRequest(index, ROOT, source, { line: row, character: second + 4 }, context, includes)), [[childUri('child.crv'), 0, 0], [ROOT, row, second]])
+})
+
+test('hover numbers a crossref the way the merged render does', () => {
+  const includes = includesOf({ '/book/child.crv': '{$s}: plain\n' })
+  const source = '{{ child.crv }}\n\n{$s}: Via[^a].\n\nUse {{ $s }} and[^b].\n\n[^a]: {#x}\n    | a |\n    ^ Table #: A\n\n[^b]: {#x}\n    ![b](b.png)\n    ^ Figure #: B\n\nSee </#x>.\n'
+  assert.match(rendered(source, includes), /See <a href="#x">Figure 1<\/a>/)
+  const figureLine = source.split('\n').indexOf('    ![b](b.png)')
+  assert.equal(definitionAt(ROOT, source, on(source, '</#x>', 4), includes)?.range.start.line, figureLine)
+  const hover = hoverAt(source, on(source, '</#x>', 4), includes)
+  const text = typeof hover?.contents === 'object' && 'value' in hover.contents ? hover.contents.value : ''
+  assert.match(text, /Resolves to \*\*Figure 1\*\* \(figure\)\./)
+})

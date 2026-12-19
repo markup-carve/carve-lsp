@@ -1,0 +1,179 @@
+import { type Location } from 'vscode-languageserver-types'
+import { type Document, type Position as SourcePosition } from './engine.js'
+import { type AstNode, walkNodes } from './ast-walk.js'
+import { captionTargetById, crossrefTargetById, type CaptionTarget } from './captions.js'
+import { anchorHeadingId, crossrefScopeNodes, inCrossrefScope, resolvedNode } from './crossref-scope.js'
+import { resolveIncludes, type IncludeOptions, type IncludeResolution } from './includes.js'
+import { portableIncludePaths } from './include-paths.js'
+import { astColumnToCharacter, sourceLines } from './position.js'
+import { ownStartLine } from './tree.js'
+
+type Heading = import('./engine.js').Heading
+
+/** What a crossref id names: a heading, or a captioned host. */
+export type CrossrefTarget =
+  | { kind: 'heading', node: Heading, pos: SourcePosition }
+  | { kind: 'caption', node: CaptionTarget, pos: SourcePosition }
+
+/**
+ * The one tree every crossref feature resolves against (#731). When a resolver is configured and the document
+ * includes anything, that is the merged document the render uses, so a miss there is final; otherwise it is the
+ * standalone parse, and the workspace index may answer what it misses.
+ *
+ * Root nodes of the standalone parse map to their merged twins by type and source span: the merge keeps the root's
+ * own offsets and stamps a child's nodes with its file.
+ */
+export class CrossrefModel {
+  private twins: Map<string, AstNode> | undefined
+
+  private constructor(
+    readonly root: Document,
+    private readonly merge: { tree: Document, resolution: IncludeResolution, includes: IncludeOptions } | null,
+  ) {}
+
+  /** `root` is the standalone parse of `source`. */
+  static of(root: Document, source: string, includes: IncludeOptions | undefined): CrossrefModel {
+    if (!includes?.resolver || !holdsInclude(root)) return new CrossrefModel(root, null)
+    const resolution = resolveIncludes(source, includes)
+    const tree = resolution.expanded
+    return new CrossrefModel(root, tree ? { tree, resolution, includes } : null)
+  }
+
+  /** Whether a merge ran: its answer, a miss included, is the render's. */
+  get merged(): boolean {
+    return this.merge !== null
+  }
+
+  /** The tree targets resolve in. */
+  get targets(): Document {
+    return this.merge?.tree ?? this.root
+  }
+
+  /** The target-tree node for a root node, or undefined when the merge dropped it. */
+  twin<T>(node: T): T | undefined {
+    if (!this.merge) return node
+    this.twins ??= rootTwins(this.merge.tree)
+    const key = placeKey(node as AstNode)
+    return key === null ? undefined : this.twins.get(key) as T | undefined
+  }
+
+  /** Whether the render anchors anything on this root node. */
+  anchored(node: unknown): boolean {
+    const twin = this.twin(node)
+    return twin !== undefined && inCrossrefScope(this.targets, twin)
+  }
+
+  /** The id a render gives this root heading. */
+  headingId(heading: { attrs?: { id?: string }; generatedId?: string }): string | undefined {
+    const twin = this.twin(heading)
+    return twin === undefined ? undefined : anchorHeadingId(this.targets, twin)
+  }
+
+  /** The resolved copy of a root node: a collapsed reference's href, a heading's expanded text. */
+  resolved<T>(node: T): T {
+    const twin = this.twin(node)
+    return twin === undefined ? node : resolvedNode(this.targets, twin)
+  }
+
+  /** The first anchored heading the predicate accepts, in render order. */
+  findHeading(matches: (heading: Heading) => boolean): Heading | null {
+    for (const node of crossrefScopeNodes(this.targets)) {
+      if (node.type === 'heading' && matches(node as unknown as Heading)) return node as unknown as Heading
+    }
+    return null
+  }
+
+  /** What `id` names: a heading first, then the first numbered host for a crossref or the first host for a fragment link. */
+  target(id: string, xref: boolean): CrossrefTarget | null {
+    const doc = this.targets
+    const heading = this.findHeading((candidate) => anchorHeadingId(doc, candidate) === id)
+    if (heading?.pos) return { kind: 'heading', node: heading, pos: heading.pos }
+    const caption = xref ? crossrefTargetById(doc, id) : captionTargetById(doc, id)
+    return caption?.pos ? { kind: 'caption', node: caption, pos: caption.pos } : null
+  }
+
+  /** Whether a root node is the host `id` resolves to. */
+  owns(id: string, node: unknown): boolean {
+    const pos = this.twin(node as AstNode)?.pos
+    return pos !== undefined && this.ownsPos(id, pos)
+  }
+
+  /** A host owns its id when a fragment link or a crossref resolves to it: the first host, or the first numbered one. */
+  ownsPos(id: string, pos: object): boolean {
+    return captionTargetById(this.targets, id)?.pos === pos || crossrefTargetById(this.targets, id)?.pos === pos
+  }
+
+  /** The included file a target-tree position sits in, when it has a real path; undefined for the root. */
+  fileOf(pos: SourcePosition): { uri: string, source: string } | null | undefined {
+    const file = (pos as { file?: string }).file
+    if (file === undefined) return undefined
+    const child = this.merge?.resolution.documents.find((document) => document.id === file)
+    if (child?.watch === undefined) return null
+    return { uri: (this.merge!.includes.paths ?? portableIncludePaths).toUri(child.watch), source: child.source }
+  }
+
+  /**
+   * The line a target-tree node starts on, its own first line after any attribute line, from its start to its end
+   * column. The location is a child's `watch` path, never its id: a virtual-filesystem resolver can return an id that
+   * looks like a path and opens nothing.
+   */
+  locate(rootUri: string, pos: SourcePosition, rootSource: string): Location | null {
+    const child = this.fileOf(pos)
+    if (child === null) return null
+    const file = child ?? { uri: rootUri, source: rootSource }
+    const lines = sourceLines(file.source)
+    const line = ownStartLine(pos, lines)
+    // The end column counts codepoints, the range UTF-16 code units; without one, 199 stands for the whole line.
+    const end = pos.endColumn === undefined ? 199 : astColumnToCharacter(lines[line] ?? '', pos.endColumn)
+    return { uri: file.uri, range: { start: { line, character: 0 }, end: { line, character: end } } }
+  }
+
+  /** The exact span of a node an included file contributed, in that file. */
+  span(pos: SourcePosition): Location | null {
+    const file = this.fileOf(pos)
+    if (!file) return null
+    const lines = sourceLines(file.source)
+    const start = pos.startLine - 1
+    const end = pos.endLine - 1
+    return {
+      uri: file.uri,
+      range: {
+        start: { line: start, character: astColumnToCharacter(lines[start] ?? '', pos.startColumn ?? 1) },
+        end: { line: end, character: astColumnToCharacter(lines[end] ?? '', pos.endColumn ?? 1) },
+      },
+    }
+  }
+}
+
+const holdsIncludeByDoc = new WeakMap<Document, boolean>()
+
+function holdsInclude(doc: Document): boolean {
+  let found = holdsIncludeByDoc.get(doc)
+  if (found === undefined) {
+    found = false
+    walkNodes(doc, (node) => {
+      if (found) return false
+      if (node.type === 'include') found = true
+    })
+    holdsIncludeByDoc.set(doc, found)
+  }
+  return found
+}
+
+type Place = { file?: unknown, startOffset?: number, endOffset?: number } | undefined
+
+function placeKey(node: AstNode | undefined): string | null {
+  const pos = node?.pos as Place
+  if (pos?.startOffset === undefined || pos.endOffset === undefined || pos.file !== undefined) return null
+  return `${node!.type}\u0000${pos.startOffset}\u0000${pos.endOffset}`
+}
+
+// Keyed by place: a root node occurs once in the merged tree, a child's nodes carry a file and never match.
+function rootTwins(tree: Document): Map<string, AstNode> {
+  const twins = new Map<string, AstNode>()
+  walkNodes(tree, (node) => {
+    const key = placeKey(node)
+    if (key !== null && !twins.has(key)) twins.set(key, node)
+  })
+  return twins
+}

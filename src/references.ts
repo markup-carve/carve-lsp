@@ -3,10 +3,11 @@ import { type Document, type InlineNode, type Position as SourcePosition } from 
 import { ownStartLine } from './tree.js'
 import { astColumnToCharacter } from './position.js'
 import { smartPunctuationText } from './inline-text.js'
-import { captionTargetById, captionTargets, crossrefTargetById } from './captions.js'
-import { walkNodes } from './ast-walk.js'
-import { anchorHeadingId, crossrefScopeNodes, resolvedNode } from './crossref-scope.js'
-import { resolveIncludes, type IncludeOptions } from './includes.js'
+import { captionTargets } from './captions.js'
+import { walkNodes, type AstNode } from './ast-walk.js'
+import { crossrefScopeNodes, resolvedNode } from './crossref-scope.js'
+import { type CrossrefModel } from './crossref-model.js'
+import { type IncludeOptions } from './includes.js'
 import { contains, implicitKey, inVerbatim, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
 
 /**
@@ -31,7 +32,27 @@ export function referencesAt(
   context: ReferenceContext,
   includes?: IncludeOptions,
 ): Location[] | null {
+  return groupAt(uri, lookup(source, includes), position, context)
+}
+
+/**
+ * The references the open document answers, and whether a merge decided them: a merge that ran is the render's
+ * answer for a crossref, so no other file is matched by spelling. `usage` looks the cursor up as a usage only.
+ */
+export function documentReferences(
+  uri: string,
+  source: string,
+  position: Position,
+  context: ReferenceContext,
+  includes: IncludeOptions | undefined,
+  usage: boolean,
+): { locations: Location[] | null, merged: boolean } {
   const model = lookup(source, includes)
+  const locations = usage ? usageGroup(uri, model, position, context) : groupAt(uri, model, position, context)
+  return { locations, merged: model.crossref?.merged ?? false }
+}
+
+function groupAt(uri: string, model: Lookup, position: Position, context: ReferenceContext): Location[] | null {
   const lines = model.lines
   const line = lines[position.line] ?? ''
   if (inVerbatim(model, model.offsetAt(position))) {
@@ -88,7 +109,7 @@ function resolveHeadingGroup(
   const heading = model.sites.find((site) =>
     site.kind === 'heading' && site.declaration && site.node?.pos !== undefined && ownStartLine(site.node.pos, model.lines) === position.line)
   if (heading) {
-    const shown = model.doc ? resolvedNode(model.doc, heading.node!) : heading.node!
+    const shown = model.crossref?.resolved(heading.node!) ?? heading.node!
     const text = implicitKey(headingPlainText((shown.children ?? []) as InlineNode[]))
     return collectRefs(uri, model, heading.key, rootDeclaration(position.line, 'heading', text), context)
   }
@@ -96,24 +117,11 @@ function resolveHeadingGroup(
   return usageGroup(uri, model, position, context)
 }
 
-/** Cursor on `</#id>`, `[text](#id)` or a collapsed `[Heading][]`: the usages reaching the host this one reaches. */
-export function usageReferencesAt(
-  uri: string,
-  source: string,
-  position: Position,
-  context: ReferenceContext,
-  includes?: IncludeOptions,
-): Location[] | null {
-  return usageGroup(uri, lookup(source, includes), position, context)
-}
-
-/** The reference model, with the merged tree that decides targets when a resolver is configured. */
-type Lookup = ReferenceModel & { targets: Document | null }
+/** The reference model, whose crossref sites and targets come from the merged document when includes merged. */
+type Lookup = ReferenceModel
 
 function lookup(source: string, includes: IncludeOptions | undefined): Lookup {
-  const model = referenceModel(source)
-  const merged = includes?.resolver ? resolveIncludes(source, includes).expanded : undefined
-  return { ...model, targets: merged ?? model.doc }
+  return referenceModel(source, includes)
 }
 
 function usageGroup(uri: string, model: Lookup, position: Position, context: ReferenceContext): Location[] | null {
@@ -157,33 +165,30 @@ function resolveCaptionDeclarationGroup(
  * host's own opener), which the reference model recorded as its key range.
  */
 function captionIdDeclaredAt(model: ReferenceModel, position: Position): { id: string, line: number } | null {
-  if (!model.doc) return null
+  const crossref = model.crossref
+  if (!crossref) return null
   // An id under the cursor wins over a host that merely shares its line (a panel opening with a table).
   const written = siteAt(model, position, (site) => site.kind === 'caption' && site.declaration && site.keyRange !== null && contains(site.keyRange, position))
   // On another block's id (a list item's marker attributes, say) the line declares nothing.
   if (written) {
     const pos = written.node?.pos
-    return pos !== undefined && ownsId(model.doc, written.key, pos) ? { id: written.key, line: ownStartLine(pos, model.lines) } : null
+    return pos !== undefined && crossref.owns(written.key, written.node) ? { id: written.key, line: ownStartLine(pos, model.lines) } : null
   }
   const lineIndex = position.line
   // Keyed by host, so another block reusing the id declares nothing for this one.
   const declaredOn = new Map<object, number>()
   for (const site of model.sites) {
-    if (site.kind === 'caption' && site.declaration && site.keyRange && site.node?.pos) declaredOn.set(site.node.pos, site.keyRange.start.line)
+    const pos = site.kind === 'caption' && site.declaration && site.keyRange ? crossref.twin(site.node)?.pos : undefined
+    if (pos) declaredOn.set(pos, site.keyRange!.start.line)
   }
-  for (const target of captionTargets(model.doc)) {
-    // A host that lost its id to an earlier one reusing it declares nothing.
-    if (!target.pos || !ownsId(model.doc, target.id, target.pos)) continue
+  for (const target of captionTargets(crossref.targets)) {
+    // A host an include contributed declares nothing here; one that lost its id to an earlier host declares nothing.
+    if (!target.pos || (target.pos as { file?: string }).file !== undefined || !crossref.ownsPos(target.id, target.pos)) continue
     const hostLine = ownStartLine(target.pos, model.lines)
     const declares = lineIndex === hostLine || lineIndex === declaredOn.get(target.pos)
     if (declares && position.character >= spanColumn(model, target.pos, lineIndex)) return { id: target.id, line: hostLine }
   }
   return null
-}
-
-// A host owns its id when a fragment link or a crossref resolves to it: the first host, or the first numbered one.
-function ownsId(doc: Document, id: string, pos: object): boolean {
-  return captionTargetById(doc, id)?.pos === pos || crossrefTargetById(doc, id)?.pos === pos
 }
 
 // The id of the listing whose opener, or authored id line, is this line, when that listing is the id's crossref target.
@@ -192,8 +197,8 @@ function listingDeclaredAt(model: ReferenceModel, lineIndex: number): { id: stri
     candidate.kind === 'caption' && candidate.declaration && candidate.node?.type === 'code_block' && candidate.node.pos !== undefined &&
     (ownStartLine(candidate.node.pos, model.lines) === lineIndex || candidate.keyRange?.start.line === lineIndex))
   const pos = site?.node?.pos
-  if (!site || !pos || !model.doc) return null
-  return ownsId(model.doc, site.key, pos) ? { id: site.key, line: ownStartLine(pos, model.lines) } : null
+  if (!site || !pos || !model.crossref) return null
+  return model.crossref.owns(site.key, site.node) ? { id: site.key, line: ownStartLine(pos, model.lines) } : null
 }
 
 // Where the host's span starts on this line: an enclosing container's marker and attributes sit before it.
@@ -202,8 +207,11 @@ function spanColumn(model: ReferenceModel, pos: { startLine?: number; startColum
   return astColumnToCharacter(model.lines[lineIndex] ?? '', pos.startColumn)
 }
 
-/** `at` names the target across files: a target an include contributes has no line in this document (-1). */
-type Declaration = { line: number; at: string; kind: 'heading' | 'caption'; text?: string }
+/**
+ * `at` names the target across files: a target an include contributes has no line in this document (-1) and keeps
+ * its merged-tree position in `pos`.
+ */
+type Declaration = { line: number; at: string; kind: 'heading' | 'caption'; text?: string; pos?: SourcePosition }
 
 function rootDeclaration(line: number, kind: Declaration['kind'], text?: string): Declaration {
   return { line, at: `\u0000${line}`, kind, ...(text === undefined ? {} : { text }) }
@@ -212,7 +220,7 @@ function rootDeclaration(line: number, kind: Declaration['kind'], text?: string)
 function declarationAt(model: Lookup, pos: SourcePosition, kind: Declaration['kind'], text?: string): Declaration {
   const file = (pos as { file?: string }).file
   if (file === undefined) return rootDeclaration(ownStartLine(pos, model.lines), kind, text)
-  return { line: -1, at: `${file}\u0000${pos.startLine}`, kind, ...(text === undefined ? {} : { text }) }
+  return { line: -1, at: `${file}\u0000${pos.startLine}`, kind, pos, ...(text === undefined ? {} : { text }) }
 }
 
 /**
@@ -231,24 +239,12 @@ function findDeclarationById(
   targetId: string,
   xref = false,
 ): Declaration | null {
-  const doc = model.targets
-  if (!doc) return null
-  const heading = findHeading(doc, (candidate) => anchorHeadingId(doc, candidate) === targetId)
-  if (heading?.pos) return declarationAt(model, heading.pos, 'heading', implicitKey(headingPlainText(resolvedNode(doc, heading).children)))
+  const crossref = model.crossref
   // A crossref takes the first numbered host, a fragment link the first host.
-  const caption = xref ? crossrefTargetById(doc, targetId) : captionTargetById(doc, targetId)
-  if (caption?.pos) return declarationAt(model, caption.pos, 'caption')
-  return null
-}
-
-type Heading = import('./engine.js').Heading
-
-/** The first heading the engine anchors - list items and referenced footnote bodies included - that matches. */
-function findHeading(doc: Document, matches: (heading: Heading) => boolean): Heading | null {
-  for (const node of crossrefScopeNodes(doc)) {
-    if (node.type === 'heading' && matches(node as unknown as Heading)) return node as unknown as Heading
-  }
-  return null
+  const target = crossref?.target(targetId, xref)
+  if (!crossref || !target) return null
+  if (target.kind === 'caption') return declarationAt(model, target.pos, 'caption')
+  return declarationAt(model, target.pos, 'heading', implicitKey(headingPlainText(resolvedNode(crossref.targets, target.node).children)))
 }
 
 /**
@@ -275,6 +271,11 @@ function collectRefs(
   if (context.includeDeclaration && defLine >= 0) {
     locs.push(lineLocation(uri, defLine, 0, model.lines[defLine]?.length ?? 0))
   }
+  // A target an include contributed is declared in that file.
+  if (context.includeDeclaration && defLine < 0 && declaration.pos) {
+    const declared = model.crossref?.locate(uri, declaration.pos, model.text)
+    if (declared) locs.push(declared)
+  }
 
   // A crossref and a fragment link spelling the same id can reach different hosts: keep the usages that reach this one.
   const reaches = new Map<boolean, boolean>()
@@ -294,8 +295,32 @@ function collectRefs(
     if (site.implicit && (declaration.kind !== 'heading' || declaration.text !== implicitKey(site.label ?? ''))) continue
     locs.push({ uri, range: site.range })
   }
+  if (model.crossref?.merged) locs.push(...includedUsages(model.crossref, id, declaration, reachesHere))
 
   return dedup(locs)
+}
+
+/** The usages inside included files: the merged tree holds them with their file, and only what reaches the target counts. */
+function includedUsages(crossref: CrossrefModel, id: string, declaration: Declaration, reachesHere: (xref: boolean) => boolean): Location[] {
+  const locs: Location[] = []
+  walkNodes(crossref.targets, (node) => {
+    const pos = node.pos as SourcePosition | undefined
+    if (pos === undefined || (pos as { file?: string }).file === undefined || !usesId(crossref, node, id, declaration)) return
+    if (!reachesHere(node.type === 'xref')) return
+    const at = crossref.span(pos)
+    if (at) locs.push(at)
+  })
+  return locs
+}
+
+function usesId(crossref: CrossrefModel, node: AstNode, id: string, declaration: Declaration): boolean {
+  if (node.type === 'xref') return node.namespace === 'heading' && node.key === id
+  if (node.type !== 'link' && node.type !== 'image') return false
+  const href = resolvedNode(crossref.targets, node).href
+  if (href !== `#${id}`) return false
+  if (node.namespace !== 'link' || typeof node.key !== 'string') return true
+  // A collapsed reference reaches a heading only, and only one whose text it spells (PART 9R R1).
+  return declaration.kind === 'heading' && declaration.text === implicitKey(node.key)
 }
 
 // ---------------------------------------------------------------------------
@@ -462,8 +487,10 @@ function collectWikilinkRefs(
 
 function findHeadingLineByText(model: ReferenceModel, targetText: string): number | null {
   if (!model.doc) return null
-  const heading = findHeading(model.doc, (candidate) => headingPlainText(candidate.children) === targetText)
-  if (!heading || !heading.pos) return null
+  // A wikilink names a heading of this document only.
+  const heading = crossrefScopeNodes(model.doc).find((node) =>
+    node.type === 'heading' && headingPlainText((node.children ?? []) as InlineNode[]) === targetText)
+  if (!heading?.pos) return null
   return ownStartLine(heading.pos, model.lines)
 }
 

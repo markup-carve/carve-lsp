@@ -1,7 +1,8 @@
 import { type Position, type Range } from 'vscode-languageserver-types'
 import { parse, type Document } from './engine.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
-import { anchorHeadingId, inCrossrefScope, resolvedNode } from './crossref-scope.js'
+import { CrossrefModel } from './crossref-model.js'
+import { type IncludeOptions } from './includes.js'
 import { astColumnToCharacter, astOffsetToIndex } from './position.js'
 import { ownStartLine } from './tree.js'
 import { attributeTokens, lastId, openerAttributesStart, openerFence, type AttributeToken } from './attribute-tokens.js'
@@ -35,6 +36,8 @@ export interface ReferenceModel {
   text: string
   lines: string[]
   doc: Document | null
+  /** The tree crossrefs resolve in: the merged document when includes merged, else `doc`. */
+  crossref: CrossrefModel | null
   sites: ReferenceSite[]
   /** String index ranges of code, raw, math and comment content. */
   verbatim: Array<{ start: number; end: number }>
@@ -53,7 +56,8 @@ export function implicitKey(text: string): string {
   return normalizeLabel(text.normalize('NFC'))
 }
 
-export function referenceModel(source: string): ReferenceModel {
+/** With `includes`, crossref sites (ids, scope, collapsed targets) read the merged document the render uses. */
+export function referenceModel(source: string, includes?: IncludeOptions): ReferenceModel {
   const text = source.replace(/\r\n?/g, '\n')
   const lines = text.split('\n')
   const lineStarts = [0]
@@ -70,7 +74,7 @@ export function referenceModel(source: string): ReferenceModel {
   }
   const offsetAt = (position: Position): number =>
     Math.min(text.length, (lineStarts[position.line] ?? text.length) + position.character)
-  const model: ReferenceModel = { text, lines, doc: null, sites: [], verbatim: [], positionAt, offsetAt }
+  const model: ReferenceModel = { text, lines, doc: null, crossref: null, sites: [], verbatim: [], positionAt, offsetAt }
 
   let doc: Document
   try {
@@ -79,6 +83,8 @@ export function referenceModel(source: string): ReferenceModel {
     return model
   }
   model.doc = doc
+  const crossref = CrossrefModel.of(doc, text, includes)
+  model.crossref = crossref
   const index = (offset: number): number => astOffsetToIndex(text, offset)
   const range = (start: number, end: number): Range => ({ start: positionAt(start), end: positionAt(end) })
   const span = (node: AstNode): { start: number; end: number } | null => {
@@ -96,7 +102,7 @@ export function referenceModel(source: string): ReferenceModel {
   const visit = (node: AstNode, ancestors: readonly AstNode[]): boolean | void => {
     const at = span(node)
     // An unreferenced footnote renders nothing, so nothing in it declares an id.
-    const anchored = inCrossrefScope(doc, node)
+    const anchored = crossref.anchored(node)
     const attrId = anchored ? (node.attrs as { id?: string } | undefined)?.id : undefined
     // Among verbatim blocks only a code block renders its id (a fragment target, or a numbered listing).
     if (at && attrId && node.type !== 'heading' && (!VERBATIM.has(node.type!) || node.type === 'code_block') &&
@@ -115,7 +121,7 @@ export function referenceModel(source: string): ReferenceModel {
     if (!at) return
     switch (node.type) {
       case 'heading': {
-        const id = anchorHeadingId(doc, node as { attrs?: { id?: string }; generatedId?: string })
+        const id = crossref.headingId(node as { attrs?: { id?: string }; generatedId?: string })
         if (!id || !anchored) return
         const children = Array.isArray(node.children) ? node.children as AstNode[] : []
         const first = children.find((child) => child.pos?.startOffset !== undefined)
@@ -194,7 +200,7 @@ export function referenceModel(source: string): ReferenceModel {
           const written = text.slice(labelStart, labelStart + rawLabel.length) === rawLabel
           const keyRange = written ? range(labelStart, labelStart + rawLabel.length) : null
           // The heading a collapsed reference reaches is the one a render links: a snippet in a heading moves ids.
-          const resolvedHref = resolvedNode(doc, node).href
+          const resolvedHref = crossref.resolved(node).href
           const target = typeof resolvedHref === 'string' ? resolvedHref : ''
           if (!definedLabels.has(key) && collapsed && target.startsWith('#')) {
             sites.push({ kind: 'heading', key: target.slice(1), declaration: false, implicit: true, label: rawLabel, node, range: range(at.start, at.end), keyRange: null })

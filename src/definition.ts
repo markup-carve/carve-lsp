@@ -9,7 +9,7 @@ import { resolveIncludes, v2IncludeConfig, type IncludeOptions } from './include
 import { portableIncludePaths } from './include-paths.js'
 import { walkNodes } from './ast-walk.js'
 import { anchorHeadingId, crossrefScopeNodes, resolvedNode } from './crossref-scope.js'
-import { implicitKey, inVerbatim, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
+import { implicitKey, inVerbatim, referenceModel, siteAt, type ReferenceModel, type ReferenceSite } from './reference-sites.js'
 
 /**
  * Go-to-definition for Carve constructs:
@@ -30,34 +30,48 @@ export function definitionAt(
   position: Position,
   includes?: IncludeOptions,
 ): Location | null {
+  return definitionLookup(uri, source, position, includes).location
+}
+
+/**
+ * The definition, and whether it is final: a crossref resolved through a merge that ran is the render's answer, a
+ * miss included, so no other source (the workspace index) may answer it instead.
+ */
+export function definitionLookup(
+  uri: string,
+  source: string,
+  position: Position,
+  includes?: IncludeOptions,
+): { location: Location | null, final: boolean } {
   const included = includeDefinitionAt(source, position, includes)
-  if (included) return included
-  const model = referenceModel(source)
+  if (included) return { location: included, final: true }
+  const model = referenceModel(source, includes)
   const lines = model.lines
   const line = lines[position.line] ?? ''
-  if (inVerbatim(model, model.offsetAt(position))) return null
+  if (inVerbatim(model, model.offsetAt(position))) return { location: null, final: false }
 
   // 1. Citation [@key] - check before link-ref so `[@foo]` doesn't match as link-ref
   const citationTarget = resolveCitationAt(model, line, position)
-  if (citationTarget !== null) return locationAtLine(uri, citationTarget)
+  if (citationTarget !== null) return { location: locationAtLine(uri, citationTarget), final: true }
 
   // 2. Cross-reference </#id>, fragment link [text](#id), or a collapsed
   //    [Heading][] with no matching definition
   const crossref = siteAt(model, position, (site) => site.kind === 'heading' && !site.declaration)
   if (crossref) {
-    const xref = crossref.node?.type === 'xref'
-    // With a resolver the merged tree decides: an include can contribute the reference that numbers a root footnote first.
-    // A merge that ran answers misses as well as hits; the standalone document answers only when none ran.
-    if (!crossref.implicit) {
-      const merged = resolveCrossrefAcrossSeam(uri, source, crossref.key, includes, xref)
-      if (merged !== undefined) return merged
-    }
-    const local = crossref.implicit ? headingLocation(uri, source, model, crossref.key, crossref.label) : findHeadingById(uri, source, model, crossref.key, xref)
-    if (local) return local
-    // 2b. The same reference, satisfied by a heading an include contributed.
-    return crossref.implicit ? resolveCrossrefAcrossSeam(uri, source, crossref.key, includes, xref) ?? null : null
+    return { location: crossrefDefinition(uri, source, model, crossref), final: model.crossref?.merged ?? false }
   }
 
+  return { location: otherDefinition(uri, source, model, line, position, includes), final: false }
+}
+
+function otherDefinition(
+  uri: string,
+  source: string,
+  model: ReferenceModel,
+  line: string,
+  position: Position,
+  includes: IncludeOptions | undefined,
+): Location | null {
   // 3. Footnote reference [^name]
   const footnote = siteAt(model, position, (site) => site.kind === 'footnote')
   if (footnote) {
@@ -129,62 +143,27 @@ function findCitationDef(model: ReferenceModel, lines: string[], key: string): n
 // ---------------------------------------------------------------------------
 
 /**
- * A crossref resolved through the merged document: its target may sit in an
- * INCLUDE, or in the root at a place the includes' references decide.
- *
- * Resolved through the merged document rather than by searching each child's
- * own source, because the id the author writes is the id the MERGE produced: a
- * child heading whose explicit id the parent had already claimed is renamed
- * (§19 I5), and a child pulled in by `#section` contributes only part of
- * itself. Searching child sources would answer for the file on disk and miss
- * both.
- *
- * The location is the child's `watch` path, never its id. An id is whatever
- * the resolver chose, and a virtual-filesystem resolver can return one that
- * looks like a path and opens nothing.
+ * A crossref, fragment link or collapsed reference, resolved in the crossref model: the merged document when includes
+ * merged, so the id the author writes is the id the merge produced (a child heading whose id the parent claimed is
+ * renamed, §19 I5; a `#section` include contributes only part of its file), and the target may sit in an included file.
  */
-function resolveCrossrefAcrossSeam(
-  uri: string,
-  source: string,
-  targetId: string,
-  includes: IncludeOptions | undefined,
-  xref: boolean,
-): Location | null | undefined {
-  if (!includes?.resolver) return undefined
-
-  // One resolution pass: the merged tree and the child sources its positions point into come from the same reads.
-  // Resolved after the merge, so a heading carries the id the whole document
-  // gives it: a slug is generated against the merged content, and an explicit
-  // id the merge renamed is already renamed here.
-  const resolution = resolveIncludes(source, includes)
-  const merged = resolution.expanded
-  if (!merged) return undefined
-  // A crossref reaches a CAPTIONED HOST as well - a figure, a table, a
-  // composite figure or one of its panels (PART 9R R4) - and reaches it in the
-  // open document already. An include seam that resolved only headings would
-  // make the target model depend on which file the host sits in.
-  const pos =
-    findHeadingWithId(merged, targetId)?.pos ??
-    (xref ? crossrefTargetById(merged, targetId) : captionTargetById(merged, targetId))?.pos
-  if (!pos) return null
-  // A target in the root itself sits in the open document.
-  const child = pos.file === undefined ? { source, watch: undefined } : resolution.documents.find((document) => document.id === pos.file)
-  if (!child || (pos.file !== undefined && child.watch === undefined)) return null
-
-  const childLine = ownStartLine(pos, sourceLines(child.source))
-  return {
-    uri: child.watch === undefined ? uri : (includes.paths ?? portableIncludePaths).toUri(child.watch),
-    range: {
-      start: { line: childLine, character: 0 },
-      end: {
-        line: childLine,
-        character:
-          pos.endColumn === undefined
-            ? 199
-            : astColumnToCharacter(sourceLines(child.source)[childLine] ?? '', pos.endColumn),
-      },
-    },
+function crossrefDefinition(uri: string, source: string, model: ReferenceModel, site: ReferenceSite): Location | null {
+  const crossref = model.crossref
+  if (!crossref) return null
+  // A crossref reaches a CAPTIONED HOST as well - a figure, a table, a composite figure or one of its panels (PART 9R R4).
+  const target = crossref.target(site.key, site.node?.type === 'xref')
+  if (!target) return null
+  if (site.implicit) {
+    // A collapsed reference reaches a heading only, and only one whose text its label spells exactly.
+    if (target.kind !== 'heading') return null
+    if (implicitKey(headingPlainText(resolvedNode(crossref.targets, target.node).children)) !== implicitKey(site.label ?? '')) return null
   }
+  // A captioned host in the open document has no single definition line (its id sits above it, its caption below):
+  // the jump lands on the host's own first line.
+  if (target.kind === 'caption' && (target.pos as { file?: string }).file === undefined) {
+    return locationAtLine(uri, ownStartLine(target.pos, sourceLines(source)))
+  }
+  return crossref.locate(uri, target.pos, source)
 }
 
 /**
@@ -217,56 +196,6 @@ function snippetDefinition(uri: string, source: string, model: ReferenceModel, n
   }
 }
 
-function findHeadingById(uri: string, source: string, model: ReferenceModel, targetId: string, xref: boolean): Location | null {
-  const doc = model.doc
-  if (!doc) return null
-  const heading = headingLocation(uri, source, model, targetId)
-  if (!heading) {
-    // A crossref reaches a CAPTIONED HOST as well - a figure, a table, a
-    // composite figure or one of its panels (PART 9R R4). Only headings were
-    // searched here, so `</#fig>` jumped nowhere on a construct that predates
-    // composite figures entirely.
-    return findCaptionById(uri, source, doc, targetId, xref)
-  }
-  return heading
-}
-
-/** `text`, when given, is a collapsed reference's label, which must spell the heading's text exactly. */
-function headingLocation(uri: string, source: string, model: ReferenceModel, targetId: string, text?: string): Location | null {
-  const heading = model.doc ? findHeadingWithId(model.doc, targetId) : null
-  if (!heading?.pos) return null
-  if (text !== undefined && implicitKey(headingPlainText(resolvedNode(model.doc!, heading).children)) !== implicitKey(text)) return null
-  const line = ownStartLine(heading.pos, sourceLines(source))
-  return {
-    uri,
-    range: {
-      start: { line, character: 0 },
-      // The heading's end column counts codepoints; the range carries UTF-16
-      // code units. Without a column at all, 200 stands in for "the whole
-      // line", as it did before.
-      end: {
-        line,
-        character:
-          heading.pos.endColumn === undefined
-            ? 199
-            : astColumnToCharacter(sourceLines(source)[line] ?? '', heading.pos.endColumn),
-      },
-    },
-  }
-}
-
-/**
- * The host's own first line. A captioned host has no single "definition line"
- * the way a heading does - its id sits on a block-attribute line above it, its
- * caption below it - so the jump lands on the host itself, which is the line an
- * author is looking for.
- */
-function findCaptionById(uri: string, source: string, doc: Document, targetId: string, xref: boolean): Location | null {
-  const target = xref ? crossrefTargetById(doc, targetId) : captionTargetById(doc, targetId)
-  if (!target?.pos) return null
-  return locationAtLine(uri, ownStartLine(target.pos, sourceLines(source)))
-}
-
 type Heading = import('./engine.js').Heading
 
 /** The first heading the engine anchors - list items and referenced footnote bodies included - that matches. */
@@ -275,10 +204,6 @@ function findHeading(doc: Document, matches: (heading: Heading) => boolean): Hea
     if (node.type === 'heading' && matches(node as unknown as Heading)) return node as unknown as Heading
   }
   return null
-}
-
-function findHeadingWithId(doc: Document, targetId: string): Heading | null {
-  return findHeading(doc, (heading) => anchorHeadingId(doc, heading) === targetId)
 }
 
 // ---------------------------------------------------------------------------
