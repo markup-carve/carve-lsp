@@ -145,12 +145,13 @@ function captionIdDeclaredAt(model: ReferenceModel, position: Position): string 
   return null
 }
 
-// The id of the listing whose opener, or authored id line, is this line.
+// The id of the listing whose opener, or authored id line, is this line, when that listing is the id's crossref target.
 function listingDeclaredAt(model: ReferenceModel, lineIndex: number): string | null {
   const site = model.sites.find((candidate) =>
     candidate.kind === 'caption' && candidate.declaration && candidate.node?.type === 'code_block' && candidate.node.pos !== undefined &&
     (ownStartLine(candidate.node.pos, model.lines) === lineIndex || candidate.keyRange?.start.line === lineIndex))
-  return site?.key ?? null
+  if (!site || !model.doc) return null
+  return captionTargetById(model.doc, site.key)?.pos === site.node?.pos ? site.key : null
 }
 
 type Declaration = { line: number; kind: 'heading' | 'caption'; text?: string }

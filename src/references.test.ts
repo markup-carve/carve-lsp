@@ -242,3 +242,8 @@ test('an id under the cursor wins over the panel that shares its line', () => {
   const source = '{#g}\n::: figure\n{#q}\n> ```csv {table #l}\n> a,b\n> ```\n> ^ Table #: L\n^ (a) Q\n:::\n^ Figure #: G\n\nSee </#q> </#l>.\n'
   assert.deepEqual(referencesAt(URI, source, { line: 3, character: 17 }, noDecl)?.map((l) => l.range.start), [{ line: 11, character: 10 }])
 })
+
+test('an uncaptioned fence reusing a figure id answers nothing on its opener', () => {
+  const source = '```js {#x}\nx\n```\n\n{#x}\n![a](a.png)\n^ Figure #: A\n\nSee </#x>.\n'
+  assert.equal(referencesAt(URI, source, { line: 0, character: 8 }, withDecl), null)
+})
