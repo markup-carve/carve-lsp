@@ -122,8 +122,9 @@ function nearMissEdit(lines: string[], diagnostic: Diagnostic): { edit: TextEdit
   if (!match) return null
   const [, wrong, right] = match as unknown as [string, string, string]
   const candidates = nearMissCandidates(lines, diagnostic, wrong)
-  // Each candidate costs a lint of the document, so a block with more of them gets no fix.
-  if (candidates.length > MAX_NEAR_MISS_CANDIDATES) return null
+  // Each candidate costs a lint of the document, so a block with more of them gets no fix. The
+  // finding must also be the document's own, not one published for an included file or stale.
+  if (!candidates || candidates.length > MAX_NEAR_MISS_CANDIDATES || !findingStaysOnLine(lines.join('\n'), diagnostic)) return null
   const fixes = candidates.filter(({ line, character }) => {
     const edited = [...lines]
     edited[line] = edited[line]!.slice(0, character) + right + edited[line]!.slice(character + wrong.length)
@@ -143,14 +144,13 @@ const MAX_NEAR_MISS_LINES = 16
 
 // Whether the edited text still reports this finding on its line (the edit adds no line breaks).
 function findingStaysOnLine(text: string, diagnostic: Diagnostic): boolean {
-  const bytes = new TextEncoder().encode(text)
-  const lineOf = (offset: number) => {
-    let line = 0
-    for (let at = 0; at < offset && at < bytes.length; at++) if (bytes[at] === 10) line++
-    return line
-  }
+  const lines = text.split('\n')
+  const encoder = new TextEncoder()
+  let start = 0
+  for (let line = 0; line < diagnostic.range.start.line; line++) start += encoder.encode(lines[line] ?? '').length + 1
+  const end = start + encoder.encode(lines[diagnostic.range.start.line] ?? '').length
   return lint(text).some((finding) => finding.code === diagnostic.code && finding.message === diagnostic.message &&
-    finding.range !== undefined && lineOf(finding.range.startOffset) === diagnostic.range.start.line)
+    finding.range !== undefined && finding.range.startOffset >= start && finding.range.startOffset <= end)
 }
 
 // A line ending in a closing brace with an opening one before it, checked in linear time.
@@ -159,11 +159,13 @@ function bracesAtEnd(text: string): boolean {
   return end.endsWith('}') && end.includes('{')
 }
 
-// Every key spelled `wrong` on the block's own line and on the brace-ending lines above it.
-function nearMissCandidates(lines: string[], diagnostic: Diagnostic, wrong: string): Array<{ line: number; character: number }> {
+// Every key spelled `wrong` on the block's own line and on the brace-ending lines above it;
+// null when the run of such lines goes on past the scan limit, so a hit there could be missed.
+function nearMissCandidates(lines: string[], diagnostic: Diagnostic, wrong: string): Array<{ line: number; character: number }> | null {
   const hits: Array<{ line: number; character: number }> = []
   const first = diagnostic.range.start.line
-  for (let line = first; line >= Math.max(0, first - MAX_NEAR_MISS_LINES); line--) {
+  for (let line = first; line >= 0; line--) {
+    if (first - line > MAX_NEAR_MISS_LINES) return null
     const text = lines[line] ?? ''
     let from = 0
     if (line === first) {

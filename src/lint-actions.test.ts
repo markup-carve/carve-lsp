@@ -159,6 +159,8 @@ test('replaces a near-miss consumed key in a fence opener\'s attribute block', (
   assert.equal(findings.length, 2)
   assert.deepEqual(findings.map((finding) => lintCodeActions('file:///a.crv', twoFences, [finding])[0]?.edit?.changes?.['file:///a.crv']?.[0]?.range.start.line),
     findings.map((finding) => finding.range.start.line))
+  // A run of attribute and comment lines longer than the scan may hide a second key.
+  assert.equal(applyFirst('{tabel}\n' + '%% c\n'.repeat(16) + '```csv {tabel}\na,b\n```\n', 'Change "tabel"', {}), undefined)
   // The same word above and on the opener: no single place to change.
   assert.equal(applyFirst('{tabel}\n```csv {tabel}\na,b\n```\n', 'Change "tabel"', {}), undefined)
 })
