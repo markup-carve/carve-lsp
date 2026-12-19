@@ -101,12 +101,9 @@ function skipComment(line: string, open: number): number {
  * a bracketed label are skipped, so braces inside them are no attributes.
  */
 export function openerAttributesStart(line: string, column: number): number {
-  // 0.2 has no tilde fence. `column` comes from the span's first line, which may be an
-  // attribute line indented differently, so the opener is also looked for after the quote prefix.
-  const fence = /^[ \t]*(?:`{3,}|:{3,})/.exec(line.slice(column))
-  const quoted = fence ? null : /^(?:[ \t]*>)*[ \t]*(?:`{3,}|:{3,})/.exec(line)
-  if ((!fence && !quoted) || !/\}\s*$/.test(line)) return -1
-  let at = fence ? column + fence[0].length : quoted![0].length
+  const opener = openerFence(line, column)
+  if (!opener || !/\}\s*$/.test(line)) return -1
+  let at = opener.start + opener.fence.length
   while (at < line.length) {
     const char = line[at]!
     if (char === '"' || char === "'") { at = quotedEnd(line, at); continue }
@@ -116,6 +113,19 @@ export function openerAttributesStart(line: string, column: number): number {
     at += 1
   }
   return -1
+}
+
+/**
+ * The fence run of a code fence or colon fence opener on `line` and where it
+ * starts. 0.2 has no tilde fence. `column` comes from the span's first line,
+ * which may be an attribute line indented differently, so the opener is also
+ * looked for after the quote prefix.
+ */
+export function openerFence(line: string, column: number): { fence: string; start: number } | null {
+  const at = /^([ \t]*)(`{3,}|:{3,})/.exec(line.slice(column))
+  if (at) return { fence: at[2]!, start: column + at[1]!.length }
+  const quoted = /^((?:[ \t]*>)*[ \t]*)(`{3,}|:{3,})/.exec(line)
+  return quoted ? { fence: quoted[2]!, start: quoted[1]!.length } : null
 }
 
 // Opener attributes are one run of glued blocks that ends the line; anything else is no attribute.

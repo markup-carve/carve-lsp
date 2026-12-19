@@ -139,6 +139,8 @@ test('replaces a near-miss consumed key in a fence opener\'s attribute block', (
   // The key across a comment line, not the same word inside the opener's quoted title.
   assert.equal(applyFirst("{tabel}\n%% c\n```csv {title='a tabel b'}\na,b\n```\n", 'Change "tabel"', {}),
     "{table}\n%% c\n```csv {title='a tabel b'}\na,b\n```\n")
+  // The same word on the list marker line and on the opener: no single place to change.
+  assert.equal(applyFirst('- {tabel}\n  ```csv {tabel}\n  a,b\n  ```\n', 'Change "tabel"', {}), undefined)
   // The same word above and on the opener: no single place to change.
   assert.equal(applyFirst('{tabel}\n```csv {tabel}\na,b\n```\n', 'Change "tabel"', {}), undefined)
 })

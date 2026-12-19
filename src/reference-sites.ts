@@ -3,7 +3,7 @@ import { parse, type Document } from './engine.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { astColumnToCharacter, astOffsetToIndex } from './position.js'
 import { headingId, ownStartLine } from './tree.js'
-import { attributeTokens, lastId, openerAttributesStart, type AttributeToken } from './attribute-tokens.js'
+import { attributeTokens, lastId, openerAttributesStart, openerFence, type AttributeToken } from './attribute-tokens.js'
 
 export type SiteKind = 'heading' | 'caption' | 'footnote' | 'linkref' | 'snippet'
 
@@ -262,7 +262,8 @@ function authoredId(lines: string[], spanStart: number, blockLine: number, id: s
   // A fence or div opener's trailing attribute block overrides the lines above it.
   const from = column === undefined ? -1 : openerAttributesStart(lines[blockLine] ?? '', column)
   const own = from === -1 ? undefined : lastId(attributeTokens(lines[blockLine]!, from))
-  if (own) return own.value === id ? idRange(blockLine, own) : null
+  // The parser decides whether the opener's run is valid; a run it rejects leaves the id to the lines above.
+  if (own && openerId(lines[blockLine]!, column!) === own.value) return own.value === id ? idRange(blockLine, own) : null
   for (let line = blockLine - 1; line >= spanStart; line -= 1) {
     const text = lines[line]!
     if (COMMENT_LINE.test(text)) continue
@@ -271,6 +272,14 @@ function authoredId(lines: string[], spanStart: number, blockLine: number, id: s
     if (found) return found.value === id ? idRange(line, found) : null
   }
   return null
+}
+
+// The id the parser reads from an opener line alone, closed right below it.
+function openerId(line: string, column: number): string | undefined {
+  const opener = openerFence(line, column)
+  if (!opener) return undefined
+  const [block] = parse(`${line.slice(opener.start)}\n${opener.fence}\n`).children as AstNode[]
+  return (block?.attrs as { id?: string } | undefined)?.id
 }
 
 const COMMENT_LINE = /^\s*(?:>\s*)*%%/

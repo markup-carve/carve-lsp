@@ -108,6 +108,8 @@ test('the declared id is the one the attribute block sets, quoted text aside', (
   assert.deepEqual(declared('{.x}\n  ```js {#fig}\n  x\n  ```\n^ Listing #: L\n'), [{ line: 1, character: 10 }])
   assert.deepEqual(declared('  {.foo}\n::: figure {#fig}\n![a](a.png)\n:::\n^ Figure #: g\n'), [{ line: 1, character: 13 }])
   // Blocks that are not one glued run ending the opener are no attributes.
+  assert.deepEqual(declared('{#fig}\n::: note extra {#fig}\nbody\n:::\n'), [{ line: 0, character: 2 }])
+  assert.deepEqual(declared('{#fig}\n::: note {#fig}{_x}\nbody\n:::\n'), [{ line: 0, character: 2 }])
   assert.deepEqual(declared('{#fig}\n::: note {#b} {.x}\nabc\n:::\n'), [{ line: 0, character: 2 }])
   assert.deepEqual(declared('  {#fig}\n::: note {#inner}{}\nbody\n:::\n'), [{ line: 0, character: 4 }])
   assert.deepEqual(declared('{#fig}\n::: note {#inner}{title="oops}\nbody\n:::\n'), [{ line: 0, character: 2 }])

@@ -120,7 +120,8 @@ function nearMissEdit(lines: string[], diagnostic: Diagnostic): { edit: TextEdit
   for (let line = diagnostic.range.start.line; line >= 0; line--) {
     const text = lines[line] ?? ''
     let from = 0
-    if (!/^\s*(?:>\s*)*\{.*\}\s*$/.test(text)) {
+    // An attribute line, also after a quote or list marker that opens the block's container.
+    if (!/^\s*(?:(?:>|[-*+]|\d+[.)])\s*)*\{.*\}\s*$/.test(text)) {
       if (line < diagnostic.range.start.line) {
         if (/^\s*(?:>\s*)*%%/.test(text)) continue
         break
