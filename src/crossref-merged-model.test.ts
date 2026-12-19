@@ -492,3 +492,18 @@ test('a declaration around a literal collapsed reference does not take it over',
   const index = indexOf({ [ROOT]: source })
   assert.equal(definitionRequest(index, ROOT, source, on(source, '[Missing][]', 2), includes), null)
 })
+
+test('a multiline full reference label keeps its whole range', async () => {
+  const { referenceModel } = await import('./reference-sites.js')
+  const source = '[A B]: https://example.com\n\nSee [x][A\nB].\n'
+  const usage = referenceModel(source).sites.find((site) => site.kind === 'linkref' && !site.declaration)
+  const range = usage?.keyRange
+  assert.deepEqual(range && [range.start.line, range.start.character, range.end.line, range.end.character], [2, 8, 3, 1])
+})
+
+test('a footnotes directive that places notes anchors nothing', () => {
+  const includes = includesOf({ '/book/child.crv': 'Child.\n' })
+  const source = '{{ child.crv }}\n\nText[^n].\n\n::: footnotes {#p}\n:::\n\n[^n]: note\n\nSee [go](#p).\n'
+  assert.doesNotMatch(rendered(source, includes), /id="p"/)
+  assert.equal(definitionRequest(indexOf({ [ROOT]: source }), ROOT, source, on(source, '[go](#p)', 6), includes), null)
+})

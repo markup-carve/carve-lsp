@@ -160,7 +160,11 @@ export class CrossrefModel {
       if ((node.attrs as { id?: string } | undefined)?.id !== undefined && declaresBlockId(node, ancestors)) eligible.add(node)
     })
     const blocks = new Map<string, AstNode>()
-    for (const node of crossrefScopeNodes(this.targets)) {
+    const scope = crossrefScopeNodes(this.targets)
+    // A `::: footnotes` directive is where rendered notes go, and its attributes go with it; with no note it is a div.
+    const notesRender = scope.some((node) => node.type === 'footnote_ref' || node.type === 'inline_footnote')
+    for (const node of scope) {
+      if (notesRender && node.type === 'directive' && node.kind === 'footnotes') continue
       const id = (node.attrs as { id?: string } | undefined)?.id
       // A code include that produced no code block anchors nothing.
       const failed = node.type === 'include' && !Array.isArray(node.children)

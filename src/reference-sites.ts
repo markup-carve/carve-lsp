@@ -260,11 +260,11 @@ function labelSpan(raw: string, form: unknown, textEnd: number | undefined): { s
   return end > start && end < raw.length ? { start, end } : null
 }
 
-// The index of the `]` closing a label that starts at `from`, skipping backslash escapes.
+// The index of the `]` closing a label that starts at `from`, skipping backslash escapes; a label may span lines.
 function closingBracket(text: string, from: number): number {
   for (let at = from; at < text.length; at++) {
     if (text[at] === '\\') at++
-    else if (text[at] === ']' || text[at] === '\n') return at
+    else if (text[at] === ']') return at
   }
   return text.length
 }
