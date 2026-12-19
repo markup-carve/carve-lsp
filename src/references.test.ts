@@ -207,3 +207,43 @@ test('the line above a figure whose id sits on its opener declares nothing', () 
   assert.equal(referencesAt(URI, source, { line: 0, character: 2 }, withDecl), null)
   assert.equal(referencesAt(URI, source, { line: 1, character: 2 }, withDecl)?.length, 2)
 })
+
+test('a numbered listing\'s references are found from its opener and from a usage', () => {
+  const source = '```js {#one}\nx\n```\n^ Listing #: L\n\nSee </#one>.\n'
+  for (const position of [{ line: 0, character: 8 }, { line: 5, character: 7 }]) {
+    const locs = referencesAt(URI, source, position, withDecl)
+    assert.deepEqual(locs?.map((l) => l.range.start.line), [0, 5])
+    assert.ok(locs![0]!.range.start.character <= 8 && locs![0]!.range.end.character >= 11)
+    assert.ok(locs![1]!.range.start.character <= 7 && locs![1]!.range.end.character >= 10)
+  }
+})
+
+test('a line inside a listing\'s code declares nothing', () => {
+  const source = '```js {#one}\nx\n```\n^ Listing #: L\n\nSee </#one>.\n'
+  assert.equal(referencesAt(URI, source, { line: 1, character: 0 }, withDecl), null)
+})
+
+test('inline code on a captioned host\'s line answers nothing', () => {
+  const source = '{#t}\n| `abc` |\n^ Table #: T\n\nSee </#t>.\n'
+  assert.equal(referencesAt(URI, source, { line: 1, character: 4 }, withDecl), null)
+})
+
+test('a listing\'s id on the attribute line above it finds its references', () => {
+  const source = '{#one}\n```js\nx\n```\n^ Listing #: L\n\nSee </#one>.\n'
+  assert.deepEqual(referencesAt(URI, source, { line: 0, character: 2 }, withDecl)?.map((l) => l.range.start.line), [1, 6])
+})
+
+test('a listing that opens a captioned quote answers for itself, not the quote', () => {
+  const source = '{#g}\n::: figure\n{#q}\n> ```js {#l}\n> x\n> ```\n> ^ Listing #: L\n^ (a) Q\n:::\n^ Figure #: G\n\nSee </#q> </#l>.\n'
+  assert.deepEqual(referencesAt(URI, source, { line: 3, character: 10 }, noDecl)?.map((l) => l.range.start), [{ line: 11, character: 10 }])
+})
+
+test('an id under the cursor wins over the panel that shares its line', () => {
+  const source = '{#g}\n::: figure\n{#q}\n> ```csv {table #l}\n> a,b\n> ```\n> ^ Table #: L\n^ (a) Q\n:::\n^ Figure #: G\n\nSee </#q> </#l>.\n'
+  assert.deepEqual(referencesAt(URI, source, { line: 3, character: 17 }, noDecl)?.map((l) => l.range.start), [{ line: 11, character: 10 }])
+})
+
+test('an uncaptioned fence reusing a figure id answers nothing on its opener', () => {
+  const source = '```js {#x}\nx\n```\n\n{#x}\n![a](a.png)\n^ Figure #: A\n\nSee </#x>.\n'
+  assert.equal(referencesAt(URI, source, { line: 0, character: 8 }, withDecl), null)
+})

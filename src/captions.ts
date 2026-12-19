@@ -16,7 +16,7 @@ import { captionInlines, isFigure } from './tree.js'
  * naming a captioned figure - a construct that predates composite figures -
  * offered no completion, jumped nowhere and hovered as if the `#` inside it
  * opened a section. This is the other half of the crossref target set (PART 9R
- * R4): `figure`, `table`, `figure_group`, and a group's PANELS.
+ * R4): `figure`, `table`, `figure_group`, a group's PANELS, and a listing (a `code_block`).
  *
  * WHERE THE NUMBER COMES FROM. Not from here. A numbered caption carries a
  * `caption_number` node whose `n` the engine already resolved, so the text is
@@ -35,7 +35,7 @@ export interface CaptionTarget {
   /** The authored id, as written. */
   id: string
   /** What the host is, for a completion label and a hover heading. */
-  kind: 'figure' | 'table' | 'composite figure' | 'panel'
+  kind: 'figure' | 'table' | 'composite figure' | 'panel' | 'listing'
   /**
    * The text a `</#id>` resolves to - "Figure 2", "Figure 2a", "Table 1" - or
    * null when the host drew no number. §4c: an unnumbered group's panels are
@@ -89,6 +89,10 @@ function collectTargets(doc: Document): CaptionTarget[] {
       pushTarget(targets, block, 'figure', captionRefText(captionInlines((block as { caption?: CaptionNode }).caption)))
     } else if (block.type === 'table') {
       pushTarget(targets, block, 'table', captionRefText(captionInlines(block.caption)))
+    } else if (block.type === 'code_block') {
+      // Only a numbered listing: an unnumbered one would shadow a numbered host that reuses its id.
+      const text = captionRefText(captionInlines(block.caption))
+      if (text !== null) pushTarget(targets, block, 'listing', text)
     }
   })
   return targets
@@ -111,7 +115,7 @@ export function panelLetter(index: number): string {
 }
 
 /**
- * A group's panels are its DIRECT `figure` and `table` children, in source
+ * A group's panels are its DIRECT tables and captioned children, in source
  * order (§4c). Everything else in the body is plain group content: it can still
  * hold crossref targets of its own, but it draws no letter and does not shift
  * the letters of the panels around it.
@@ -124,9 +128,10 @@ function collectPanels(
 ): void {
   let panelIndex = 0
   for (const child of group.children) {
-    if (!isFigure(child) && child.type !== 'table') continue
+    if (!isPanel(child)) continue
     panels.add(child)
-    pushTarget(
+    // An include draws its letter but carries no anchor: the engine drops its attributes.
+    if (child.type !== 'include') pushTarget(
       targets,
       child,
       'panel',
@@ -134,6 +139,12 @@ function collectPanels(
     )
     panelIndex++
   }
+}
+
+/** A group's panel: a table, or any other block with a caption (a nested group is neither). Shared with the outline. */
+export function isPanel(node: BlockNode): boolean {
+  if (node.type === 'figure_group') return false
+  return node.type === 'table' || (node as { caption?: CaptionNode }).caption !== undefined
 }
 
 function pushTarget(
@@ -160,22 +171,61 @@ function captionRefText(caption: readonly InlineNode[] | undefined): string | nu
     if (node.type === 'caption_number') {
       const n = (node as { n?: number }).n
       if (typeof n !== 'number') return null
-      return `${out}${n}`.trim()
+      // The engine trims spaces, tabs and line feeds off the label, then writes one space before the number.
+      const label = trimLabelEnd(out)
+      return label === '' ? String(n) : `${label} ${n}`
     }
     out += plainText([node])
   }
   return null
 }
 
-function plainText(nodes: readonly InlineNode[]): string {
+// Spaces, tabs and line feeds only, scanned backward: a regex anchored at `$` retries every whitespace run.
+function trimLabelEnd(text: string): string {
+  let end = text.length
+  while (end > 0 && (text[end - 1] === ' ' || text[end - 1] === '\t' || text[end - 1] === '\n')) end -= 1
+  return text.slice(0, end)
+}
+
+// Inlines the engine leaves out of a caption label.
+const SILENT = new Set(['footnote_ref', 'inline_footnote', 'xref', 'raw_inline', 'critic_comment', 'comment', 'citation_group'])
+
+interface LabelInline {
+  type: string
+  value?: string
+  key?: string
+  target?: string
+  name?: string
+  text?: string
+  href?: string
+  alt?: string
+  children?: unknown
+  pairs?: ReadonlyArray<{ base: InlineNode[], annotation: InlineNode[] }>
+}
+
+// The label text the engine's caption key reads (its `captionLabelText`), node by node.
+// Below an inline extension the engine reads plain text, where a symbol is silent.
+function plainText(nodes: readonly InlineNode[], symbols = true): string {
   let out = ''
-  for (const node of nodes) {
-    if (node.type === 'text') out += node.value
-    else if ('children' in node && Array.isArray(node.children)) {
-      out += plainText(node.children as InlineNode[])
-    } else if (node.type === 'code') out += node.value
-    else if (node.type === 'literal_inline') out += node.value
-    else out += smartPunctuationText(node)
-  }
+  for (const node of nodes) out += labelText(node as unknown as LabelInline, symbols)
   return out
+}
+
+function labelText(node: LabelInline, symbols: boolean): string {
+  switch (node.type) {
+    case 'text': case 'code': case 'math': case 'literal_inline': return node.value ?? ''
+    case 'non_breaking_space': return '\u00a0'
+    case 'soft_break': case 'hard_break': return ' '
+    case 'smart_punctuation': return smartPunctuationText(node)
+    case 'abbreviation': return node.key ?? ''
+    case 'mention': return `@${node.target ?? ''}`
+    case 'tag': return `#${node.name ?? ''}`
+    case 'symbol': return symbols ? `:${node.name ?? ''}:` : ''
+    case 'autolink': return node.text ?? node.href ?? ''
+    case 'image': return node.alt ?? ''
+    case 'ruby': return (node.pairs ?? []).map((pair) => `${plainText(pair.base, false)}(${plainText(pair.annotation, false)})`).join('')
+    case 'inline_extension': return node.name === 'index' ? '' : plainText(node.children as InlineNode[], false)
+  }
+  if (SILENT.has(node.type) || !Array.isArray(node.children)) return ''
+  return plainText(node.children as InlineNode[], symbols)
 }

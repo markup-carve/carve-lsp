@@ -348,3 +348,63 @@ test('a duplicated caption id names its first host, from one index per tree', ()
   const hover = hoverAt(source, { line: 8, character: 7 })
   assert.match(String((hover?.contents as { value?: string })?.value), /Figure 1/)
 })
+
+test('a captioned listing in a group is a panel and takes a letter', () => {
+  const source = '{#g}\n::: figure\n{#one}\n```js\nx\n```\n^ (a) L\n\n```js\ny\n```\n\n{#two}\n![b](b.png)\n^ (b) B\n:::\n^ Figure #: G\n\nSee </#'
+  const items = completionAt(source, { line: 18, character: 7 })
+  assert.deepEqual(items.map((item) => [item.label, item.detail]), [
+    ['g', 'Figure 1 (composite figure)'], ['one', 'Figure 1a (panel)'], ['two', 'Figure 1b (panel)'],
+  ])
+})
+
+test('crossref text has one space before the number, as the engine renders it', () => {
+  const source = '{#one}\n```js\nx\n```\n^ Listing#: L\n\n{#f}\n![b](b.png)\n^ Fig.  #: B\n\nSee </#'
+  const items = completionAt(source, { line: 10, character: 7 })
+  assert.deepEqual(items.map((item) => [item.label, item.detail]), [['one', 'Listing 1 (listing)'], ['f', 'Fig. 1 (figure)']])
+})
+
+test('an uncaptioned image in a group is no panel, so a listing after it takes letter a', () => {
+  const source = '{#g}\n::: figure\n![a](a.png)\n\n{#one}\n```js\nx\n```\n^ (a) L\n\n{#t}\n|x|\n:::\n^ Figure #: G\n\nSee </#'
+  const items = completionAt(source, { line: 15, character: 7 })
+  assert.deepEqual(items.map((item) => [item.label, item.detail]), [
+    ['g', 'Figure 1 (composite figure)'], ['one', 'Figure 1a (panel)'], ['t', 'Figure 1b (panel)'],
+  ])
+  const group = analyzeCarve(source).symbols.find((symbol) => symbol.detail?.endsWith('panels'))
+  assert.equal(group?.detail, '2 panels')
+  assert.deepEqual(group?.children?.map((child) => child.name), ['(a) L', 'Panel b'])
+})
+
+test('a crossref label keeps a no-break space the engine keeps', () => {
+  const source = '{#f}\n![b](b.png)\n^ Fig.\u00a0 #: B\n\nSee </#'
+  assert.deepEqual(completionAt(source, { line: 4, character: 7 }).map((item) => item.detail), ['Fig.\u00a0 1 (figure)'])
+})
+
+test('an include in a group draws a letter but is no crossref target', () => {
+  const source = '{#g}\n::: figure\n{#one}\n{{ demo.js @code }}\n^ (a) D\n\n{#two}\n![b](b.png)\n^ (b) B\n:::\n^ Figure #: G\n\nSee </#'
+  assert.deepEqual(completionAt(source, { line: 12, character: 7 }).map((item) => [item.label, item.detail]), [
+    ['g', 'Figure 1 (composite figure)'], ['two', 'Figure 1b (panel)'],
+  ])
+})
+
+test('a crossref label keeps an escaped space and a long space run stays linear', () => {
+  const listing = '{#one}\n```js\nx\n```\n^ My\\ Listing #: L\n\nSee </#'
+  assert.deepEqual(completionAt(listing, { line: 6, character: 7 }).map((item) => item.detail), ['My\u00a0Listing 1 (listing)'])
+  const started = performance.now()
+  captionTargets(parse(`{#f}\n![b](b.png)\n^ Figure${' '.repeat(40_000)}X #: L\n`))
+  assert.ok(performance.now() - started < 1000)
+})
+
+test('a crossref label reads inlines as the engine does', () => {
+  const label = (caption: string): string | null | undefined =>
+    captionTargets(parse('{#one}\n```js\nx\n```\n^ ' + caption + ' #: L\n\n[^n]: note\n')).find((target) => target.id === 'one')?.text
+  assert.equal(label('Listing @demo'), 'Listing @demo 1')
+  assert.equal(label('Listing ^[note]'), 'Listing 1')
+  assert.equal(label('Listing [^n]'), 'Listing 1')
+  assert.equal(label('Listing #tag'), 'Listing #tag 1')
+  assert.equal(label('Listing :term[:foo:]'), 'Listing 1')
+})
+
+test('an unnumbered listing does not shadow a numbered host with the same id', () => {
+  const source = '{#x}\n```js\nx\n```\n\n{#x}\n![a](a.png)\n^ Figure #: A\n\nSee </#x>.\n'
+  assert.equal(captionTargetById(parse(source), 'x')?.text, 'Figure 1')
+})

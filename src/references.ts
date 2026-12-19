@@ -4,7 +4,7 @@ import { headingId, ownStartLine } from './tree.js'
 import { smartPunctuationText } from './inline-text.js'
 import { captionTargetById, captionTargets } from './captions.js'
 import { walkNodes } from './ast-walk.js'
-import { implicitKey, inVerbatim, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
+import { contains, implicitKey, inVerbatim, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
 
 /**
  * Find-references for Carve constructs (same-document scope).
@@ -30,7 +30,13 @@ export function referencesAt(
   const model = referenceModel(source)
   const lines = model.lines
   const line = lines[position.line] ?? ''
-  if (inVerbatim(model, model.offsetAt(position))) return null
+  if (inVerbatim(model, model.offsetAt(position))) {
+    // A listing's id declares inside its verbatim span; other verbatim text answers nothing.
+    const listing = listingDeclaredAt(model, position.line)
+    if (listing === null) return null
+    const declaration = findDeclarationById(model, listing)
+    return declaration === null ? [] : collectRefs(uri, model, listing, declaration, context)
+  }
 
   // Detect what construct the cursor sits on, then gather all locations.
 
@@ -109,7 +115,7 @@ function resolveCaptionDeclarationGroup(
   position: Position,
   context: ReferenceContext,
 ): Location[] | null {
-  const declared = captionIdDeclaredAt(model, position.line)
+  const declared = captionIdDeclaredAt(model, position)
   if (declared === null) return null
   const declaration = findDeclarationById(model, declared)
   if (declaration === null) return []
@@ -121,8 +127,12 @@ function resolveCaptionDeclarationGroup(
  * the authored id is written on (an attribute line above, or since 0.2.3 the
  * host's own opener), which the reference model recorded as its key range.
  */
-function captionIdDeclaredAt(model: ReferenceModel, lineIndex: number): string | null {
+function captionIdDeclaredAt(model: ReferenceModel, position: Position): string | null {
   if (!model.doc) return null
+  // An id under the cursor wins over a host that merely shares its line (a panel opening with a table).
+  const written = siteAt(model, position, (site) => site.kind === 'caption' && site.declaration && site.keyRange !== null && contains(site.keyRange, position))
+  if (written) return written.key
+  const lineIndex = position.line
   const declaredOn = new Map<string, number>()
   for (const site of model.sites) {
     if (site.kind === 'caption' && site.declaration && site.keyRange) declaredOn.set(site.key, site.keyRange.start.line)
@@ -133,6 +143,15 @@ function captionIdDeclaredAt(model: ReferenceModel, lineIndex: number): string |
     if (lineIndex === hostLine || lineIndex === declaredOn.get(target.id)) return target.id
   }
   return null
+}
+
+// The id of the listing whose opener, or authored id line, is this line, when that listing is the id's crossref target.
+function listingDeclaredAt(model: ReferenceModel, lineIndex: number): string | null {
+  const site = model.sites.find((candidate) =>
+    candidate.kind === 'caption' && candidate.declaration && candidate.node?.type === 'code_block' && candidate.node.pos !== undefined &&
+    (ownStartLine(candidate.node.pos, model.lines) === lineIndex || candidate.keyRange?.start.line === lineIndex))
+  if (!site || !model.doc) return null
+  return captionTargetById(model.doc, site.key)?.pos === site.node?.pos ? site.key : null
 }
 
 type Declaration = { line: number; kind: 'heading' | 'caption'; text?: string }
