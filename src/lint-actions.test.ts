@@ -153,6 +153,12 @@ test('replaces a near-miss consumed key in a fence opener\'s attribute block', (
   // Attachment follows the parser: another indent in the same quote, a quoted brace before the key.
   assert.equal(applyFirst('>  {tabel}\n> ```csv\n> a,b\n> ```\n', 'Change "tabel"', {}), '>  {table}\n> ```csv\n> a,b\n> ```\n')
   assert.equal(applyFirst('> {x="{tabel}" tabel}\n> ```csv\n> a,b\n> ```\n', 'Change "tabel"', {}), '> {x="{tabel}" table}\n> ```csv\n> a,b\n> ```\n')
+  // Two fences with the same typo: each finding gets the edit on its own opener.
+  const twoFences = '> ```csv {tabel}\n\n```csv {tabel}\na,b\n```\n'
+  const findings = analyzeCarve(twoFences).diagnostics.filter((d) => d.code === 'consumed-key-near-miss')
+  assert.equal(findings.length, 2)
+  assert.deepEqual(findings.map((finding) => lintCodeActions('file:///a.crv', twoFences, [finding])[0]?.edit?.changes?.['file:///a.crv']?.[0]?.range.start.line),
+    findings.map((finding) => finding.range.start.line))
   // The same word above and on the opener: no single place to change.
   assert.equal(applyFirst('{tabel}\n```csv {tabel}\na,b\n```\n', 'Change "tabel"', {}), undefined)
 })

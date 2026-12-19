@@ -102,7 +102,7 @@ function skipComment(line: string, open: number): number {
  */
 export function openerAttributesStart(line: string, column: number): number {
   const opener = openerFence(line, column)
-  if (!opener || !/\}\s*$/.test(line)) return -1
+  if (!opener || !line.trimEnd().endsWith('}')) return -1
   let at = opener.start + opener.fence.length
   while (at < line.length) {
     const char = line[at]!
