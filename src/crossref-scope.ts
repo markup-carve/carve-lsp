@@ -74,7 +74,7 @@ function collectScope(doc: Document): Scope {
     return { nodes: own.nodes, resolved: new Map(), notes: own.notes }
   }
   const twins = twinsOf(view, doc as unknown as AstNode)
-  const walk = new ScopeWalk(view, complete)
+  const walk = new ScopeWalk(view, complete, doc as unknown as AstNode)
   const nodes: AstNode[] = []
   const resolved = new Map<AstNode, AstNode>()
   for (const copy of walk.nodes) {
@@ -168,6 +168,15 @@ class NoteScope {
   }
 }
 
+function usesSnippetOutsideCaption(doc: AstNode): boolean {
+  let found = false
+  forEachNode(doc, (node) => {
+    if (found || node.type === 'caption') return false
+    if (node.type === 'snippet_use' || (node.origin as { kind?: unknown } | undefined)?.kind === 'snippet') found = true
+  })
+  return found
+}
+
 type Item = { value: unknown, scope: NoteScope, caption?: boolean }
 
 // Leaves of the snippet registry walk (carve-js `HOLDS_NO_INCLUDE`).
@@ -192,14 +201,16 @@ class ScopeWalk {
   private drained = 0
   // The snippets whose expanded copies the walk reached.
   private readonly expanded = new Set<string>()
-  // Snippet copies inside captions: the render keeps them only when a copy outside any caption exists (carve-js 6674).
-  private readonly captionCopies: Item[] = []
+  // The render keeps a snippet copy inside a caption only when the document uses a snippet outside any caption too
+  // (carve-js 6674).
+  private readonly captionSnippets: boolean
 
-  constructor(doc: AstNode, private readonly complete = false) {
+  constructor(doc: AstNode, private readonly complete = false, gate: AstNode = doc) {
     this.root = new NoteScope(null, doc)
+    // The gate reads the parse tree: the resolved view turns an undefined snippet's use into plain text.
+    this.captionSnippets = usesSnippetOutsideCaption(gate)
     this.collectSnippets(doc, this.root)
     this.walkBody(doc.children, this.root)
-    if (this.expanded.size > 0) for (const copy of this.captionCopies) this.walkBody(copy.value, copy.scope)
     this.drain()
     this.notes = this.pending.length > 0
     // An unresolved include may reference any root footnote, so with one present none is ruled out - in a standalone
@@ -271,10 +282,7 @@ class ScopeWalk {
       const node = value as AstNode
       let inner = item.scope
       const caption = item.caption === true || node.type === 'caption'
-      if (caption && node.origin !== undefined) {
-        this.captionCopies.push({ value: node, scope: item.scope })
-        continue
-      }
+      if (caption && node.origin !== undefined && !this.captionSnippets) continue
       if (typeof node.type === 'string') {
         inner = this.copyScope(node) ?? inner
         if (!this.visit(node, inner)) continue

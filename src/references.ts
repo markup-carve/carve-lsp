@@ -181,6 +181,7 @@ function captionIdDeclaredAt(model: ReferenceModel, position: Position): { id: s
     return pos !== undefined && crossref.owns(written.key, written.node) ? { id: written.key, line: ownStartLine(pos, model.lines) } : null
   }
   const lineIndex = position.line
+  let found: { id: string, line: number } | null = null
   // Keyed by host, so another block reusing the id declares nothing for this one.
   const declaredOn = new Map<object, number>()
   for (const site of model.sites) {
@@ -194,9 +195,10 @@ function captionIdDeclaredAt(model: ReferenceModel, position: Position): { id: s
     const hostLine = ownStartLine(pos, model.lines)
     const declares = lineIndex === hostLine || lineIndex === declaredOn.get(pos)
     if (!declares || position.character < spanColumn(model, pos, lineIndex) || !crossref.ownsPos(target.id, pos)) continue
-    return { id: target.id, line: hostLine }
+    // Targets come in document order: a later host on the line is nested in an earlier one, and the inner one wins.
+    found = { id: target.id, line: hostLine }
   }
-  return null
+  return found
 }
 
 // The id of the listing whose opener, or authored id line, is this line, when that listing is the id's crossref target.

@@ -574,3 +574,18 @@ test('a footnote referenced from a failed code include caption still anchors its
   assert.equal(found?.uri, childUri('child.crv'))
   assert.equal(found?.range.start.line, 3)
 })
+
+test('an included caption snippet expands when the only other snippet use is undefined', () => {
+  const includes = includesOf({ '/book/child.crv': '{$s}: See </#A>.\n\n> q\n^ Quote #: {{ $s }}\n' })
+  const source = '{{ $missing }}\n\n{{ child.crv }}\n\n# A\n'
+  assert.match(rendered(source, includes), /See <a href="#A">/)
+  const found = referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, on(source, '# A', 2), { includeDeclaration: false }, includes)
+  assert.deepEqual(found?.map((location) => location.uri), [childUri('child.crv')])
+})
+
+test('a host nested in a numbered quote answers for itself on their shared line', () => {
+  const source = '{#outer}\n> {#inner}\n> | t |\n> ^ Table #: T\n^ Quote #: Q\n\nSee </#outer> and </#inner>.\n'
+  assert.match(render(source), /<table id="inner">/)
+  const found = referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, { line: 2, character: 4 }, { includeDeclaration: false })
+  assert.deepEqual(found?.map((location) => location.range.start.character), [source.split('\n')[6]!.indexOf('</#inner>')])
+})
