@@ -2,7 +2,7 @@ import { type Location } from 'vscode-languageserver-types'
 import { type Document, type Position as SourcePosition } from './engine.js'
 import { type AstNode, walkNodes } from './ast-walk.js'
 import { captionTargets, crossrefTargetById, type CaptionTarget } from './captions.js'
-import { anchorHeadingId, crossrefScopeNodes, inCrossrefScope, markComplete, rendersNotes, resolvedNode } from './crossref-scope.js'
+import { anchorHeadingId, crossrefScopeNodes, inCrossrefScope, markComplete, reachedCount, rendersNotes, resolvedNode } from './crossref-scope.js'
 import { resolveIncludes, type IncludeOptions, type IncludeResolution } from './includes.js'
 import { portableIncludePaths } from './include-paths.js'
 import { astColumnToCharacter, sourceLines } from './position.js'
@@ -270,7 +270,8 @@ export function declaresBlockId(node: AstNode, ancestors: readonly AstNode[]): b
     !ancestors.some((ancestor) => INLINE_HOSTS.has(ancestor.type!) || ancestor.type === 'snippet_definition')
 }
 
-// Scope nodes in output order: the anchor order, except that a placement directive renders the notes where it stands.
+// Scope nodes in output order: the anchor order, except that a placement directive renders the notes the render
+// reaches after its own content. Fallback nodes (notes only a file including this one may reach) stay last.
 function renderOrder(doc: Document, placement: AstNode | undefined): readonly AstNode[] {
   const scope = crossrefScopeNodes(doc)
   if (!placement) return scope
@@ -280,9 +281,13 @@ function renderOrder(doc: Document, placement: AstNode | undefined): readonly As
     walkNodes(node.children, (inner) => { notes.add(inner) })
     return false
   })
-  const body = scope.filter((node) => !notes.has(node))
-  const at = body.indexOf(placement) + 1
-  return [...body.slice(0, at), ...scope.filter((node) => notes.has(node)), ...body.slice(at)]
+  const reached = scope.slice(0, reachedCount(doc))
+  const body = reached.filter((node) => !notes.has(node))
+  const inside = new Set<AstNode>([placement])
+  walkNodes(placement.children, (node) => { inside.add(node) })
+  let at = 0
+  body.forEach((node, index) => { if (inside.has(node)) at = index + 1 })
+  return [...body.slice(0, at), ...reached.filter((node) => notes.has(node)), ...body.slice(at), ...scope.slice(reached.length)]
 }
 
 // The first top-level `::: footnotes` directive (in the root or an include's top level), where the render places notes.

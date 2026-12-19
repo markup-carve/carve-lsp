@@ -64,7 +64,7 @@ function groupAt(uri: string, model: Lookup, position: Position, context: Refere
     if (listing === null) return null
     // A heading that reuses the id wins it, and the listing then declares nothing.
     if (findDeclarationById(model, listing.id)?.kind !== 'caption') return null
-    return collectRefs(uri, model, listing.id, rootDeclaration(listing.line, 'caption'), context)
+    return collectRefs(uri, model, listing.id, { ...rootDeclaration(listing.line, 'caption'), host: listing.host }, context)
   }
 
   // Detect what construct the cursor sits on, then gather all locations.
@@ -116,7 +116,8 @@ function resolveHeadingGroup(
     site.kind === 'heading' && site.declaration && site.node?.pos !== undefined &&
     (ownStartLine(site.node.pos, model.lines) === position.line || (site.keyRange !== null && contains(site.keyRange, position))))
   if (heading) {
-    return collectRefs(uri, model, heading.key, rootDeclaration(ownStartLine(heading.node!.pos!, model.lines), 'heading'), context)
+    const host = model.crossref?.twin(heading.node!)?.pos
+    return collectRefs(uri, model, heading.key, { ...rootDeclaration(ownStartLine(heading.node!.pos!, model.lines), 'heading'), host }, context)
   }
   return null
 }
@@ -205,13 +206,15 @@ function captionIdDeclaredAt(model: ReferenceModel, position: Position): { id: s
 }
 
 // The id of the listing whose opener, or authored id line, is this line, when that listing is the id's crossref target.
-function listingDeclaredAt(model: ReferenceModel, lineIndex: number): { id: string, line: number } | null {
+function listingDeclaredAt(model: ReferenceModel, lineIndex: number): { id: string, line: number, host: object | undefined } | null {
   const site = model.sites.find((candidate) =>
     candidate.kind === 'caption' && candidate.declaration && candidate.node?.type === 'code_block' && candidate.node.pos !== undefined &&
     (ownStartLine(candidate.node.pos, model.lines) === lineIndex || candidate.keyRange?.start.line === lineIndex))
   const pos = site?.node?.pos
   if (!site || !pos || !model.crossref) return null
-  return model.crossref.owns(site.key, site.node) ? { id: site.key, line: ownStartLine(pos, model.lines) } : null
+  const twin = model.crossref.twin(site.node)?.pos as SourcePosition | undefined
+  const host = twin && model.crossref.hostPos(twin)
+  return model.crossref.owns(site.key, site.node) ? { id: site.key, line: ownStartLine(pos, model.lines), host } : null
 }
 
 // Where the host's span starts on this line: an enclosing container's marker and attributes sit before it.
@@ -233,7 +236,7 @@ function rootDeclaration(line: number, kind: Declaration['kind']): Declaration {
 function declarationAt(model: Lookup, pos: SourcePosition, kind: Declaration['kind']): Declaration {
   const file = (pos as { file?: string }).file
   if (file === undefined) return { ...rootDeclaration(ownStartLine(pos, model.lines), kind), host: pos }
-  return { line: -1, at: `${file}\u0000${pos.startLine}`, kind, pos }
+  return { line: -1, at: `${file}\u0000${pos.startLine}`, kind, pos, host: pos }
 }
 
 /**

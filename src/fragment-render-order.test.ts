@@ -57,3 +57,20 @@ test('a quote opening with a listing on its line keeps its fragment usages apart
   assert.equal(fragmentTarget(source), 1)
   assert.deepEqual(referencesAt('file:///d.crv', source, { line: 0, character: 2 }, { includeDeclaration: true })?.map((l) => [l.range.start.line, l.range.start.character]), [[1, 0], [6, 14]])
 })
+
+test('references on a listing nested in a quote with the same id keep only the crossref', () => {
+  const source = '{#x}\n> ```js {#x}\n> x\n> ```\n> ^ Listing #: L\n\nSee </#x> and [f](#x).\n'
+  assert.deepEqual(referencesAt('file:///d.crv', source, { line: 1, character: 10 }, { includeDeclaration: true })?.map((l) => [l.range.start.line, l.range.start.character]), [[1, 0], [6, 4]])
+})
+
+test('a footnotes directive renders its own content before the notes', () => {
+  const source = 'Text[^n].\n\n::: footnotes\n{#x}\nInside\n:::\n\n[^n]: {#x}\n    Note para\n\nSee [go](#x).\n'
+  assert.match(render(source), /<p id="x">Inside[\s\S]*<p id="x">Note para/)
+  assert.equal(fragmentTarget(source), 4)
+})
+
+test('a note only an unused snippet references stays behind rendered content', () => {
+  const source = '{$s}: Unused[^b].\n\nLive[^a].\n\n::: footnotes\n:::\n\n{#x}\nVisible\n\n[^a]: A note.\n\n[^b]: {#x}\n    Hidden\n\nSee [go](#x).\n'
+  assert.doesNotMatch(render(source), /Hidden/)
+  assert.equal(fragmentTarget(source), 8)
+})
