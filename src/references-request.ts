@@ -19,12 +19,15 @@ export function referencesRequest(
   const token = index.tokenAt(uri, position)
   if (!token) return referencesAt(uri, source, position, context, includes)
   const workspace = index.references(token.kind, token.key, context.includeDeclaration, uri)
-  if (token.kind !== 'heading' && token.kind !== 'caption') return workspace
+  const crossrefToken = token.kind === 'heading' || token.kind === 'caption'
+  // The standalone index reads a collapsed reference only a merge resolves as a link reference.
+  if (!crossrefToken && token.kind !== 'linkref') return workspace
   // A usage is looked up as a usage, so a heading line around it does not take over. A usage that resolves in this
   // document always reaches itself; none reaching it means the id is declared elsewhere - unless a merge ran, whose
-  // answer, a miss included, is the render's: no other file is then matched by spelling.
+  // answer, a miss or a declaration another host shadows included, is the render's: no file is matched by spelling.
   const local = documentReferences(uri, source, position, context, includes, !token.declaration)
-  if (local.locations !== null && local.merged) return local.locations
+  if (local.merged && (crossrefToken || local.crossref)) return local.locations ?? []
+  if (!crossrefToken) return workspace
   if (local.locations === null || (!token.declaration && local.locations.length === 0)) return workspace
   return [...local.locations, ...workspace.filter((location) => location.uri !== uri)]
 }

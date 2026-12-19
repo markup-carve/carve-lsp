@@ -3,13 +3,12 @@ import { parse, type Document, type InlineNode } from './engine.js'
 import { ownStartLine } from './tree.js'
 import { astColumnToCharacter, sourceLines } from './position.js'
 import { smartPunctuationText } from './inline-text.js'
-import { captionTargetById, crossrefTargetById } from './captions.js'
 import { includeDefinitionAt } from './include-definition.js'
 import { resolveIncludes, v2IncludeConfig, type IncludeOptions } from './includes.js'
 import { portableIncludePaths } from './include-paths.js'
 import { walkNodes } from './ast-walk.js'
-import { anchorHeadingId, crossrefScopeNodes, resolvedNode } from './crossref-scope.js'
-import { implicitKey, inVerbatim, referenceModel, siteAt, type ReferenceModel, type ReferenceSite } from './reference-sites.js'
+import { crossrefScopeNodes } from './crossref-scope.js'
+import { inVerbatim, referenceModel, siteAt, type ReferenceModel, type ReferenceSite } from './reference-sites.js'
 
 /**
  * Go-to-definition for Carve constructs:
@@ -153,11 +152,8 @@ function crossrefDefinition(uri: string, source: string, model: ReferenceModel, 
   // A crossref reaches a CAPTIONED HOST as well - a figure, a table, a composite figure or one of its panels (PART 9R R4).
   const target = crossref.target(site.key, site.node?.type === 'xref')
   if (!target) return null
-  if (site.implicit) {
-    // A collapsed reference reaches a heading only, and only one whose text its label spells exactly.
-    if (target.kind !== 'heading') return null
-    if (implicitKey(headingPlainText(resolvedNode(crossref.targets, target.node).children)) !== implicitKey(site.label ?? '')) return null
-  }
+  // A collapsed reference's key is the heading the render linked by its text (PART 9R R1), formatted labels included.
+  if (site.implicit && target.kind !== 'heading') return null
   // A captioned host in the open document has no single definition line (its id sits above it, its caption below):
   // the jump lands on the host's own first line.
   if (target.kind === 'caption' && (target.pos as { file?: string }).file === undefined) {

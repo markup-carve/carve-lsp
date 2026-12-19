@@ -25,6 +25,7 @@ export type CrossrefTarget =
  */
 export class CrossrefModel {
   private twins: Map<string, AstNode> | undefined
+  private readonly childLines = new Map<string, string[]>()
 
   private constructor(
     readonly root: Document,
@@ -104,12 +105,18 @@ export class CrossrefModel {
   }
 
   /** The included file a target-tree position sits in, when it has a real path; undefined for the root. */
-  fileOf(pos: SourcePosition): { uri: string, source: string } | null | undefined {
+  fileOf(pos: SourcePosition): { uri: string, lines: string[] } | null | undefined {
     const file = (pos as { file?: string }).file
     if (file === undefined) return undefined
     const child = this.merge?.resolution.documents.find((document) => document.id === file)
     if (child?.watch === undefined) return null
-    return { uri: (this.merge!.includes.paths ?? portableIncludePaths).toUri(child.watch), source: child.source }
+    // Split once per file: a references request maps every usage an included file holds.
+    let lines = this.childLines.get(file)
+    if (!lines) {
+      lines = sourceLines(child.source)
+      this.childLines.set(file, lines)
+    }
+    return { uri: (this.merge!.includes.paths ?? portableIncludePaths).toUri(child.watch), lines }
   }
 
   /**
@@ -120,8 +127,8 @@ export class CrossrefModel {
   locate(rootUri: string, pos: SourcePosition, rootSource: string): Location | null {
     const child = this.fileOf(pos)
     if (child === null) return null
-    const file = child ?? { uri: rootUri, source: rootSource }
-    const lines = sourceLines(file.source)
+    const file = child ?? { uri: rootUri, lines: sourceLines(rootSource) }
+    const lines = file.lines
     const line = ownStartLine(pos, lines)
     // The end column counts codepoints, the range UTF-16 code units; without one, 199 stands for the whole line.
     const end = pos.endColumn === undefined ? 199 : astColumnToCharacter(lines[line] ?? '', pos.endColumn)
@@ -132,7 +139,7 @@ export class CrossrefModel {
   span(pos: SourcePosition): Location | null {
     const file = this.fileOf(pos)
     if (!file) return null
-    const lines = sourceLines(file.source)
+    const lines = file.lines
     const start = pos.startLine - 1
     const end = pos.endLine - 1
     return {

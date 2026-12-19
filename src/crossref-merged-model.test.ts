@@ -116,3 +116,31 @@ test('hover numbers a crossref the way the merged render does', () => {
   const text = typeof hover?.contents === 'object' && 'value' in hover.contents ? hover.contents.value : ''
   assert.match(text, /Resolves to \*\*Figure 1\*\* \(figure\)\./)
 })
+
+test('references on a root host an included host shadows do not fall back to the index', () => {
+  const includes = includesOf({ '/book/child.crv': '{#x}\n| c |\n^ Table #: C\n' })
+  const source = '{{ child.crv }}\n\n{#x}\n| r |\n^ Table #: R\n\nSee </#x>.\n'
+  assert.match(rendered(source, includes), /See <a href="#x">Table 1<\/a>/)
+  const index = indexOf({ [ROOT]: source })
+  assert.deepEqual(referencesRequest(index, ROOT, source, { line: 2, character: 2 }, { includeDeclaration: false }, includes), [])
+})
+
+test('a collapsed reference only the merge resolves takes the crossref group', () => {
+  const child = { '/book/child.crv': '# First\n' }
+  const includes = includesOf(child)
+  const source = '{{ child.crv }}\n\nSee [First][] and </#First>.\n'
+  assert.match(rendered(source, includes), /See <a href="#First">First<\/a> and <a href="#First">First<\/a>\./)
+  const index = indexOf({ [ROOT]: source, [childUri('child.crv')]: child['/book/child.crv'] })
+  const expected = [[childUri('child.crv'), 0, 0], [ROOT, 2, 4], [ROOT, 2, 18]]
+  assert.deepEqual(spots(referencesRequest(index, ROOT, source, on(source, '[First][]'), { includeDeclaration: true }, includes)), expected)
+  assert.equal(definitionRequest(index, ROOT, source, on(source, '[First][]'), includes)?.uri, childUri('child.crv'))
+})
+
+test('a collapsed reference with a formatted label reaches the heading the render links', () => {
+  const includes = includesOf({ '/book/child.crv': '# First\n' })
+  const source = '{{ child.crv }}\n\nSee [*First*][].\n'
+  assert.match(rendered(source, includes), /See <a href="#First"><strong>First<\/strong><\/a>\./)
+  const location = definitionAt(ROOT, source, on(source, '[*First*][]'), includes)
+  assert.equal(location?.uri, childUri('child.crv'))
+  assert.equal(location?.range.start.line, 0)
+})

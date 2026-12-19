@@ -1,5 +1,5 @@
 import { type Location, type Position, type ReferenceContext } from 'vscode-languageserver-types'
-import { type Document, type InlineNode, type Position as SourcePosition } from './engine.js'
+import { type InlineNode, type Position as SourcePosition } from './engine.js'
 import { ownStartLine } from './tree.js'
 import { astColumnToCharacter } from './position.js'
 import { smartPunctuationText } from './inline-text.js'
@@ -8,7 +8,7 @@ import { walkNodes, type AstNode } from './ast-walk.js'
 import { crossrefScopeNodes, resolvedNode } from './crossref-scope.js'
 import { type CrossrefModel } from './crossref-model.js'
 import { type IncludeOptions } from './includes.js'
-import { contains, implicitKey, inVerbatim, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
+import { contains, inVerbatim, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
 
 /**
  * Find-references for Carve constructs (same-document scope).
@@ -37,7 +37,8 @@ export function referencesAt(
 
 /**
  * The references the open document answers, and whether a merge decided them: a merge that ran is the render's
- * answer for a crossref, so no other file is matched by spelling. `usage` looks the cursor up as a usage only.
+ * answer for a crossref, so no other file is matched by spelling. `usage` looks the cursor up as a usage only;
+ * `crossref` says whether the cursor sits on a crossref usage of the merged model.
  */
 export function documentReferences(
   uri: string,
@@ -46,10 +47,12 @@ export function documentReferences(
   context: ReferenceContext,
   includes: IncludeOptions | undefined,
   usage: boolean,
-): { locations: Location[] | null, merged: boolean } {
+): { locations: Location[] | null, merged: boolean, crossref: boolean } {
   const model = lookup(source, includes)
   const locations = usage ? usageGroup(uri, model, position, context) : groupAt(uri, model, position, context)
-  return { locations, merged: model.crossref?.merged ?? false }
+  // A collapsed reference only the merge resolves is a link reference to the standalone index.
+  const crossref = siteAt(model, position, (site) => site.kind === 'heading' && !site.declaration) !== null
+  return { locations, merged: model.crossref?.merged ?? false, crossref }
 }
 
 function groupAt(uri: string, model: Lookup, position: Position, context: ReferenceContext): Location[] | null {
@@ -109,9 +112,7 @@ function resolveHeadingGroup(
   const heading = model.sites.find((site) =>
     site.kind === 'heading' && site.declaration && site.node?.pos !== undefined && ownStartLine(site.node.pos, model.lines) === position.line)
   if (heading) {
-    const shown = model.crossref?.resolved(heading.node!) ?? heading.node!
-    const text = implicitKey(headingPlainText((shown.children ?? []) as InlineNode[]))
-    return collectRefs(uri, model, heading.key, rootDeclaration(position.line, 'heading', text), context)
+    return collectRefs(uri, model, heading.key, rootDeclaration(position.line, 'heading'), context)
   }
 
   return usageGroup(uri, model, position, context)
@@ -211,16 +212,16 @@ function spanColumn(model: ReferenceModel, pos: { startLine?: number; startColum
  * `at` names the target across files: a target an include contributes has no line in this document (-1) and keeps
  * its merged-tree position in `pos`.
  */
-type Declaration = { line: number; at: string; kind: 'heading' | 'caption'; text?: string; pos?: SourcePosition }
+type Declaration = { line: number; at: string; kind: 'heading' | 'caption'; pos?: SourcePosition }
 
-function rootDeclaration(line: number, kind: Declaration['kind'], text?: string): Declaration {
-  return { line, at: `\u0000${line}`, kind, ...(text === undefined ? {} : { text }) }
+function rootDeclaration(line: number, kind: Declaration['kind']): Declaration {
+  return { line, at: `\u0000${line}`, kind }
 }
 
-function declarationAt(model: Lookup, pos: SourcePosition, kind: Declaration['kind'], text?: string): Declaration {
+function declarationAt(model: Lookup, pos: SourcePosition, kind: Declaration['kind']): Declaration {
   const file = (pos as { file?: string }).file
-  if (file === undefined) return rootDeclaration(ownStartLine(pos, model.lines), kind, text)
-  return { line: -1, at: `${file}\u0000${pos.startLine}`, kind, pos, ...(text === undefined ? {} : { text }) }
+  if (file === undefined) return rootDeclaration(ownStartLine(pos, model.lines), kind)
+  return { line: -1, at: `${file}\u0000${pos.startLine}`, kind, pos }
 }
 
 /**
@@ -242,9 +243,7 @@ function findDeclarationById(
   const crossref = model.crossref
   // A crossref takes the first numbered host, a fragment link the first host.
   const target = crossref?.target(targetId, xref)
-  if (!crossref || !target) return null
-  if (target.kind === 'caption') return declarationAt(model, target.pos, 'caption')
-  return declarationAt(model, target.pos, 'heading', implicitKey(headingPlainText(resolvedNode(crossref.targets, target.node).children)))
+  return crossref && target ? declarationAt(model, target.pos, target.kind) : null
 }
 
 /**
@@ -290,9 +289,9 @@ function collectRefs(
   for (const site of model.sites) {
     if (site.kind !== 'heading' || site.declaration || site.key !== id) continue
     if (!reachesHere(site.node?.type === 'xref')) continue
-    // A collapsed [text][] reaches headings only, and only when it spells the
-    // heading's text exactly - see the note on this function.
-    if (site.implicit && (declaration.kind !== 'heading' || declaration.text !== implicitKey(site.label ?? ''))) continue
+    // A collapsed [text][] reaches headings only - see the note on this function. Its key is the heading the render
+    // linked by its text.
+    if (site.implicit && declaration.kind !== 'heading') continue
     locs.push({ uri, range: site.range })
   }
   if (model.crossref?.merged) locs.push(...includedUsages(model.crossref, id, declaration, reachesHere))
@@ -318,9 +317,8 @@ function usesId(crossref: CrossrefModel, node: AstNode, id: string, declaration:
   if (node.type !== 'link' && node.type !== 'image') return false
   const href = resolvedNode(crossref.targets, node).href
   if (href !== `#${id}`) return false
-  if (node.namespace !== 'link' || typeof node.key !== 'string') return true
-  // A collapsed reference reaches a heading only, and only one whose text it spells (PART 9R R1).
-  return declaration.kind === 'heading' && declaration.text === implicitKey(node.key)
+  // A collapsed reference reaches a heading only (PART 9R R1).
+  return node.namespace !== 'link' || typeof node.key !== 'string' || declaration.kind === 'heading'
 }
 
 // ---------------------------------------------------------------------------
