@@ -440,3 +440,20 @@ test('a collapsed reference with attributes reaches its heading', () => {
   const location = definitionAt(ROOT, source, on(source, '[A][]', 1), includes)
   assert.equal(location?.uri, childUri('child.crv'))
 })
+
+test('a reference followed by attribute runs keeps its label range', async () => {
+  const { prepareRename } = await import('./rename.js')
+  const source = '[A]: https://example.com\n\nSee [A][]{.one}{.two} and [x][A]{.three}.\n'
+  const line = source.split('\n')[2]!
+  const collapsed = prepareRename(source, { line: 2, character: line.indexOf('[A][]') + 1 })
+  assert.deepEqual(collapsed && [collapsed.range.start.character, collapsed.range.end.character], [line.indexOf('[A][]') + 1, line.indexOf('[A][]') + 2])
+  const full = prepareRename(source, { line: 2, character: line.indexOf('[x][A]') + 4 })
+  assert.deepEqual(full && [full.range.start.character, full.range.end.character], [line.indexOf('[x][A]') + 4, line.indexOf('[x][A]') + 5])
+})
+
+test('an unreferenced root footnote stays out when an include fails', () => {
+  const includes = includesOf({ '/book/child.crv': '# A\n\n{{ missing.crv }}\n' })
+  const source = '{{ child.crv }}\n\n[^n]: See [A][].\n'
+  assert.doesNotMatch(rendered(source, includes), /href="#A"/)
+  assert.deepEqual(referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, on(source, '[A][]', 1), { includeDeclaration: true }, includes), [])
+})

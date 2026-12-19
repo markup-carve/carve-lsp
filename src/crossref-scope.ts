@@ -190,8 +190,9 @@ class ScopeWalk {
     this.collectSnippets(doc, this.root)
     this.walkBody(doc.children, this.root)
     this.drain()
-    // An unresolved include may reference any root footnote, so with one present none is ruled out.
-    if (this.unresolvedInclude) for (const note of this.root.notes.values()) this.queue(note, this.root)
+    // An unresolved include may reference any root footnote, so with one present none is ruled out - in a standalone
+    // file; a complete document's unresolved include renders nothing.
+    if (this.unresolvedInclude && !complete) for (const note of this.root.notes.values()) this.queue(note, this.root)
     this.drain()
     // Another file may use a snippet defined here: what its body references stays in scope, after the local uses. A
     // complete document has no other file: only the bodies the render expanded count.

@@ -8,7 +8,7 @@ import { resolveIncludes, v2IncludeConfig, type IncludeOptions } from './include
 import { portableIncludePaths } from './include-paths.js'
 import { walkNodes } from './ast-walk.js'
 import { crossrefScopeNodes } from './crossref-scope.js'
-import { inVerbatim, mayResolveToHeading, referenceModel, siteAt, type ReferenceModel, type ReferenceSite } from './reference-sites.js'
+import { collapsedReferenceAt, inVerbatim, referenceModel, siteAt, type ReferenceModel, type ReferenceSite } from './reference-sites.js'
 
 /**
  * Go-to-definition for Carve constructs:
@@ -71,7 +71,8 @@ export function definitionLookup(
 function modelAt(source: string, position: Position, includes: IncludeOptions | undefined): ReferenceModel {
   const plain = referenceModel(source)
   if (!includes?.resolver) return plain
-  const needsMerge = siteAt(plain, position, (site) => !site.declaration && (site.kind === 'heading' || mayResolveToHeading(plain, site)))
+  const needsMerge = siteAt(plain, position, (site) => site.kind === 'heading' && !site.declaration) !== null ||
+    collapsedReferenceAt(plain, position)
   return needsMerge ? referenceModel(source, includes) : plain
 }
 

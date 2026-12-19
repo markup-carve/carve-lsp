@@ -194,11 +194,17 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
           // The parser's form, not the source text: attributes may follow a collapsed `[label][]`.
           const collapsed = node.refForm === 'collapsed'
           const open = rawRef.startsWith('!') ? 2 : 1
-          // Inline attributes after the reference are part of the node's span.
-          const bare = rawRef.replace(/\{[^{}]*\}$/, '')
-          const rawLabel = collapsed ? bare.slice(open, -3) : bare.slice(bare.lastIndexOf('[') + 1, -1)
-          const labelStart = collapsed ? at.start + open : at.start + bare.length - 1 - rawLabel.length
-          const written = text.slice(labelStart, labelStart + rawLabel.length) === rawLabel
+          // The label is bounded by the link text's own span, not the source text: attributes may follow the reference.
+          // An image's alt has no positioned children: without attributes its span ends at the label's closing bracket.
+          const kids = Array.isArray(node.children) ? node.children as AstNode[] : []
+          const lastEnd = kids[kids.length - 1]?.pos?.endOffset
+          const textEnd = lastEnd !== undefined ? index(lastEnd)
+            : collapsed ? (rawRef.endsWith('][]') ? at.end - 3 : -1)
+              : (rawRef.endsWith(']') ? at.start + rawRef.lastIndexOf('][') : -1)
+          const labelStart = collapsed ? at.start + open : textEnd + 2
+          const rawLabel = textEnd < 0 ? '' : collapsed ? text.slice(labelStart, textEnd) : ref
+          const written = rawLabel !== '' && text.slice(labelStart, labelStart + rawLabel.length) === rawLabel &&
+            text.startsWith(collapsed ? '][]' : ']', labelStart + rawLabel.length)
           const keyRange = written ? range(labelStart, labelStart + rawLabel.length) : null
           // The heading a collapsed reference reaches is the one a render links: a snippet in a heading moves ids.
           const resolvedHref = crossref.resolved(node).href
@@ -241,9 +247,10 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
   return model
 }
 
-/** A collapsed link reference the standalone parse leaves unbound, which a merged document may resolve to a heading. */
-export function mayResolveToHeading(model: ReferenceModel, site: ReferenceSite): boolean {
-  if (site.kind !== 'linkref' || site.declaration || site.node?.type !== 'link' || site.node.refForm !== 'collapsed') return false
+/** Whether the cursor is on a collapsed link reference the standalone parse leaves unbound, which a merge may resolve. */
+export function collapsedReferenceAt(model: ReferenceModel, position: Position): boolean {
+  const site = siteAt(model, position, (candidate) => candidate.kind === 'linkref' && !candidate.declaration)
+  if (site?.node?.type !== 'link' || site.node.refForm !== 'collapsed') return false
   // A label this file defines binds it whatever an include adds.
   return !model.sites.some((other) => other.kind === 'linkref' && other.declaration && other.key === site.key)
 }
