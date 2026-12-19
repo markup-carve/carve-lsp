@@ -1,6 +1,7 @@
 import { type Position, type Range } from 'vscode-languageserver-types'
 import { parse, type Document } from './engine.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
+import { inCrossrefScope } from './crossref-scope.js'
 import { astColumnToCharacter, astOffsetToIndex } from './position.js'
 import { headingId, ownStartLine } from './tree.js'
 import { attributeTokens, lastId, openerAttributesStart, openerFence, type AttributeToken } from './attribute-tokens.js'
@@ -94,7 +95,9 @@ export function referenceModel(source: string): ReferenceModel {
   const sites = model.sites
   const visit = (node: AstNode, ancestors: readonly AstNode[]): boolean | void => {
     const at = span(node)
-    const attrId = (node.attrs as { id?: string } | undefined)?.id
+    // An unreferenced footnote renders nothing, so nothing in it declares an id.
+    const anchored = inCrossrefScope(doc, node)
+    const attrId = anchored ? (node.attrs as { id?: string } | undefined)?.id : undefined
     // Among verbatim blocks only a code block renders its id (a fragment target, or a numbered listing).
     if (at && attrId && node.type !== 'heading' && (!VERBATIM.has(node.type!) || node.type === 'code_block') &&
       !ancestors.some((ancestor) => INLINE_HOSTS.has(ancestor.type!))) {
@@ -113,7 +116,7 @@ export function referenceModel(source: string): ReferenceModel {
     switch (node.type) {
       case 'heading': {
         const id = headingId(node as { attrs?: { id?: string }; generatedId?: string })
-        if (!id) return
+        if (!id || !anchored) return
         const children = Array.isArray(node.children) ? node.children as AstNode[] : []
         const first = children.find((child) => child.pos?.startOffset !== undefined)
         const lineIndex = node.pos ? ownStartLine(node.pos, lines) : positionAt(at.start).line

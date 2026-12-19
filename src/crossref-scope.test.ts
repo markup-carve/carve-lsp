@@ -5,6 +5,7 @@ import { completionAt } from './completion.js'
 import { definitionAt } from './definition.js'
 import { hoverAt } from './hover.js'
 import { referencesAt } from './references.js'
+import { scanDocument } from './workspace-index.js'
 
 /*
  * Which host a `</#id>` names follows the engine's anchor order (carve-js
@@ -86,4 +87,31 @@ test('footnotes resolve in first-reference order, not definition order', () => {
   assert.equal(engineText(source, 'x'), 'Table 1')
   assert.match(hoverText(source, 'x'), /Resolves to \*\*Table 1\*\*/)
   assert.equal(definitionLine(source, 'x'), 7)
+})
+
+test('a numbered footnote host wins over an earlier unnumbered main-body host', () => {
+  const source = 'Text[^n].\n\n[^n]: {#x}\n    ![b](b.png)\n    ^ Figure #: B\n\n{#x}\n| t |\n\nSee </#x>.\n'
+  assert.equal(engineText(source, 'x'), 'Figure 1')
+  assert.match(hoverText(source, 'x'), /Resolves to \*\*Figure 1\*\*/)
+  assert.equal(definitionLine(source, 'x'), 3)
+})
+
+test('a snippet counts its footnote references where it is used, not where it is defined', () => {
+  const unused = '{$name}: Text[^b].\n\nUse[^a] and[^b].\n\n[^a]: {#x}\n    # A\n\n[^b]: {#x}\n    # B\n\nSee </#x>.\n'
+  assert.equal(engineText(unused, 'x'), 'A')
+  assert.equal(definitionLine(unused, 'x'), 5)
+  const used = '{$name}: Text[^b].\n\nUse {{ $name }}[^a].\n\n[^a]: {#x}\n    # A\n\n[^b]: {#x}\n    # B\n\nSee </#x>.\n'
+  assert.equal(engineText(used, 'x'), 'B')
+  assert.equal(definitionLine(used, 'x'), 8)
+})
+
+test('an unreferenced footnote declares no id to the workspace index', () => {
+  const source = 'Text.\n\n[^n]: {#x}\n    # Hidden\n\nSee </#x>.\n'
+  assert.deepEqual(scanDocument('file:///d.crv', source).filter((token) => token.key === 'x' && token.declaration), [])
+  assert.equal(definitionLine(source, 'x'), undefined)
+})
+
+test('with an include present, a root footnote it may reference stays an anchor', () => {
+  const source = 'Text.\n\n{{ child.crv }}\n\n[^n]: {#x}\n    # Parent\n\nSee </#x>.\n'
+  assert.equal(definitionLine(source, 'x'), 5)
 })

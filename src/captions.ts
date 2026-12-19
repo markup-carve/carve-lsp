@@ -56,7 +56,7 @@ export function captionTargets(doc: Document): readonly CaptionTarget[] {
   return indexed(doc).list
 }
 
-/** The target an id names, or null. Ids compare exactly; the first host wins. */
+/** The target an id names, or null. Ids compare exactly; the first numbered host wins, else the first host. */
 export function captionTargetById(doc: Document, id: string): CaptionTarget | null {
   return indexed(doc).byId.get(id) ?? null
 }
@@ -66,7 +66,11 @@ function indexed(doc: Document): { list: readonly CaptionTarget[], byId: Map<str
   if (!entry) {
     const list = collectTargets(doc)
     const byId = new Map<string, CaptionTarget>()
-    for (const target of list) if (!byId.has(target.id)) byId.set(target.id, target)
+    // A numbered host wins its id over an earlier unnumbered one, which renders no crossref (carve-js `numberedXrefAnchors`).
+    for (const target of list) {
+      const held = byId.get(target.id)
+      if (!held || (held.text === null && target.text !== null)) byId.set(target.id, target)
+    }
     entry = { list, byId }
     targetsByDoc.set(doc, entry)
   }

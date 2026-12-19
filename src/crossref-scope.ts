@@ -18,35 +18,101 @@ export function crossrefScopeNodes(doc: Document): readonly AstNode[] {
 }
 
 const scopeByDoc = new WeakMap<Document, readonly AstNode[]>()
+const memberByDoc = new WeakMap<Document, ReadonlySet<unknown>>()
+
+/** Whether the engine anchors anything on this node at all: an unreferenced footnote does not render. */
+export function inCrossrefScope(doc: Document, node: unknown): boolean {
+  let members = memberByDoc.get(doc)
+  if (!members) {
+    members = new Set<unknown>(crossrefScopeNodes(doc))
+    memberByDoc.set(doc, members)
+  }
+  return members.has(node)
+}
+
+type Pos = { file?: unknown } | undefined
 
 function noteKey(node: AstNode): string | null {
   return typeof node.key === 'string' ? `${String(node.namespace ?? 'footnote')}\u0000${node.key}` : null
 }
 
-function collectScope(doc: Document): AstNode[] {
-  const definitions = new Map<string, AstNode>()
-  walkNodes(doc, (node) => {
-    if (node.type !== 'footnote') return
-    const key = noteKey(node)
-    // The first definition of a label wins, as in the engine's definition pass.
-    if (key !== null && !definitions.has(key)) definitions.set(key, node)
-  })
-  const nodes: AstNode[] = []
-  const queued = new Set<AstNode>()
-  const pending: AstNode[] = []
-  const walkBody = (body: unknown): void => walkNodes(body, (node) => {
-    if (node.type === 'footnote') return false
-    if (node.type === 'inline_footnote') {
-      if (!queued.has(node)) { queued.add(node); pending.push(node) }
-      return false
-    }
-    nodes.push(node)
-    if (node.type !== 'footnote_ref') return
-    const key = noteKey(node)
-    const note = key === null ? undefined : definitions.get(key)
-    if (note && !queued.has(note)) { queued.add(note); pending.push(note) }
-  })
-  walkBody(doc.children)
-  for (let at = 0; at < pending.length; at++) walkBody((pending[at]!.children ?? []) as unknown[])
-  return nodes
+// Footnote labels are scoped per merged file: a reference takes its own file's definition, then the root's.
+function fileOf(node: AstNode): string {
+  const file = (node.pos as Pos)?.file
+  return file === undefined ? '' : String(file)
+}
+
+class ScopeWalk {
+  readonly nodes: AstNode[] = []
+  private readonly seen = new Set<AstNode>()
+  private readonly pending: AstNode[] = []
+  private readonly definitions = new Map<string, AstNode>()
+  private readonly snippets = new Map<string, AstNode>()
+  private readonly expanding = new Set<AstNode>()
+  private hasInclude = false
+  private drained = 0
+
+  constructor(doc: Document) {
+    walkNodes(doc, (node) => {
+      if (node.type === 'include') this.hasInclude = true
+      const key = node.type === 'footnote' ? noteKey(node) : null
+      // The first definition of a label or snippet name wins, as in the engine's definition pass.
+      if (key !== null && !this.definitions.has(`${fileOf(node)}\u0000${key}`)) this.definitions.set(`${fileOf(node)}\u0000${key}`, node)
+      if (node.type === 'snippet_definition' && typeof node.name === 'string' && !this.snippets.has(node.name)) this.snippets.set(node.name, node)
+    })
+    this.walkBody(doc.children)
+    this.drain()
+    // An unresolved include may reference any root footnote, so with one present none is ruled out.
+    if (!this.hasInclude) return
+    for (const note of this.definitions.values()) this.queue(note)
+    this.drain()
+  }
+
+  private drain(): void {
+    for (; this.drained < this.pending.length; this.drained++) this.walkBody(this.pending[this.drained]!.children ?? [])
+  }
+
+  private queue(note: AstNode): boolean {
+    if (this.seen.has(note)) return false
+    this.seen.add(note)
+    this.pending.push(note)
+    return true
+  }
+
+  private noteFor(ref: AstNode): AstNode | undefined {
+    const key = noteKey(ref)
+    if (key === null) return undefined
+    return this.definitions.get(`${fileOf(ref)}\u0000${key}`) ?? this.definitions.get(`\u0000${key}`)
+  }
+
+  private walkBody(body: unknown): void {
+    walkNodes(body, (node) => {
+      // A definition is no content where it is written; a snippet's body counts where it is used.
+      if (node.type === 'footnote' || node.type === 'snippet_definition') return false
+      if (node.type === 'inline_footnote') {
+        this.queue(node)
+        return false
+      }
+      if (!this.seen.has(node)) {
+        this.seen.add(node)
+        this.nodes.push(node)
+      }
+      if (node.type === 'snippet_use') this.expand(node)
+      if (node.type !== 'footnote_ref') return
+      const note = this.noteFor(node)
+      if (note) this.queue(note)
+    })
+  }
+
+  private expand(use: AstNode): void {
+    const snippet = typeof use.name === 'string' ? this.snippets.get(use.name) : undefined
+    if (!snippet || this.expanding.has(snippet)) return
+    this.expanding.add(snippet)
+    this.walkBody(snippet.children ?? [])
+    this.expanding.delete(snippet)
+  }
+}
+
+function collectScope(doc: Document): readonly AstNode[] {
+  return new ScopeWalk(doc).nodes
 }
