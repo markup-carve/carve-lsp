@@ -180,3 +180,30 @@ test('a merged tree without the target answers no definition', () => {
   assert.match(render(source, { includes: v2IncludeConfig(includes)! }), /id="First"/)
   assert.equal(definitionAt('file:///book/main.crv', source, at(source, '</#Local>'), includes), null)
 })
+
+test('references on a crossref agree with definition across a resolved include', () => {
+  const includes = includesOf({ '/book/child.crv': 'Use[^a].\n' })
+  const source = '{{ child.crv }}\n\nThen[^b].\n\n[^a]: {#x}\n    # A\n\n[^b]: {#x}\n    # B\n\nSee </#x>.\n'
+  const row = refLine(source)
+  const context = { includeDeclaration: true }
+  assert.deepEqual(lines(referencesAt('file:///book/main.crv', source, at(source, '</#x>'), context, includes)), [[5, 0], [row, 4]])
+  const index = new WorkspaceIndex()
+  index.update('file:///book/main.crv', source, 1)
+  assert.deepEqual(lines(referencesRequest(index, 'file:///book/main.crv', source, { line: row, character: 7 }, context, includes)), [[5, 0], [row, 4]])
+})
+
+test('a collapsed reference to a heading whose text a snippet supplies is one of its references', () => {
+  const source = '{$s}: Title\n\n# {{ $s }}\n\nSee [Title][] and </#Title>.\n'
+  assert.match(render(source), /<a href="#Title">Title<\/a> and <a href="#Title">Title<\/a>/)
+  const row = refLine(source)
+  const found = lines(referencesAt('file:///d.crv', source, { line: row, character: source.split('\n')[row]!.indexOf('</#') + 3 }, { includeDeclaration: true }))
+  assert.deepEqual(found, [[2, 0], [row, 4], [row, 18]])
+})
+
+test('a collapsed reference a snippet leaves unresolved reaches no heading', () => {
+  const source = '{$s}: Title\n\n# Foo {{ $s }}\n\n# Foo!\n\nSee [Foo][].\n'
+  assert.match(render(source), /See \[Foo\]\[\]\./)
+  const position = { line: refLine(source), character: 6 }
+  assert.equal(definitionAt('file:///d.crv', source, position), null)
+  assert.equal(definitionAt('file:///book/main.crv', source, position, includesOf({})), null)
+})

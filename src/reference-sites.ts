@@ -195,7 +195,7 @@ export function referenceModel(source: string): ReferenceModel {
           const keyRange = written ? range(labelStart, labelStart + rawLabel.length) : null
           // The heading a collapsed reference reaches is the one a render links: a snippet in a heading moves ids.
           const resolvedHref = resolvedNode(doc, node).href
-          const target = typeof resolvedHref === 'string' ? resolvedHref : href
+          const target = typeof resolvedHref === 'string' ? resolvedHref : ''
           if (!definedLabels.has(key) && collapsed && target.startsWith('#')) {
             sites.push({ kind: 'heading', key: target.slice(1), declaration: false, implicit: true, label: rawLabel, node, range: range(at.start, at.end), keyRange: null })
           } else {

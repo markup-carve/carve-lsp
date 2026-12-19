@@ -1,11 +1,12 @@
 import { type Location, type Position, type ReferenceContext } from 'vscode-languageserver-types'
-import { type Document, type InlineNode } from './engine.js'
+import { type Document, type InlineNode, type Position as SourcePosition } from './engine.js'
 import { ownStartLine } from './tree.js'
 import { astColumnToCharacter } from './position.js'
 import { smartPunctuationText } from './inline-text.js'
 import { captionTargetById, captionTargets, crossrefTargetById } from './captions.js'
 import { walkNodes } from './ast-walk.js'
-import { anchorHeadingId, crossrefScopeNodes } from './crossref-scope.js'
+import { anchorHeadingId, crossrefScopeNodes, resolvedNode } from './crossref-scope.js'
+import { resolveIncludes, type IncludeOptions } from './includes.js'
 import { contains, implicitKey, inVerbatim, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
 
 /**
@@ -28,8 +29,9 @@ export function referencesAt(
   source: string,
   position: Position,
   context: ReferenceContext,
+  includes?: IncludeOptions,
 ): Location[] | null {
-  const model = referenceModel(source)
+  const model = lookup(source, includes)
   const lines = model.lines
   const line = lines[position.line] ?? ''
   if (inVerbatim(model, model.offsetAt(position))) {
@@ -38,7 +40,7 @@ export function referencesAt(
     if (listing === null) return null
     // A heading that reuses the id wins it, and the listing then declares nothing.
     if (findDeclarationById(model, listing.id)?.kind !== 'caption') return null
-    return collectRefs(uri, model, listing.id, { line: listing.line, kind: 'caption' }, context)
+    return collectRefs(uri, model, listing.id, rootDeclaration(listing.line, 'caption'), context)
   }
 
   // Detect what construct the cursor sits on, then gather all locations.
@@ -78,7 +80,7 @@ export function referencesAt(
 
 function resolveHeadingGroup(
   uri: string,
-  model: ReferenceModel,
+  model: Lookup,
   position: Position,
   context: ReferenceContext,
 ): Location[] | null {
@@ -86,19 +88,35 @@ function resolveHeadingGroup(
   const heading = model.sites.find((site) =>
     site.kind === 'heading' && site.declaration && site.node?.pos !== undefined && ownStartLine(site.node.pos, model.lines) === position.line)
   if (heading) {
-    const text = implicitKey(headingPlainText((heading.node!.children ?? []) as InlineNode[]))
-    return collectRefs(uri, model, heading.key, { line: position.line, kind: 'heading', text }, context)
+    const shown = model.doc ? resolvedNode(model.doc, heading.node!) : heading.node!
+    const text = implicitKey(headingPlainText((shown.children ?? []) as InlineNode[]))
+    return collectRefs(uri, model, heading.key, rootDeclaration(position.line, 'heading', text), context)
   }
 
   return usageGroup(uri, model, position, context)
 }
 
 /** Cursor on `</#id>`, `[text](#id)` or a collapsed `[Heading][]`: the usages reaching the host this one reaches. */
-export function usageReferencesAt(uri: string, source: string, position: Position, context: ReferenceContext): Location[] | null {
-  return usageGroup(uri, referenceModel(source), position, context)
+export function usageReferencesAt(
+  uri: string,
+  source: string,
+  position: Position,
+  context: ReferenceContext,
+  includes?: IncludeOptions,
+): Location[] | null {
+  return usageGroup(uri, lookup(source, includes), position, context)
 }
 
-function usageGroup(uri: string, model: ReferenceModel, position: Position, context: ReferenceContext): Location[] | null {
+/** The reference model, with the merged tree that decides targets when a resolver is configured. */
+type Lookup = ReferenceModel & { targets: Document | null }
+
+function lookup(source: string, includes: IncludeOptions | undefined): Lookup {
+  const model = referenceModel(source)
+  const merged = includes?.resolver ? resolveIncludes(source, includes).expanded : undefined
+  return { ...model, targets: merged ?? model.doc }
+}
+
+function usageGroup(uri: string, model: Lookup, position: Position, context: ReferenceContext): Location[] | null {
   const usage = siteAt(model, position, (site) => site.kind === 'heading' && !site.declaration)
   if (!usage) return null
   const declaration = findDeclarationById(model, usage.key, usage.node?.type === 'xref')
@@ -122,7 +140,7 @@ function usageGroup(uri: string, model: ReferenceModel, position: Position, cont
  */
 function resolveCaptionDeclarationGroup(
   uri: string,
-  model: ReferenceModel,
+  model: Lookup,
   position: Position,
   context: ReferenceContext,
 ): Location[] | null {
@@ -130,7 +148,7 @@ function resolveCaptionDeclarationGroup(
   if (declared === null) return null
   // A heading that reuses the id owns its references; this line declares nothing.
   if (findDeclarationById(model, declared.id)?.kind !== 'caption') return null
-  return collectRefs(uri, model, declared.id, { line: declared.line, kind: 'caption' }, context)
+  return collectRefs(uri, model, declared.id, rootDeclaration(declared.line, 'caption'), context)
 }
 
 /**
@@ -184,7 +202,18 @@ function spanColumn(model: ReferenceModel, pos: { startLine?: number; startColum
   return astColumnToCharacter(model.lines[lineIndex] ?? '', pos.startColumn)
 }
 
-type Declaration = { line: number; kind: 'heading' | 'caption'; text?: string }
+/** `at` names the target across files: a target an include contributes has no line in this document (-1). */
+type Declaration = { line: number; at: string; kind: 'heading' | 'caption'; text?: string }
+
+function rootDeclaration(line: number, kind: Declaration['kind'], text?: string): Declaration {
+  return { line, at: `\u0000${line}`, kind, ...(text === undefined ? {} : { text }) }
+}
+
+function declarationAt(model: Lookup, pos: SourcePosition, kind: Declaration['kind'], text?: string): Declaration {
+  const file = (pos as { file?: string }).file
+  if (file === undefined) return rootDeclaration(ownStartLine(pos, model.lines), kind, text)
+  return { line: -1, at: `${file}\u0000${pos.startLine}`, kind, ...(text === undefined ? {} : { text }) }
+}
 
 /**
  * Where a crossref id is declared, and WHAT declares it: a heading's own line,
@@ -198,23 +227,17 @@ type Declaration = { line: number; kind: 'heading' | 'caption'; text?: string }
  * looks for it must run for one kind and not the other.
  */
 function findDeclarationById(
-  model: ReferenceModel,
+  model: Lookup,
   targetId: string,
   xref = false,
 ): Declaration | null {
-  const doc = model.doc
+  const doc = model.targets
   if (!doc) return null
   const heading = findHeading(doc, (candidate) => anchorHeadingId(doc, candidate) === targetId)
-  if (heading?.pos) {
-    return {
-      line: ownStartLine(heading.pos, model.lines),
-      kind: 'heading',
-      text: implicitKey(headingPlainText(heading.children)),
-    }
-  }
+  if (heading?.pos) return declarationAt(model, heading.pos, 'heading', implicitKey(headingPlainText(resolvedNode(doc, heading).children)))
   // A crossref takes the first numbered host, a fragment link the first host.
   const caption = xref ? crossrefTargetById(doc, targetId) : captionTargetById(doc, targetId)
-  if (caption?.pos) return { line: ownStartLine(caption.pos, model.lines), kind: 'caption' }
+  if (caption?.pos) return declarationAt(model, caption.pos, 'caption')
   return null
 }
 
@@ -240,7 +263,7 @@ function findHeading(doc: Document, matches: (heading: Heading) => boolean): Hea
  */
 function collectRefs(
   uri: string,
-  model: ReferenceModel,
+  model: Lookup,
   id: string,
   declaration: Declaration,
   context: ReferenceContext,
@@ -249,7 +272,7 @@ function collectRefs(
   const defLine = declaration.line
 
   // Optionally include the definition (the declaring line itself)
-  if (context.includeDeclaration) {
+  if (context.includeDeclaration && defLine >= 0) {
     locs.push(lineLocation(uri, defLine, 0, model.lines[defLine]?.length ?? 0))
   }
 
@@ -258,7 +281,7 @@ function collectRefs(
   const reachesHere = (xref: boolean): boolean => {
     let answer = reaches.get(xref)
     if (answer === undefined) {
-      answer = findDeclarationById(model, id, xref)?.line === defLine
+      answer = findDeclarationById(model, id, xref)?.at === declaration.at
       reaches.set(xref, answer)
     }
     return answer

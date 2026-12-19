@@ -776,7 +776,7 @@ connection.onRequest(DefinitionRequest.type, (params) => {
 connection.onRequest(ReferencesRequest.type, (params) => {
   const document = documents.get(params.textDocument.uri)
   if (!document) return null
-  return referencesRequest(workspaceIndex, document.uri, document.getText(), params.position, params.context)
+  return referencesRequest(workspaceIndex, document.uri, document.getText(), params.position, params.context, includeOptions(document))
 })
 
 connection.languages.semanticTokens.on((params) => {
