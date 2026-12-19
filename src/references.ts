@@ -185,10 +185,11 @@ function captionIdDeclaredAt(model: ReferenceModel, position: Position): { id: s
   }
   for (const target of captionTargets(crossref.targets)) {
     // A host an include contributed declares nothing here; one that lost its id to an earlier host declares nothing.
-    if (!target.pos || (target.pos as { file?: string }).file !== undefined || !crossref.ownsPos(target.id, target.pos)) continue
+    if (!target.pos || (target.pos as { file?: string }).file !== undefined) continue
     const hostLine = ownStartLine(target.pos, model.lines)
     const declares = lineIndex === hostLine || lineIndex === declaredOn.get(target.pos)
-    if (declares && position.character >= spanColumn(model, target.pos, lineIndex)) return { id: target.id, line: hostLine }
+    if (!declares || position.character < spanColumn(model, target.pos, lineIndex) || !crossref.ownsPos(target.id, target.pos)) continue
+    return { id: target.id, line: hostLine }
   }
   return null
 }
@@ -303,35 +304,48 @@ function collectRefs(
 /** The usages inside included files: the merged tree holds them with their file, and only what reaches the target counts. */
 function includedUsages(crossref: CrossrefModel, id: string, declaration: Declaration, reachesHere: (xref: boolean) => boolean): Location[] {
   const locs: Location[] = []
-  const defined = definedLabels(crossref.targets)
-  walkNodes(crossref.targets, (node) => {
+  const labels = labelsByFile(crossref.targets)
+  walkNodes(crossref.targets, (node, ancestors) => {
     const pos = node.pos as SourcePosition | undefined
-    if (pos === undefined || (pos as { file?: string }).file === undefined || !usesId(crossref, node, id, declaration, defined)) return
+    if (pos === undefined || fileOf(node) === undefined || !usesId(crossref, node, id, declaration)) return
     if (!reachesHere(node.type === 'xref')) return
+    if (node.namespace === 'link' && (node.refForm !== 'collapsed' || bound(labels, node, ancestors))) return
     const at = crossref.span(pos)
     if (at) locs.push(at)
   })
   return locs
 }
 
-function usesId(crossref: CrossrefModel, node: AstNode, id: string, declaration: Declaration, defined: Set<string>): boolean {
-  if (node.type === 'xref') return node.namespace === 'heading' && node.key === id
-  if (node.type !== 'link' && node.type !== 'image') return false
-  const href = resolvedNode(crossref.targets, node).href
-  if (href !== `#${id}`) return false
-  if (node.namespace !== 'link' || typeof node.key !== 'string') return true
-  // A reference bound to a `[label]:` definition belongs to that label's group, as in the root; an unbound collapsed
-  // reference reaches a heading only (PART 9R R1).
-  return !defined.has(normalizeLabel(node.key)) && declaration.kind === 'heading'
+/** A crossref counts when the render links it to this id; a link when its resolved href names it. */
+function usesId(crossref: CrossrefModel, node: AstNode, id: string, declaration: Declaration): boolean {
+  if (node.type !== 'xref' && node.type !== 'link' && node.type !== 'image') return false
+  if (node.type === 'xref' && node.namespace !== 'heading') return false
+  if (resolvedNode(crossref.targets, node).href !== `#${id}`) return false
+  // A collapsed reference reaches a heading only (PART 9R R1).
+  return node.namespace !== 'link' || declaration.kind === 'heading'
 }
 
-// Every `[label]:` the merged document defines, the labels a reference-style link binds to.
-function definedLabels(doc: Document): Set<string> {
-  const labels = new Set<string>()
+function fileOf(node: AstNode): string | undefined {
+  return (node.pos as { file?: string } | undefined)?.file
+}
+
+// The `[label]:` definitions of each file of the merged document.
+function labelsByFile(doc: Document): Map<string | undefined, Set<string>> {
+  const labels = new Map<string | undefined, Set<string>>()
   walkNodes(doc, (node) => {
-    if (node.type === 'link_reference_definition' && typeof node.key === 'string') labels.add(normalizeLabel(node.key))
+    if (node.type !== 'link_reference_definition' || typeof node.key !== 'string') return
+    const file = fileOf(node)
+    if (!labels.has(file)) labels.set(file, new Set())
+    labels.get(file)!.add(normalizeLabel(node.key))
   })
   return labels
+}
+
+// A reference binds to a definition in its own file or a file that includes it, never a sibling's.
+function bound(labels: Map<string | undefined, Set<string>>, node: AstNode, ancestors: readonly AstNode[]): boolean {
+  const key = normalizeLabel(node.key as string)
+  if (labels.get(undefined)?.has(key) || labels.get(fileOf(node))?.has(key)) return true
+  return ancestors.some((ancestor) => labels.get(fileOf(ancestor))?.has(key) ?? false)
 }
 
 // ---------------------------------------------------------------------------

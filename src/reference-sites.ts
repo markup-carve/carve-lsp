@@ -92,9 +92,9 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
     return { start: index(pos.startOffset), end: index(pos.endOffset) }
   }
 
-  // A label an included file defines binds a root reference too.
+  // An included file's definitions do not bind the file that includes it.
   const definedLabels = new Set<string>()
-  walkNodes(crossref.targets, (node) => {
+  walkNodes(doc, (node) => {
     if (node.type === 'link_reference_definition' && typeof node.key === 'string') definedLabels.add(normalizeLabel(node.key))
   })
 

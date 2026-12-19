@@ -178,3 +178,30 @@ test('an included link bound to a link reference definition stays in that label 
   const xref = on(source, '</#A>', 0)
   assert.deepEqual(spots(referencesRequest(index, ROOT, source, { line: 2, character: 2 }, { includeDeclaration: true }, includes)), [[ROOT, 2, 0], [ROOT, xref.line, xref.character]])
 })
+
+test('a link definition in an included file does not bind the root collapsed reference', () => {
+  const includes = includesOf({ '/book/child.crv': '[A]: https://example.com\n' })
+  const source = '{{ child.crv }}\n\n# A\n\nSee [A][].\n'
+  assert.match(rendered(source, includes), /See <a href="#A">A<\/a>\./)
+  assert.equal(definitionAt(ROOT, source, on(source, '[A][]'), includes)?.range.start.line, 2)
+  const usage = on(source, '[A][]', 0)
+  assert.deepEqual(spots(referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, { line: 2, character: 2 }, { includeDeclaration: true }, includes)),
+    [[ROOT, 2, 0], [ROOT, usage.line, usage.character]])
+})
+
+test('attributes on an include directive anchor nothing', () => {
+  const includes = includesOf({ '/book/child.crv': 'Child.\n' })
+  const source = '{#p}\n{{ child.crv }}\n\nSee [Go](#p).\n'
+  assert.doesNotMatch(rendered(source, includes), /id="p"/)
+  const index = indexOf({ [ROOT]: source })
+  assert.equal(definitionRequest(index, ROOT, source, on(source, '[Go](#p)', 6), includes), null)
+})
+
+test('an included crossref the render leaves literal is no usage', () => {
+  const includes = includesOf({ '/book/child.crv': 'Also </#tab>.\n' })
+  const source = '{{ child.crv }}\n\n{#tab}\n| t |\n\nSee [Go](#tab).\n'
+  assert.match(rendered(source, includes), /Also &lt;\/#tab&gt;\./)
+  const usage = on(source, '[Go](#tab)', 0)
+  assert.deepEqual(spots(referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, { line: 2, character: 2 }, { includeDeclaration: false }, includes)),
+    [[ROOT, usage.line, usage.character]])
+})

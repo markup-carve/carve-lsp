@@ -91,7 +91,7 @@ export class CrossrefModel {
    */
   target(id: string, xref: boolean): CrossrefTarget | null {
     const doc = this.targets
-    const heading = this.findHeading((candidate) => anchorHeadingId(doc, candidate) === id)
+    const heading = this.headingIds().get(id)
     if (heading?.pos) return { kind: 'heading', node: heading, pos: heading.pos }
     const caption = xref ? crossrefTargetById(doc, id) : captionTargetById(doc, id)
     if (caption?.pos) return { kind: 'caption', node: caption, pos: caption.pos }
@@ -100,6 +100,20 @@ export class CrossrefModel {
   }
 
   private blocks: Map<string, AstNode> | undefined
+  private headings: Map<string, Heading> | undefined
+
+  // The first anchored heading rendering each id.
+  private headingIds(): Map<string, Heading> {
+    if (this.headings) return this.headings
+    const headings = new Map<string, Heading>()
+    for (const node of crossrefScopeNodes(this.targets)) {
+      if (node.type !== 'heading') continue
+      const id = anchorHeadingId(this.targets, node as { attrs?: { id?: string }; generatedId?: string })
+      if (id !== undefined && !headings.has(id)) headings.set(id, node as unknown as Heading)
+    }
+    this.headings = headings
+    return headings
+  }
 
   // The first anchored block declaring each id, for fragment links.
   private blockIds(): Map<string, AstNode> {
@@ -179,7 +193,8 @@ const INLINE_HOSTS = new Set(['paragraph', 'heading', 'table_cell', 'definition_
 
 /** Whether a node with an id renders it as a block anchor: among verbatim blocks only a code block does. */
 export function declaresBlockId(node: AstNode, ancestors: readonly AstNode[]): boolean {
-  return node.type !== 'heading' && (!VERBATIM.has(node.type!) || node.type === 'code_block') &&
+  // An include directive's attributes render nothing.
+  return node.type !== 'heading' && node.type !== 'include' && (!VERBATIM.has(node.type!) || node.type === 'code_block') &&
     !ancestors.some((ancestor) => INLINE_HOSTS.has(ancestor.type!))
 }
 
