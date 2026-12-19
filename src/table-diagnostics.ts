@@ -2,7 +2,7 @@ import { DiagnosticSeverity, type Diagnostic } from 'vscode-languageserver-types
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { ownStartLine, tableRows } from './tree.js'
 import { resolvedDocument } from './parse-cache.js'
-import type { Document } from './engine.js'
+import { parse, type Document } from './engine.js'
 import { attributeTokens, openerAttributesStart, openerRunAccepted } from './attribute-tokens.js'
 import { astColumnToCharacter } from './position.js'
 
@@ -51,8 +51,9 @@ export class TableDiagnosticCollector {
     const column = astColumnToCharacter(this.lines[ownLine] ?? '', node.pos.startColumn ?? 1)
     for (const attr of openerAttributes(this.lines[ownLine] ?? '', column)) merge(effective, { ...attr, line: ownLine })
     for (const attr of effective.values()) {
-      // The table reads only the lowercase keys; another spelling is an ordinary attribute.
-      if (POSITIONAL.has(attr.name) && attr.values.length > columns) {
+      // The table reads only the lowercase keys; another spelling is an ordinary attribute. A list
+      // the table ignores as invalid has no entries to count (lint catalog, table-attribute-invalid).
+      if (POSITIONAL.has(attr.name) && attr.values.length > columns && positionalListValid(attr)) {
         this.diagnostics.push(diagnostic('table-column-arity', DiagnosticSeverity.Error, attr.line,
           attr.start, attr.end, `${attr.name} has ${attr.values.length} entries for a ${columns}-column table.`))
       }
@@ -68,6 +69,16 @@ const POSITIONAL = new Set(['aligns', 'valigns', 'widths'])
 function merge(effective: Map<string, PositionalAttribute & { line: number }>, attr: PositionalAttribute & { line: number }): void {
   const key = attr.name.toLowerCase()
   effective.set(key, { ...attr, name: effective.get(key)?.name ?? attr.name })
+}
+
+const COLUMN_FIELD: Record<string, 'align' | 'valign' | 'width'> = { aligns: 'align', valigns: 'valign', widths: 'width' }
+
+// Whether the table takes the list: the parser sets a column field from it on a table as wide as the list.
+function positionalListValid(attr: PositionalAttribute): boolean {
+  const value = attr.values.join(',').replace(/["\\]/g, '\\$&')
+  const [table] = parse(`{${attr.name}="${value}"}\n|${' x |'.repeat(attr.values.length)}\n`).children as AstNode[]
+  const field = COLUMN_FIELD[attr.name]!
+  return ((table?.columns ?? []) as Array<Record<string, unknown>>).some((column) => column[field] !== undefined)
 }
 
 function positionalAttributes(line: string, from = 0): PositionalAttribute[] {

@@ -200,11 +200,7 @@ class AnalysisDiagnostics {
   structure(tree: AnalysisTreeFacts | undefined, doc: Document | null, prepared?: PreparedLint): void {
     // The surplus arity check reports under the engine's `table-column-arity`, which 0.2.3 lint keeps off until opted in.
     if (ruleOptedIn(this.options.lint?.severities, 'table-column-arity')) {
-      // A list the engine reports as invalid it ignores, so it has no entries to count (lint catalog).
-      const at = (item: Diagnostic) => `${item.range.start.line}:${item.range.start.character}`
-      const invalid = new Set(this.diagnostics.filter((item) => item.code === 'table-attribute-invalid').map(at))
-      const tables = tree?.tables ?? tableDiagnostics(this.source, doc ?? undefined)
-      this.diagnostics.push(...tables.filter((item) => !invalid.has(at(item))))
+      this.diagnostics.push(...(tree?.tables ?? tableDiagnostics(this.source, doc ?? undefined)))
     }
     // The AST loses the source intent of a near closer, so this pass supplements lint.
     for (const fence of (tree?.fences ?? colonFenceStructure(this.source, prepared)).diagnostics) {

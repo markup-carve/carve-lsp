@@ -269,7 +269,8 @@ function authoredId(lines: string[], spanStart: number, blockLine: number, id: s
     if (COMMENT_LINE.test(text)) continue
     if (!/\{[^{}]*\}\s*$/.test(text)) return null
     const found = lastId(attributeTokens(text))
-    if (found) return found.value === id ? idRange(line, found) : null
+    // Another id may belong to a nested block's attribute line (a quote's first child), so keep looking.
+    if (found?.value === id) return idRange(line, found)
   }
   return null
 }

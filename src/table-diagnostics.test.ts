@@ -53,6 +53,8 @@ test('the arity check reads the attributes that take effect, fence openers inclu
   assert.deepEqual(surplus('```csv {table aligns=left,right,bogus}\na,b\n```\n'), [])
   assert.deepEqual(surplus('{aligns=left,right,bogus widths=1,2,3}\n| a | b |\n'),
     [[{ line: 0, character: 25 }, 'widths has 3 entries for a 2-column table.']])
+  assert.deepEqual(analyzeCarve('```csv {table aligns=left,right,bogus}\na,b\n```\n',
+    { lint: { severities: { 'table-column-arity': 'warning', 'table-attribute-invalid': 'off' } } }).diagnostics, [])
   // Only spaces and tabs pad an opener: after a nonbreaking space the run is text.
   assert.deepEqual(surplus('{table}\n```csv {aligns=left,left,left}\u00a0\na,b\n```\n'), [])
   // A run the parser rejects counts for nothing; a BOM before a first-line opener is no obstacle.

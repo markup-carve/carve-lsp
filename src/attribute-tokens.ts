@@ -158,7 +158,9 @@ function gluedRunEnds(line: string, open: number): boolean {
 
 // Only spaces and tabs pad an opener; other whitespace is text the parser keeps.
 function trimPadding(text: string): string {
-  return text.replace(/[ \t]+$/, '')
+  let end = text.length
+  while (end > 0 && (text[end - 1] === ' ' || text[end - 1] === '\t')) end -= 1
+  return text.slice(0, end)
 }
 
 /** The id a block of tokens sets: the last `#id` or `id=` (any case) wins. */

@@ -147,6 +147,13 @@ test('a quote keeps its own id when a nested opener has another', () => {
   assert.deepEqual(index.definitions('heading', 'inner').map((definition) => definition.range.start), [{ line: 1, character: 13 }])
 })
 
+test('a quote keeps its id when its first child has attributes', () => {
+  const index = new WorkspaceIndex()
+  index.update('file:///a.crv', '{#outer}\n> {#inner}\n> # Heading\n\n[o](#outer)\n', 1)
+  assert.deepEqual(index.diagnostics('file:///a.crv'), [])
+  assert.deepEqual(index.definitions('heading', 'outer').map((definition) => definition.range.start), [{ line: 0, character: 2 }])
+})
+
 test('a fence-like run in an indented paragraph is no opener', () => {
   const index = new WorkspaceIndex()
   index.update('file:///a.crv', '{#real}\n  :::> {#real}\n', 1)
