@@ -142,3 +142,17 @@ test('snippet expansion stops at the engine depth limit and never overflows the 
   assert.ok(scanDocument('file:///d.crv', source).length > 0)
   assert.equal(definitionLine(source, 'x'), refLine(source) - 5)
 })
+
+test('an unrelated snippet does not revive an unreferenced footnote', () => {
+  const source = '{$name}: Text.\n\nBody.\n\n[^n]: {#x}\n    # Hidden\n\n{#x}\n![a](a.png)\n^ Figure #: A\n\nSee </#x>.\n'
+  assert.equal(engineText(source, 'x'), 'Figure 1')
+  assert.equal(definitionLine(source, 'x'), 8)
+})
+
+test('a shallower snippet use reaches what a deep one could not', () => {
+  let source = '{$s0}: end[^b].\n\n'
+  for (let level = 1; level <= 16; level++) source += `{$s${level}}: {{ $s${level - 1} }}\n\n`
+  source += 'Use {{ $s16 }} then {{ $s1 }} then[^a].\n\n[^a]: {#x}\n    # A\n\n[^b]: {#x}\n    # B\n\nSee </#x>.\n'
+  assert.equal(engineText(source, 'x'), 'B')
+  assert.equal(definitionLine(source, 'x'), refLine(source) - 2)
+})

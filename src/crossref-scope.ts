@@ -50,7 +50,8 @@ class ScopeWalk {
   private readonly pending: AstNode[] = []
   private readonly definitions = new Map<string, AstNode>()
   private readonly snippets = new Map<string, AstNode>()
-  private readonly expanded = new Set<AstNode>()
+  // The shallowest depth each snippet was expanded at: a shallower use can reach further below the depth limit.
+  private readonly expandedAt = new Map<AstNode, number>()
   private depth = 0
   private hasInclude = false
   private drained = 0
@@ -65,8 +66,11 @@ class ScopeWalk {
     })
     this.walkBody(doc.children)
     this.drain()
-    // An include may reference any root footnote, and another file may use a snippet defined here, so neither rules one out.
-    if (!this.hasInclude && this.snippets.size === 0) return
+    // Another file may use a snippet defined here: what its body references stays in scope, after the local uses.
+    for (const snippet of this.snippets.values()) this.expandSnippet(snippet)
+    this.drain()
+    // An include may reference any root footnote, so with one present none is ruled out.
+    if (!this.hasInclude) return
     for (const note of this.definitions.values()) this.queue(note)
     this.drain()
   }
@@ -109,13 +113,18 @@ class ScopeWalk {
 
   private expand(use: AstNode): void {
     const snippet = typeof use.name === 'string' ? this.snippets.get(use.name) : undefined
-    // Once per snippet: a later use meets no footnote reference the first did not, and a chain of uses stays linear.
-    // Past the engine's nesting limit (`SNIPPET_DEPTH`) a use stays source text and expands nothing.
-    if (!snippet || this.expanded.has(snippet) || this.depth + 1 > SNIPPET_DEPTH) return
-    this.expanded.add(snippet)
-    this.depth++
+    if (snippet) this.expandSnippet(snippet)
+  }
+
+  private expandSnippet(snippet: AstNode): void {
+    const depth = this.depth + 1
+    // Past the engine's nesting limit (`SNIPPET_DEPTH`) a use stays source text and expands nothing. A use no
+    // shallower than an earlier one meets no footnote reference that one did not, so a chain of uses stays linear.
+    if (depth > SNIPPET_DEPTH || (this.expandedAt.get(snippet) ?? Infinity) <= depth) return
+    this.expandedAt.set(snippet, depth)
+    this.depth = depth
     this.walkBody(snippet.children ?? [])
-    this.depth--
+    this.depth = depth - 1
   }
 }
 
