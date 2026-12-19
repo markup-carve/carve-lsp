@@ -1,16 +1,30 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { analyzeCarve } from './analyze.js'
+import { DiagnosticSeverity } from 'vscode-languageserver-types'
 import { tableDiagnostics } from './table-diagnostics.js'
 
-const codes = (source: string) => analyzeCarve(source).diagnostics.map((item) => item.code).filter((code) => String(code).startsWith('table-'))
+const ARITY_ON = { lint: { severities: { 'table-column-arity': 'warning' as const } } }
+const codes = (source: string, options?: Parameters<typeof analyzeCarve>[1]) =>
+  analyzeCarve(source, options).diagnostics.map((item) => item.code).filter((code) => String(code).startsWith('table-'))
 
 test('reports each #1344 table diagnostic once, from the engine or this pass', () => {
   // 0.2 C2-B-171, C2-B-182: the 0.1.13 `|=>` and `|>` prefixes are cell text, so the shapes use the braced
   // marks, and padding is a block glued to a mark (lint-rules.json `table-marker-run-padding`).
-  assert.deepEqual(codes('{aligns="left" widths="60,50"}\n|={>} Head |= Other |\n|{.c}>body | x |\n').sort(),
+  // `table-column-arity` is a style rule 0.2.3 lint keeps off until a severity opts in.
+  assert.deepEqual(codes('{aligns="left" widths="60,50"}\n|={>} Head |= Other |\n|{.c}>body | x |\n', ARITY_ON).sort(),
     ['table-column-arity', 'table-column-overlap', 'table-marker-run-padding', 'table-width-total'])
   assert.deepEqual(codes('| x |{.a}<c |{.b}>d |\n'), ['table-marker-run-padding', 'table-marker-run-padding'])
+})
+
+test('the surplus arity check follows the engine rule opt-in', () => {
+  const surplus = '{aligns="left,right,center"}\n| a | b |\n'
+  assert.deepEqual(codes(surplus), [])
+  assert.deepEqual(codes(surplus, { lint: { severities: { 'table-column-arity': 'off' } } }), [])
+  const [arity, ...rest] = analyzeCarve(surplus, ARITY_ON).diagnostics.filter((item) => item.code === 'table-column-arity')
+  assert.equal(rest.length, 0)
+  assert.equal(arity?.severity, DiagnosticSeverity.Warning)
+  assert.deepEqual(arity?.range.start, { line: 0, character: 1 })
 })
 
 test('flags more positional entries than columns', () => {

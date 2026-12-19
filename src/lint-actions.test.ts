@@ -76,7 +76,10 @@ test('a refused plus line gets no escape action', () => {
     assert.equal(applyFirst(source, 'Escape the +'), undefined, source)
   }
   const attached = '- a\n+\n- b\n'
-  assert.ok(analyzeCarve(attached, UPGRADE).diagnostics.some((d) => d.code === 'plus-attach'))
+  // `plus-attach` is a style rule 0.2.3 lint keeps off until a severity opts in.
+  assert.ok(!analyzeCarve(attached, UPGRADE).diagnostics.some((d) => d.code === 'plus-attach'))
+  const plusAttach = { lint: { upgrade: true, severities: { 'plus-attach': 'warning' as const } } }
+  assert.ok(analyzeCarve(attached, plusAttach).diagnostics.some((d) => d.code === 'plus-attach'))
   assert.equal(applyFirst(attached, 'Escape the +'), undefined)
 })
 

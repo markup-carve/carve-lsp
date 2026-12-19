@@ -196,7 +196,10 @@ class AnalysisDiagnostics {
   }
 
   structure(tree: AnalysisTreeFacts | undefined, doc: Document | null, prepared?: PreparedLint): void {
-    this.diagnostics.push(...(tree?.tables ?? tableDiagnostics(this.source, doc ?? undefined)))
+    // The surplus arity check reports under the engine's `table-column-arity`, which 0.2.3 lint keeps off until opted in.
+    if (ruleOptedIn(this.options.lint?.severities, 'table-column-arity')) {
+      this.diagnostics.push(...(tree?.tables ?? tableDiagnostics(this.source, doc ?? undefined)))
+    }
     // The AST loses the source intent of a near closer, so this pass supplements lint.
     for (const fence of (tree?.fences ?? colonFenceStructure(this.source, prepared)).diagnostics) {
       const duplicate = this.diagnostics.some((entry) => entry.code === fence.code &&
@@ -657,6 +660,11 @@ function lintRules(severities: NonNullable<AnalyzeOptions['lint']>['severities']
   const known = entries.filter(([id]) => isLintRule(id))
   if (known.length === 0) return undefined
   return Object.fromEntries(known.map(([id, severity]) => [id, severity === 'off' ? 'off' : 'on']))
+}
+
+function ruleOptedIn(severities: NonNullable<AnalyzeOptions['lint']>['severities'], id: string): boolean {
+  const severity = severities?.[id]
+  return severity !== undefined && severity !== 'off'
 }
 
 // An engine without the `upgrade` option predates C2-W-156 and runs the migration rules unasked.
