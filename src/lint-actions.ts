@@ -117,19 +117,15 @@ function nearMissEdit(lines: string[], diagnostic: Diagnostic): { edit: TextEdit
   if (!match) return null
   const [, wrong, right] = match as unknown as [string, string, string]
   const hits: Array<{ line: number; character: number }> = []
-  for (let line = diagnostic.range.start.line; line >= 0; line--) {
+  const first = diagnostic.range.start.line
+  // A list marker line above counts only as the marker of the item the block continues.
+  let itemContinues = !LIST_MARKER.test(lines[first] ?? '')
+  for (let line = first; line >= 0; line--) {
     const text = lines[line] ?? ''
-    let from = 0
-    // An attribute line, also after a quote or list marker that opens the block's container.
-    if (!/^\s*(?:(?:>|[-*+]|\d+[.)])\s*)*\{.*\}\s*$/.test(text)) {
-      if (line < diagnostic.range.start.line) {
-        if (/^\s*(?:>\s*)*%%/.test(text)) continue
-        break
-      }
-      // The block's own line: only a fence opener's trailing attribute blocks hold keys.
-      from = openerAttributesStart(text, diagnostic.range.start.character)
-      if (from === -1) continue
-    }
+    const from = line === first ? ownLineFrom(text, diagnostic.range.start.character) : aboveLineFrom(text, itemContinues)
+    if (from === 'skip') continue
+    if (from === 'stop') break
+    if (line !== first && LIST_MARKER.test(text)) itemContinues = false
     for (const token of attributeTokens(text, from)) {
       if ((token.kind === 'word' || token.kind === 'pair') && token.key === wrong) hits.push({ line, character: token.start })
     }
@@ -140,6 +136,22 @@ function nearMissEdit(lines: string[], diagnostic: Diagnostic): { edit: TextEdit
     edit: { range: { start: { line, character }, end: { line, character: character + wrong.length } }, newText: right },
     title: `Change "${wrong}" to "${right}"`,
   }
+}
+
+const LIST_MARKER = /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])(?:\s|\{)/
+
+// The block's own line: a fence opener's trailing blocks, or the whole line when it is an attribute line.
+function ownLineFrom(text: string, column: number): number | 'skip' {
+  const from = openerAttributesStart(text, column)
+  if (from !== -1) return from
+  return /^\s*(?:>\s*)*\{.*\}\s*$/.test(text) ? 0 : 'skip'
+}
+
+// An attribute line above the block, also after the marker of the item the block continues.
+function aboveLineFrom(text: string, itemContinues: boolean): number | 'skip' | 'stop' {
+  if (/^\s*(?:>\s*)*\{.*\}\s*$/.test(text)) return 0
+  if (itemContinues && /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s*\{.*\}\s*$/.test(text)) return 0
+  return /^\s*(?:>\s*)*%%/.test(text) ? 'skip' : 'stop'
 }
 
 /** Appends a block at the end, after a blank line so it cannot join a trailing paragraph. */

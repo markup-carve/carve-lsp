@@ -141,6 +141,9 @@ test('replaces a near-miss consumed key in a fence opener\'s attribute block', (
     "{table}\n%% c\n```csv {title='a tabel b'}\na,b\n```\n")
   // The same word on the list marker line and on the opener: no single place to change.
   assert.equal(applyFirst('- {tabel}\n  ```csv {tabel}\n  a,b\n  ```\n', 'Change "tabel"', {}), undefined)
+  // A sibling item's line is not the block's: the opener's key is the only one.
+  assert.equal(applyFirst('- {tabel}\n- ```csv {tabel}\n  a,b\n  ```\n', 'Change "tabel"', {}), '- {tabel}\n- ```csv {table}\n  a,b\n  ```\n')
+  assert.equal(applyFirst('-{.wide} ```csv "{tabel %}" {tabel}\n  a,b\n  ```\n', 'Change "tabel"', {}), '-{.wide} ```csv "{tabel %}" {table}\n  a,b\n  ```\n')
   // The same word above and on the opener: no single place to change.
   assert.equal(applyFirst('{tabel}\n```csv {tabel}\na,b\n```\n', 'Change "tabel"', {}), undefined)
 })
