@@ -362,3 +362,19 @@ test('crossref text has one space before the number, as the engine renders it', 
   const items = completionAt(source, { line: 10, character: 7 })
   assert.deepEqual(items.map((item) => [item.label, item.detail]), [['one', 'Listing 1 (listing)'], ['f', 'Fig. 1 (figure)']])
 })
+
+test('an uncaptioned image in a group is no panel, so a listing after it takes letter a', () => {
+  const source = '{#g}\n::: figure\n![a](a.png)\n\n{#one}\n```js\nx\n```\n^ (a) L\n\n{#t}\n|x|\n:::\n^ Figure #: G\n\nSee </#'
+  const items = completionAt(source, { line: 15, character: 7 })
+  assert.deepEqual(items.map((item) => [item.label, item.detail]), [
+    ['g', 'Figure 1 (composite figure)'], ['one', 'Figure 1a (panel)'], ['t', 'Figure 1b (panel)'],
+  ])
+  const group = analyzeCarve(source).symbols.find((symbol) => symbol.detail?.endsWith('panels'))
+  assert.equal(group?.detail, '2 panels')
+  assert.deepEqual(group?.children?.map((child) => child.name), ['(a) L', 'Panel b'])
+})
+
+test('a crossref label keeps a no-break space the engine keeps', () => {
+  const source = '{#f}\n![b](b.png)\n^ Fig.\u00a0 #: B\n\nSee </#'
+  assert.deepEqual(completionAt(source, { line: 4, character: 7 }).map((item) => item.detail), ['Fig.\u00a0 1 (figure)'])
+})

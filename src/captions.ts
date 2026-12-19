@@ -113,7 +113,7 @@ export function panelLetter(index: number): string {
 }
 
 /**
- * A group's panels are its DIRECT `figure`, `table` and captioned listing children, in source
+ * A group's panels are its DIRECT tables and captioned children, in source
  * order (§4c). Everything else in the body is plain group content: it can still
  * hold crossref targets of its own, but it draws no letter and does not shift
  * the letters of the panels around it.
@@ -126,7 +126,7 @@ function collectPanels(
 ): void {
   let panelIndex = 0
   for (const child of group.children) {
-    if (!isFigure(child) && child.type !== 'table' && !isCaptionedListing(child)) continue
+    if (!isPanel(child)) continue
     panels.add(child)
     pushTarget(
       targets,
@@ -138,9 +138,10 @@ function collectPanels(
   }
 }
 
-// An uncaptioned listing in a group draws no letter: the engine leaves its crossref as text.
-function isCaptionedListing(node: BlockNode): boolean {
-  return node.type === 'code_block' && (node as { caption?: CaptionNode }).caption !== undefined
+/** A group's panel: a table, or any other block with a caption (a nested group is neither). Shared with the outline. */
+export function isPanel(node: BlockNode): boolean {
+  if (node.type === 'figure_group') return false
+  return node.type === 'table' || (node as { caption?: CaptionNode }).caption !== undefined
 }
 
 function pushTarget(
@@ -167,8 +168,9 @@ function captionRefText(caption: readonly InlineNode[] | undefined): string | nu
     if (node.type === 'caption_number') {
       const n = (node as { n?: number }).n
       if (typeof n !== 'number') return null
-      // The engine writes one space between the label and the number, whatever the author typed.
-      return `${out.trim()} ${n}`.trim()
+      // The engine trims spaces, tabs and line feeds off the label, then writes one space before the number.
+      const label = out.replace(/[ \t\n]+$/, '')
+      return label === '' ? String(n) : `${label} ${n}`
     }
     out += plainText([node])
   }

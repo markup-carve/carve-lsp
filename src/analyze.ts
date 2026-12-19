@@ -27,7 +27,7 @@ import {
 } from './engine.js'
 import { portableIncludePaths, type IncludePaths } from './include-paths.js'
 import { smartPunctuationText } from './inline-text.js'
-import { panelLetter } from './captions.js'
+import { isPanel, panelLetter } from './captions.js'
 import { includeDenialCode } from './include-denial.js'
 import {
   resolveIncludes,
@@ -47,7 +47,7 @@ import { headingSections, type HeadingSite } from './folding.js'
 import { collectAnalysisTree, type AnalysisTreeFacts } from './analysis-tree.js'
 import type { FindingRangeCache } from './finding-ranges.js'
 import { parsedSource, resolvedDocument } from './parse-cache.js'
-import { captionInlines, isFigure, ownStartLine } from './tree.js'
+import { captionInlines, ownStartLine } from './tree.js'
 
 export interface AnalyzeOptions {
   /** URI used for diagnostic related-information locations. */
@@ -521,10 +521,6 @@ function walkOutline(doc: Document): OutlineEntry[] {
 }
 
 /** A group's panels are its direct `figure` and `table` children (§4c). */
-function isPanel(node: BlockNode): boolean {
-  return isFigure(node) || node.type === 'table'
-}
-
 function figureGroupSymbol(group: Extract<BlockNode, { type: 'figure_group' }>, lines: readonly string[]): DocumentSymbol {
   const range = blockRange(group, lines)
   const panels = group.children.filter(isPanel)
