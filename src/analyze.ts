@@ -673,6 +673,7 @@ export function fixOptions(settings: AnalyzeOptions['lint']): Omit<LintOptions, 
   const rules = lintRules(settings?.severities)
   return {
     ...(settings?.platforms?.length ? { platforms: settings.platforms } : {}),
+    ...(settings?.extensions?.includes('semantic-span') ? { extensions: semanticSpan().extensions } : {}),
     ...(rules ? { rules: rules as LintOptions['rules'] } : {}),
     ...(settings?.upgrade === true ? { upgrade: true } : {}),
   }

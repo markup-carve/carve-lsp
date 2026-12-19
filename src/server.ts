@@ -618,7 +618,7 @@ connection.onRequest(CodeActionRequest.type, async (params) => {
     ? [
         ...(upgrade ? [upgrade] : []),
         ...migrationCodeActions(params.textDocument.uri, document.getText(), params.context.diagnostics, fixOptions({
-          platforms: carveSettings.platforms, upgrade: carveSettings.lintUpgrade, severities: carveSettings.severities,
+          platforms: carveSettings.platforms, extensions: carveSettings.extensions, upgrade: carveSettings.lintUpgrade, severities: carveSettings.severities,
         })),
         ...lintCodeActions(params.textDocument.uri, document.getText(), params.context.diagnostics),
         ...(!params.context.only || params.context.only.some(kind => CodeActionKind.RefactorRewrite === kind || CodeActionKind.RefactorRewrite.startsWith(kind + '.'))

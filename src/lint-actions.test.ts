@@ -182,6 +182,12 @@ test('Fix All rewrites a style rule only when the settings turn it on', () => {
   assert.equal(fixAll({}), undefined)
   assert.equal(fixAll({ severities: { 'plus-attach': 'off' } }), undefined)
   assert.equal(fixAll({ severities: { 'plus-attach': 'warning' } })?.edit?.changes?.['file:///a.crv']?.[0]?.newText, '- text\n')
+  // With the extension on, the engine declines a rewrite that would move a semantic attribute off its span.
+  const semantic = '_hello_{samp}\n'
+  const lint = { extensions: ['semantic-span'], severities: { 'djot-emphasis-underscore': 'warning' as const } }
+  const action = migrationCodeActions('file:///a.crv', semantic, analyzeCarve(semantic, { lint }).diagnostics, fixOptions(lint))
+    .find((candidate) => candidate.title.startsWith('Fix all'))
+  assert.equal(action, undefined)
 })
 
 test('replaces a near-miss consumed key with the key the engine suggests', () => {
