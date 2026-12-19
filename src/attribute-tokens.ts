@@ -23,12 +23,13 @@ export function attributeTokens(line: string, from = 0): AttributeToken[] {
   const tokens: AttributeToken[] = []
   let at = line.indexOf('{', from)
   while (at !== -1) {
-    at = blockTokens(line, at + 1, tokens)
-    at = line.indexOf('{', at)
+    const end = blockTokens(line, at + 1, tokens)
+    at = end === -1 ? -1 : line.indexOf('{', end)
   }
   return tokens
 }
 
+// The index after the block's closing brace, or -1 when the line ends first (an unclosed block).
 function blockTokens(line: string, from: number, tokens: AttributeToken[]): number {
   let at = from
   while (at < line.length) {
@@ -39,7 +40,7 @@ function blockTokens(line: string, from: number, tokens: AttributeToken[]): numb
     if (char === '"' || char === "'") { at = quotedEnd(line, at); continue }
     at = nameToken(line, at, tokens)
   }
-  return at
+  return -1
 }
 
 function nameToken(line: string, start: number, tokens: AttributeToken[]): number {
@@ -123,7 +124,7 @@ function gluedRunEnds(line: string, open: number): boolean {
     const tokens: AttributeToken[] = []
     const end = blockTokens(line, at + 1, tokens)
     // An empty or unclosed block voids the whole run.
-    if (tokens.length === 0 || line[end - 1] !== '}') return false
+    if (tokens.length === 0 || end === -1) return false
     at = end
   }
   return line.slice(at).trim() === ''

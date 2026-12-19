@@ -110,6 +110,7 @@ test('the declared id is the one the attribute block sets, quoted text aside', (
   // Blocks that are not one glued run ending the opener are no attributes.
   assert.deepEqual(declared('{#fig}\n::: note {#b} {.x}\nabc\n:::\n'), [{ line: 0, character: 2 }])
   assert.deepEqual(declared('  {#fig}\n::: note {#inner}{}\nbody\n:::\n'), [{ line: 0, character: 4 }])
+  assert.deepEqual(declared('{#fig}\n::: note {#inner}{title="oops}\nbody\n:::\n'), [{ line: 0, character: 2 }])
   // 0.2 has no tilde fence: the escaped text is paragraph content.
   assert.deepEqual(declared('{#fig}\n~~~ \\{#fig}\n'), [{ line: 0, character: 2 }])
   // A captioned code block is a numbered listing, whichever line carries its id.

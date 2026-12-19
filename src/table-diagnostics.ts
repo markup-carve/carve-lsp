@@ -72,9 +72,9 @@ function merge(effective: Map<string, PositionalAttribute & { line: number }>, a
 
 function positionalAttributes(line: string, from = 0): PositionalAttribute[] {
   return attributeTokens(line, from)
-    // A bare key has no entries, but it overrides and keeps its spelling like any key.
+    // A bare or empty key has no entries (C2-I-029), but it overrides and keeps its spelling like any key.
     .filter((token) => (token.kind === 'pair' || token.kind === 'word') && POSITIONAL.has(token.key.toLowerCase()))
-    .map((token) => ({ name: token.key, values: token.kind === 'word' ? [] : token.value.split(','), start: token.start, end: token.end }))
+    .map((token) => ({ name: token.key, values: token.kind === 'word' || token.value === '' ? [] : token.value.split(','), start: token.start, end: token.end }))
 }
 
 // The trailing attribute blocks of a code fence opener (a CSV or TSV table).
