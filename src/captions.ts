@@ -6,7 +6,7 @@ import {
   type Position as SourcePosition,
 } from './engine.js'
 import { smartPunctuationText } from './inline-text.js'
-import { crossrefScopeNodes } from './crossref-scope.js'
+import { crossrefScopeNodes, resolvedNode } from './crossref-scope.js'
 import { captionInlines, isFigure } from './tree.js'
 
 /**
@@ -92,17 +92,19 @@ function collectTargets(doc: Document): CaptionTarget[] {
   for (const node of crossrefScopeNodes(doc)) {
     const block = node as unknown as BlockNode
     if (panels.has(node)) continue
+    // The number comes from the resolved view: a footnote reached only through a snippet is numbered there alone.
+    const numbered = resolvedNode(doc, block)
     if (block.type === 'figure_group') {
-      const groupText = captionRefText(captionInlines(block.caption))
+      const groupText = captionRefText(captionInlines((numbered as typeof block).caption))
       pushTarget(targets, block, 'composite figure', groupText)
       collectPanels(block, groupText, targets, panels)
     } else if (isFigure(block)) {
-      pushTarget(targets, block, 'figure', captionRefText(captionInlines((block as { caption?: CaptionNode }).caption)))
+      pushTarget(targets, block, 'figure', captionRefText(captionInlines((numbered as { caption?: CaptionNode }).caption)))
     } else if (block.type === 'table') {
-      pushTarget(targets, block, 'table', captionRefText(captionInlines(block.caption)))
+      pushTarget(targets, block, 'table', captionRefText(captionInlines((numbered as typeof block).caption)))
     } else if (block.type === 'code_block') {
       // Only a numbered listing: an unnumbered one would shadow a numbered host that reuses its id.
-      const text = captionRefText(captionInlines(block.caption))
+      const text = captionRefText(captionInlines((numbered as typeof block).caption))
       if (text !== null) pushTarget(targets, block, 'listing', text)
     }
   }

@@ -45,10 +45,16 @@ export function definitionAt(
   //    [Heading][] with no matching definition
   const crossref = siteAt(model, position, (site) => site.kind === 'heading' && !site.declaration)
   if (crossref) {
-    const local = crossref.implicit ? headingLocation(uri, source, model, crossref.key, crossref.label) : findHeadingById(uri, source, model, crossref.key, crossref.node?.type === 'xref')
+    const xref = crossref.node?.type === 'xref'
+    // With a resolver the merged tree decides: an include can contribute the reference that numbers a root footnote first.
+    if (!crossref.implicit) {
+      const merged = resolveCrossrefAcrossSeam(uri, source, crossref.key, includes, xref)
+      if (merged) return merged
+    }
+    const local = crossref.implicit ? headingLocation(uri, source, model, crossref.key, crossref.label) : findHeadingById(uri, source, model, crossref.key, xref)
     if (local) return local
     // 2b. The same reference, satisfied by a heading an include contributed.
-    return resolveCrossrefAcrossSeam(source, crossref.key, includes, crossref.node?.type === 'xref')
+    return crossref.implicit ? resolveCrossrefAcrossSeam(uri, source, crossref.key, includes, xref) : null
   }
 
   // 3. Footnote reference [^name]
@@ -122,7 +128,8 @@ function findCitationDef(model: ReferenceModel, lines: string[], key: string): n
 // ---------------------------------------------------------------------------
 
 /**
- * A crossref whose target an INCLUDE contributes.
+ * A crossref resolved through the merged document: its target may sit in an
+ * INCLUDE, or in the root at a place the includes' references decide.
  *
  * Resolved through the merged document rather than by searching each child's
  * own source, because the id the author writes is the id the MERGE produced: a
@@ -136,6 +143,7 @@ function findCitationDef(model: ReferenceModel, lines: string[], key: string): n
  * looks like a path and opens nothing.
  */
 function resolveCrossrefAcrossSeam(
+  uri: string,
   source: string,
   targetId: string,
   includes: IncludeOptions | undefined,
@@ -162,14 +170,14 @@ function resolveCrossrefAcrossSeam(
   const pos =
     findHeadingWithId(merged, targetId)?.pos ??
     (xref ? crossrefTargetById(merged, targetId) : captionTargetById(merged, targetId))?.pos
-  if (!pos || pos.file === undefined) return null
-
-  const child = resolution.documents.find((document) => document.id === pos.file)
-  if (child?.watch === undefined) return null
+  if (!pos) return null
+  // A target in the root itself sits in the open document.
+  const child = pos.file === undefined ? { source, watch: undefined } : resolution.documents.find((document) => document.id === pos.file)
+  if (!child || (pos.file !== undefined && child.watch === undefined)) return null
 
   const childLine = ownStartLine(pos, sourceLines(child.source))
   return {
-    uri: (includes.paths ?? portableIncludePaths).toUri(child.watch),
+    uri: child.watch === undefined ? uri : (includes.paths ?? portableIncludePaths).toUri(child.watch),
     range: {
       start: { line: childLine, character: 0 },
       end: {

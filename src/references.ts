@@ -3,7 +3,7 @@ import { type Document, type InlineNode } from './engine.js'
 import { headingId, ownStartLine } from './tree.js'
 import { astColumnToCharacter } from './position.js'
 import { smartPunctuationText } from './inline-text.js'
-import { captionTargetById, captionTargets } from './captions.js'
+import { captionTargetById, captionTargets, crossrefTargetById } from './captions.js'
 import { walkNodes } from './ast-walk.js'
 import { crossrefScopeNodes } from './crossref-scope.js'
 import { contains, implicitKey, inVerbatim, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
@@ -93,7 +93,7 @@ function resolveHeadingGroup(
   // Cursor on </#id>, [text](#id) or a collapsed [Heading][]
   const usage = siteAt(model, position, (site) => site.kind === 'heading' && !site.declaration)
   if (!usage) return null
-  const declaration = findDeclarationById(model, usage.key)
+  const declaration = findDeclarationById(model, usage.key, usage.node?.type === 'xref')
   if (declaration === null) return []
   return collectRefs(uri, model, usage.key, declaration, context)
 }
@@ -120,11 +120,9 @@ function resolveCaptionDeclarationGroup(
 ): Location[] | null {
   const declared = captionIdDeclaredAt(model, position)
   if (declared === null) return null
-  const declaration = findDeclarationById(model, declared)
-  if (declaration === null) return []
   // A heading that reuses the id owns its references; this line declares nothing.
-  if (declaration.kind !== 'caption') return null
-  return collectRefs(uri, model, declared, declaration, context)
+  if (findDeclarationById(model, declared.id)?.kind !== 'caption') return null
+  return collectRefs(uri, model, declared.id, { line: declared.line, kind: 'caption' }, context)
 }
 
 /**
@@ -132,12 +130,15 @@ function resolveCaptionDeclarationGroup(
  * the authored id is written on (an attribute line above, or since 0.2.3 the
  * host's own opener), which the reference model recorded as its key range.
  */
-function captionIdDeclaredAt(model: ReferenceModel, position: Position): string | null {
+function captionIdDeclaredAt(model: ReferenceModel, position: Position): { id: string, line: number } | null {
   if (!model.doc) return null
   // An id under the cursor wins over a host that merely shares its line (a panel opening with a table).
   const written = siteAt(model, position, (site) => site.kind === 'caption' && site.declaration && site.keyRange !== null && contains(site.keyRange, position))
   // On another block's id (a list item's marker attributes, say) the line declares nothing.
-  if (written) return captionTargetById(model.doc, written.key)?.pos === written.node?.pos ? written.key : null
+  if (written) {
+    const pos = written.node?.pos
+    return pos !== undefined && ownsId(model.doc, written.key, pos) ? { id: written.key, line: ownStartLine(pos, model.lines) } : null
+  }
   const lineIndex = position.line
   // Keyed by host, so another block reusing the id declares nothing for this one.
   const declaredOn = new Map<object, number>()
@@ -146,12 +147,17 @@ function captionIdDeclaredAt(model: ReferenceModel, position: Position): string 
   }
   for (const target of captionTargets(model.doc)) {
     // A host that lost its id to an earlier one reusing it declares nothing.
-    if (!target.pos || captionTargetById(model.doc, target.id) !== target) continue
+    if (!target.pos || !ownsId(model.doc, target.id, target.pos)) continue
     const hostLine = ownStartLine(target.pos, model.lines)
     const declares = lineIndex === hostLine || lineIndex === declaredOn.get(target.pos)
-    if (declares && position.character >= spanColumn(model, target.pos, lineIndex)) return target.id
+    if (declares && position.character >= spanColumn(model, target.pos, lineIndex)) return { id: target.id, line: hostLine }
   }
   return null
+}
+
+// A host owns its id when a fragment link or a crossref resolves to it: the first host, or the first numbered one.
+function ownsId(doc: Document, id: string, pos: object): boolean {
+  return captionTargetById(doc, id)?.pos === pos || crossrefTargetById(doc, id)?.pos === pos
 }
 
 // The id of the listing whose opener, or authored id line, is this line, when that listing is the id's crossref target.
@@ -185,6 +191,7 @@ type Declaration = { line: number; kind: 'heading' | 'caption'; text?: string }
 function findDeclarationById(
   model: ReferenceModel,
   targetId: string,
+  xref = false,
 ): Declaration | null {
   const doc = model.doc
   if (!doc) return null
@@ -196,7 +203,8 @@ function findDeclarationById(
       text: implicitKey(headingPlainText(heading.children)),
     }
   }
-  const caption = captionTargetById(doc, targetId)
+  // A crossref takes the first numbered host, a fragment link the first host.
+  const caption = xref ? crossrefTargetById(doc, targetId) : captionTargetById(doc, targetId)
   if (caption?.pos) return { line: ownStartLine(caption.pos, model.lines), kind: 'caption' }
   return null
 }
@@ -236,8 +244,19 @@ function collectRefs(
     locs.push(lineLocation(uri, defLine, 0, model.lines[defLine]?.length ?? 0))
   }
 
+  // A crossref and a fragment link spelling the same id can reach different hosts: keep the usages that reach this one.
+  const reaches = new Map<boolean, boolean>()
+  const reachesHere = (xref: boolean): boolean => {
+    let answer = reaches.get(xref)
+    if (answer === undefined) {
+      answer = findDeclarationById(model, id, xref)?.line === defLine
+      reaches.set(xref, answer)
+    }
+    return answer
+  }
   for (const site of model.sites) {
     if (site.kind !== 'heading' || site.declaration || site.key !== id) continue
+    if (!reachesHere(site.node?.type === 'xref')) continue
     // A collapsed [text][] reaches headings only, and only when it spells the
     // heading's text exactly - see the note on this function.
     if (site.implicit && (declaration.kind !== 'heading' || declaration.text !== implicitKey(site.label ?? ''))) continue
