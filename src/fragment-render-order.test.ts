@@ -74,3 +74,9 @@ test('a note only an unused snippet references stays behind rendered content', (
   assert.doesNotMatch(render(source), /Hidden/)
   assert.equal(fragmentTarget(source), 8)
 })
+
+test('an unresolved code include yields its id to a heading that renders it', () => {
+  const source = '{#x}\n{{ child.js @code:js }}\n\n{#x}\n# H\n\nSee [go](#x).\n'
+  assert.doesNotMatch(render(source), /<p id="x"/)
+  assert.equal(fragmentTarget(source), 4)
+})

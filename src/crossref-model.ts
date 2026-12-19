@@ -166,15 +166,20 @@ export class CrossrefModel {
     // one with no note to place, is a div.
     const placement = rendersNotes(doc) ? placementDirective(doc) : undefined
     const fragments = new Map<string, CrossrefTarget>()
+    const fallbacks = new Map<string, CrossrefTarget>()
     for (const node of renderOrder(doc, placement)) {
       const found = this.anchorOf(node, captions.get(node.pos as object), eligible.has(node) && node !== placement)
-      if (found && !fragments.has(found.id)) fragments.set(found.id, found.target)
+      const into = found?.fallback ? fallbacks : fragments
+      if (found && !into.has(found.id)) into.set(found.id, found.target)
     }
+    for (const [id, target] of fallbacks) if (!fragments.has(id)) fragments.set(id, target)
     this.fragments = fragments
     return fragments
   }
 
-  private anchorOf(node: AstNode, caption: CaptionTarget | undefined, block: boolean): { id: string, target: CrossrefTarget } | null {
+  // An unresolved code include renders literal text standalone, but a file including it may resolve it: it answers only
+  // an id nothing rendered claims.
+  private anchorOf(node: AstNode, caption: CaptionTarget | undefined, block: boolean): { id: string, target: CrossrefTarget, fallback?: boolean } | null {
     const pos = node.pos as SourcePosition | undefined
     if (!pos) return null
     if (node.type === 'heading') {
@@ -185,7 +190,7 @@ export class CrossrefModel {
     const id = (node.attrs as { id?: string } | undefined)?.id
     // A code include that produced no code block anchors nothing.
     const failed = node.type === 'include' && !Array.isArray(node.children)
-    return id !== undefined && block && !(this.merge && failed) ? { id, target: { kind: 'block', node, pos } } : null
+    return id !== undefined && block && !(this.merge && failed) ? { id, target: { kind: 'block', node, pos }, fallback: failed } : null
   }
 
   /** Whether a root node is the host `id` resolves to. */
