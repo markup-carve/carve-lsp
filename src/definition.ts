@@ -8,7 +8,7 @@ import { includeDefinitionAt } from './include-definition.js'
 import { resolveIncludes, v2IncludeConfig, type IncludeOptions } from './includes.js'
 import { portableIncludePaths } from './include-paths.js'
 import { walkNodes } from './ast-walk.js'
-import { anchorHeadingId, crossrefScopeNodes } from './crossref-scope.js'
+import { anchorHeadingId, crossrefScopeNodes, resolvedNode } from './crossref-scope.js'
 import { implicitKey, inVerbatim, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
 
 /**
@@ -47,14 +47,15 @@ export function definitionAt(
   if (crossref) {
     const xref = crossref.node?.type === 'xref'
     // With a resolver the merged tree decides: an include can contribute the reference that numbers a root footnote first.
+    // A merge that ran answers misses as well as hits; the standalone document answers only when none ran.
     if (!crossref.implicit) {
       const merged = resolveCrossrefAcrossSeam(uri, source, crossref.key, includes, xref)
-      if (merged) return merged
+      if (merged !== undefined) return merged
     }
     const local = crossref.implicit ? headingLocation(uri, source, model, crossref.key, crossref.label) : findHeadingById(uri, source, model, crossref.key, xref)
     if (local) return local
     // 2b. The same reference, satisfied by a heading an include contributed.
-    return crossref.implicit ? resolveCrossrefAcrossSeam(uri, source, crossref.key, includes, xref) : null
+    return crossref.implicit ? resolveCrossrefAcrossSeam(uri, source, crossref.key, includes, xref) ?? null : null
   }
 
   // 3. Footnote reference [^name]
@@ -148,8 +149,8 @@ function resolveCrossrefAcrossSeam(
   targetId: string,
   includes: IncludeOptions | undefined,
   xref: boolean,
-): Location | null {
-  if (!includes?.resolver) return null
+): Location | null | undefined {
+  if (!includes?.resolver) return undefined
 
   // One resolution pass: the merged tree and the child sources its positions point into come from the same reads.
   // Resolved after the merge, so a heading carries the id the whole document
@@ -157,7 +158,7 @@ function resolveCrossrefAcrossSeam(
   // id the merge renamed is already renamed here.
   const resolution = resolveIncludes(source, includes)
   const merged = resolution.expanded
-  if (!merged) return null
+  if (!merged) return undefined
   // A crossref reaches a CAPTIONED HOST as well - a figure, a table, a
   // composite figure or one of its panels (PART 9R R4) - and reaches it in the
   // open document already. An include seam that resolved only headings would
@@ -234,7 +235,7 @@ function findHeadingById(uri: string, source: string, model: ReferenceModel, tar
 function headingLocation(uri: string, source: string, model: ReferenceModel, targetId: string, text?: string): Location | null {
   const heading = model.doc ? findHeadingWithId(model.doc, targetId) : null
   if (!heading?.pos) return null
-  if (text !== undefined && implicitKey(headingPlainText(heading.children)) !== implicitKey(text)) return null
+  if (text !== undefined && implicitKey(headingPlainText(resolvedNode(model.doc!, heading).children)) !== implicitKey(text)) return null
   const line = ownStartLine(heading.pos, sourceLines(source))
   return {
     uri,

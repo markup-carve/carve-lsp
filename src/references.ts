@@ -90,7 +90,15 @@ function resolveHeadingGroup(
     return collectRefs(uri, model, heading.key, { line: position.line, kind: 'heading', text }, context)
   }
 
-  // Cursor on </#id>, [text](#id) or a collapsed [Heading][]
+  return usageGroup(uri, model, position, context)
+}
+
+/** Cursor on `</#id>`, `[text](#id)` or a collapsed `[Heading][]`: the usages reaching the host this one reaches. */
+export function usageReferencesAt(uri: string, source: string, position: Position, context: ReferenceContext): Location[] | null {
+  return usageGroup(uri, referenceModel(source), position, context)
+}
+
+function usageGroup(uri: string, model: ReferenceModel, position: Position, context: ReferenceContext): Location[] | null {
   const usage = siteAt(model, position, (site) => site.kind === 'heading' && !site.declaration)
   if (!usage) return null
   const declaration = findDeclarationById(model, usage.key, usage.node?.type === 'xref')

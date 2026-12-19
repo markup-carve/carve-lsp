@@ -140,3 +140,43 @@ test('a numbered listing that owns only the crossref answers references from its
   const context = { includeDeclaration: true }
   assert.deepEqual(lines(referencesAt('file:///d.crv', source, { line: 4, character: 1 }, context)), [[4, 0], [row, 4]])
 })
+
+test('a snippet defined in a file included inside a container resolves in that file', () => {
+  const includes = includesOf({ '/book/child.crv': '{$s}: Via[^a].\n\n[^a]: {#x}\n    # CH\n' })
+  const source = '> {{ child.crv }}\n\nUse {{ $s }}.\n\nSee </#x>.\n'
+  assert.equal(engineText(source, { includes: v2IncludeConfig(includes)! }), 'CH')
+  const location = definitionAt('file:///book/main.crv', source, at(source, '</#x>'), includes)
+  assert.equal(location?.uri, pathToFileURL('/book/child.crv').toString())
+  assert.equal(location?.range.start.line, 3)
+})
+
+test('a references request on a crossref inside a heading answers for the crossref', () => {
+  const source = '# Other\n\n# See </#Other>\n\nAnd </#Other>.\n'
+  const index = new WorkspaceIndex()
+  index.update('file:///d.crv', source, 1)
+  const context = { includeDeclaration: true }
+  const found = lines(referencesRequest(index, 'file:///d.crv', source, { line: 2, character: 10 }, context))
+  assert.deepEqual(found, [[0, 0], [2, 6], [4, 4]])
+})
+
+test('a references request on a host that no usage reaches stays empty', () => {
+  const source = '{#x}\n| a |\n\n{#x}\n| b |\n^ Table #: B\n\nSee </#x>.\n'
+  assert.equal(engineText(source), 'Table 1')
+  const index = new WorkspaceIndex()
+  index.update('file:///d.crv', source, 1)
+  assert.deepEqual(lines(referencesRequest(index, 'file:///d.crv', source, { line: 0, character: 2 }, { includeDeclaration: false })), [])
+})
+
+test('a collapsed reference reaches the heading a render links when a snippet moves ids', () => {
+  const source = '{$s}: Title!\n\n# {{ $s }}\n\n# Title\n\nSee [Title][].\n'
+  assert.match(render(source), /<a href="#Title-2">Title<\/a>/)
+  const row = refLine(source)
+  assert.equal(definitionAt('file:///d.crv', source, { line: row, character: 6 })?.range.start.line, 4)
+})
+
+test('a merged tree without the target answers no definition', () => {
+  const includes = includesOf({ '/book/child.crv': '{$s}: First\n' })
+  const source = '{{ child.crv }}\n\n{$s}: Local\n\n# {{ $s }}\n\nSee </#Local>.\n'
+  assert.match(render(source, { includes: v2IncludeConfig(includes)! }), /id="First"/)
+  assert.equal(definitionAt('file:///book/main.crv', source, at(source, '</#Local>'), includes), null)
+})

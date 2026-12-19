@@ -1,5 +1,5 @@
 import { type Location, type Position, type ReferenceContext } from 'vscode-languageserver-types'
-import { referencesAt } from './references.js'
+import { referencesAt, usageReferencesAt } from './references.js'
 import { type WorkspaceIndex } from './workspace-index.js'
 
 /**
@@ -17,8 +17,9 @@ export function referencesRequest(
   if (!token) return referencesAt(uri, source, position, context)
   const workspace = index.references(token.kind, token.key, context.includeDeclaration, uri)
   if (token.kind !== 'heading' && token.kind !== 'caption') return workspace
-  const local = referencesAt(uri, source, position, context)
-  // No target in this document: the id is declared elsewhere, and the index answers for every file.
-  if (!local?.length) return workspace
+  // A usage is looked up as a usage, so a heading line around it does not take over. A usage that resolves in this
+  // document always reaches itself; none reaching it means the id is declared elsewhere.
+  const local = token.declaration ? referencesAt(uri, source, position, context) : usageReferencesAt(uri, source, position, context)
+  if (local === null || (!token.declaration && local.length === 0)) return workspace
   return [...local, ...workspace.filter((location) => location.uri !== uri)]
 }

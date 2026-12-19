@@ -150,6 +150,12 @@ class NoteScope {
 }
 
 type Item = { value: unknown, scope: NoteScope }
+
+// Leaves of the snippet registry walk (carve-js `HOLDS_NO_INCLUDE`).
+const HOLDS_NO_DEFINITION = new Set([
+  'paragraph', 'heading', 'code_block', 'comment', 'raw_block', 'thematic_break', 'line_block', 'snippet_use',
+  'cell_paragraph', 'link_reference_definition', 'abbreviation_def', 'citation_definition', 'frontmatter', 'text',
+])
 type Snippet = { node: AstNode, scope: NoteScope }
 
 class ScopeWalk {
@@ -186,13 +192,25 @@ class ScopeWalk {
     return scope
   }
 
-  // A file's definitions sit at its top level; the first definition of a name in the expanded tree wins (C2-N-090).
-  private collectSnippets(owner: AstNode, scope: NoteScope): void {
-    for (const child of Array.isArray(owner.children) ? owner.children as AstNode[] : []) {
-      if (child?.type === 'snippet_definition' && typeof child.name === 'string' && !this.snippets.has(child.name)) {
-        this.snippets.set(child.name, { node: child, scope })
+  // The first definition of a name in the expanded tree wins (C2-N-090), containers included (carve-js
+  // `snippetRegistry`); its file scope is the include around it.
+  private collectSnippets(doc: AstNode, root: NoteScope): void {
+    const stack: Item[] = [{ value: doc.children, scope: root }]
+    for (let item = stack.pop(); item !== undefined; item = stack.pop()) {
+      const { value, scope } = item
+      if (Array.isArray(value)) {
+        for (let at = value.length - 1; at >= 0; at--) stack.push({ value: value[at], scope })
+        continue
       }
-      if (child?.type === 'include' && Array.isArray(child.children)) this.collectSnippets(child, this.fileScope(child, scope))
+      if (!value || typeof value !== 'object') continue
+      const node = value as AstNode
+      if (node.type === 'snippet_definition') {
+        if (typeof node.name === 'string' && !this.snippets.has(node.name)) this.snippets.set(node.name, { node, scope })
+        continue
+      }
+      if (HOLDS_NO_DEFINITION.has(node.type!)) continue
+      const inner = node.type === 'include' && Array.isArray(node.children) ? this.fileScope(node, scope) : scope
+      pushChildren(node, (child) => stack.push({ value: child, scope: inner }))
     }
   }
 
