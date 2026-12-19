@@ -2,7 +2,7 @@ import { type Location } from 'vscode-languageserver-types'
 import { type Document, type Position as SourcePosition } from './engine.js'
 import { type AstNode, walkNodes } from './ast-walk.js'
 import { captionTargetById, crossrefTargetById, type CaptionTarget } from './captions.js'
-import { anchorHeadingId, crossrefScopeNodes, inCrossrefScope, markComplete, resolvedNode } from './crossref-scope.js'
+import { anchorHeadingId, crossrefScopeNodes, inCrossrefScope, markComplete, rendersNotes, resolvedNode } from './crossref-scope.js'
 import { resolveIncludes, type IncludeOptions, type IncludeResolution } from './includes.js'
 import { portableIncludePaths } from './include-paths.js'
 import { astColumnToCharacter, sourceLines } from './position.js'
@@ -161,10 +161,11 @@ export class CrossrefModel {
     })
     const blocks = new Map<string, AstNode>()
     const scope = crossrefScopeNodes(this.targets)
-    // A `::: footnotes` directive is where rendered notes go, and its attributes go with it; with no note it is a div.
-    const notesRender = scope.some((node) => node.type === 'footnote_ref' || node.type === 'inline_footnote')
+    // The first `::: footnotes` directive is where rendered notes go, and its attributes go with it; any other, or
+    // one with no note to place, is a div.
+    const placement = rendersNotes(this.targets) ? scope.find((node) => node.type === 'directive' && node.kind === 'footnotes') : undefined
     for (const node of scope) {
-      if (notesRender && node.type === 'directive' && node.kind === 'footnotes') continue
+      if (node === placement) continue
       const id = (node.attrs as { id?: string } | undefined)?.id
       // A code include that produced no code block anchors nothing.
       const failed = node.type === 'include' && !Array.isArray(node.children)

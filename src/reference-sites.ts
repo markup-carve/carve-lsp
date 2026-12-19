@@ -247,24 +247,25 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
  */
 function labelSpan(raw: string, form: unknown, textEnd: number | undefined): { start: number, end: number } | null {
   const open = raw.startsWith('!') ? 2 : 1
-  if (form === 'collapsed' || form === 'shortcut') {
-    const tail = form === 'collapsed' ? '][]' : ']'
-    // An image's alt has no positioned children: then the span must end at the label's own brackets.
-    const end = textEnd ?? (raw.endsWith(tail) ? raw.length - tail.length : -1)
-    return end > open && raw.startsWith(tail, end) ? { start: open, end } : null
-  }
-  const close = textEnd ?? raw.lastIndexOf('][')
-  if (close < 0 || !raw.startsWith('][', close)) return null
+  // An image's alt has no positioned children: its text ends at the bracket matching the opening one.
+  const close = textEnd ?? closingBracket(raw, open, true)
+  if (close >= raw.length || raw[close] !== ']') return null
+  if (form === 'shortcut') return close > open ? { start: open, end: close } : null
+  if (form === 'collapsed') return close > open && raw.startsWith('][]', close) ? { start: open, end: close } : null
+  if (!raw.startsWith('][', close)) return null
   const start = close + 2
-  const end = closingBracket(raw, start)
+  const end = closingBracket(raw, start, false)
   return end > start && end < raw.length ? { start, end } : null
 }
 
-// The index of the `]` closing a label that starts at `from`, skipping backslash escapes; a label may span lines.
-function closingBracket(text: string, from: number): number {
+// The index of the `]` closing text that starts at `from`, skipping backslash escapes; it may span lines. Link text
+// nests brackets; a label does not.
+function closingBracket(text: string, from: number, nested: boolean): number {
+  let depth = 0
   for (let at = from; at < text.length; at++) {
     if (text[at] === '\\') at++
-    else if (text[at] === ']') return at
+    else if (text[at] === '[' && nested) depth++
+    else if (text[at] === ']' && depth-- === 0) return at
   }
   return text.length
 }

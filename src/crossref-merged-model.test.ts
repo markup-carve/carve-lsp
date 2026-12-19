@@ -507,3 +507,26 @@ test('a footnotes directive that places notes anchors nothing', () => {
   assert.doesNotMatch(rendered(source, includes), /id="p"/)
   assert.equal(definitionRequest(indexOf({ [ROOT]: source }), ROOT, source, on(source, '[go](#p)', 6), includes), null)
 })
+
+test('an image reference with attributes keeps its label range', async () => {
+  const { referenceModel } = await import('./reference-sites.js')
+  const source = '[A]: img.png\n\n![A][]{.test} and ![x][A]{title="][other]"}\n'
+  const usages = referenceModel(source).sites.filter((site) => site.kind === 'linkref' && !site.declaration)
+  const line = source.split('\n')[2]!
+  assert.deepEqual(usages.map((site) => site.keyRange && [site.keyRange.start.character, site.keyRange.end.character]),
+    [[line.indexOf('![A]') + 2, line.indexOf('![A]') + 3], [line.indexOf('[A]{') + 1, line.indexOf('[A]{') + 2]])
+})
+
+test('only the footnotes directive that places rendered notes loses its id', () => {
+  const includes = includesOf({ '/book/child.crv': 'Child.\n' })
+  const placed = '{{ child.crv }}\n\nText[^n].\n\n::: footnotes {#p}\n:::\n\n::: footnotes {#q}\n:::\n\n[^n]: note\n\nSee [go](#p) and [gq](#q).\n'
+  const html = rendered(placed, includes)
+  assert.doesNotMatch(html, /id="p"/)
+  assert.match(html, /id="q"/)
+  const index = indexOf({ [ROOT]: placed })
+  assert.equal(definitionRequest(index, ROOT, placed, on(placed, '[go](#p)', 6), includes), null)
+  assert.equal(definitionRequest(index, ROOT, placed, on(placed, '[gq](#q)', 6), includes)?.range.start.line, 7)
+  const missing = '{{ child.crv }}\n\nText[^missing].\n\n::: footnotes {#p}\n:::\n\nSee [go](#p).\n'
+  assert.match(rendered(missing, includes), /id="p"/)
+  assert.equal(definitionRequest(indexOf({ [ROOT]: missing }), ROOT, missing, on(missing, '[go](#p)', 6), includes)?.range.start.line, 4)
+})
