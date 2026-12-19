@@ -150,6 +150,9 @@ test('replaces a near-miss consumed key in a fence opener\'s attribute block', (
   // Attributes of another container or of a list item are not the fence's.
   assert.equal(applyFirst('- > {tabel}\n```csv {tabel}\na,b\n```\n', 'Change "tabel"', {}), '- > {tabel}\n```csv {table}\na,b\n```\n')
   assert.equal(applyFirst('- -{tabel} {.foo}\n    ```csv {tabel}\n    a,b\n    ```\n', 'Change "tabel"', {}), '- -{tabel} {.foo}\n    ```csv {table}\n    a,b\n    ```\n')
+  // Attachment follows the parser: another indent in the same quote, a quoted brace before the key.
+  assert.equal(applyFirst('>  {tabel}\n> ```csv\n> a,b\n> ```\n', 'Change "tabel"', {}), '>  {table}\n> ```csv\n> a,b\n> ```\n')
+  assert.equal(applyFirst('> {x="{tabel}" tabel}\n> ```csv\n> a,b\n> ```\n', 'Change "tabel"', {}), '> {x="{tabel}" table}\n> ```csv\n> a,b\n> ```\n')
   // The same word above and on the opener: no single place to change.
   assert.equal(applyFirst('{tabel}\n```csv {tabel}\na,b\n```\n', 'Change "tabel"', {}), undefined)
 })

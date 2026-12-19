@@ -1,4 +1,4 @@
-import { render } from './engine.js'
+import { lint, render } from './engine.js'
 import { CodeActionKind, type CodeAction, type Diagnostic, type TextEdit } from 'vscode-languageserver-types'
 import { attributeTokens, openerAttributesStart } from './attribute-tokens.js'
 
@@ -111,52 +111,52 @@ function markerColumnActions(uri: string, line: string, diagnostic: Diagnostic, 
   return actions
 }
 
-/** The near-miss key sits on the attribute lines directly above the block the finding covers. */
+/**
+ * The near-miss key sits on the block's opener or on the attribute lines above
+ * it. Which brace run the parser attaches depends on container context, so
+ * every candidate is applied and linted again: the fix is the one edit that
+ * clears this finding, and there is none when no single edit does.
+ */
 function nearMissEdit(lines: string[], diagnostic: Diagnostic): { edit: TextEdit; title: string } | null {
   const match = /^"([^"]+)" is not a consumed key here; did you mean \{([^}]+)\}\?/.exec(diagnostic.message)
   if (!match) return null
   const [, wrong, right] = match as unknown as [string, string, string]
-  const hits: Array<{ line: number; character: number }> = []
-  const first = diagnostic.range.start.line
-  // A list marker line above counts only as the marker of the item the block continues.
-  let itemContinues = !LIST_MARKER.test(lines[first] ?? '')
-  for (let line = first; line >= 0; line--) {
-    const text = lines[line] ?? ''
-    const from = line === first ? ownLineFrom(text, diagnostic.range.start.character) : aboveLineFrom(text, itemContinues, diagnostic.range.start.character)
-    if (from === 'skip') continue
-    if (from === 'stop') break
-    if (line !== first && LIST_MARKER.test(text)) itemContinues = false
-    for (const token of attributeTokens(text, from)) {
-      if ((token.kind === 'word' || token.kind === 'pair') && token.key === wrong) hits.push({ line, character: token.start })
-    }
-  }
-  if (hits.length !== 1) return null
-  const { line, character } = hits[0]!
+  const source = lines.join('\n')
+  const remaining = (text: string) => lint(text).filter((finding) => finding.code === 'consumed-key-near-miss' && finding.message === diagnostic.message).length
+  const before = remaining(source)
+  const fixes = nearMissCandidates(lines, diagnostic, wrong).filter(({ line, character }) => {
+    const edited = [...lines]
+    edited[line] = edited[line]!.slice(0, character) + right + edited[line]!.slice(character + wrong.length)
+    return remaining(edited.join('\n')) === before - 1
+  })
+  if (fixes.length !== 1) return null
+  const { line, character } = fixes[0]!
   return {
     edit: { range: { start: { line, character }, end: { line, character: character + wrong.length } }, newText: right },
     title: `Change "${wrong}" to "${right}"`,
   }
 }
 
-// Stacked container prefixes (quote marks and list markers) before an attribute block.
-const ATTRIBUTE_LINE = /^\s*((?:(?:>|[-*+]|\d+[.)])\s*)*)\{.*\}\s*$/
-const LIST_MARKER = /^\s*(?:(?:>|[-*+]|\d+[.)])\s*)*?(?:[-*+]|\d+[.)])(?:\s|\{)/
-
-// The block's own line: a fence opener's trailing blocks, or the whole line when it is an attribute line.
-function ownLineFrom(text: string, column: number): number | 'skip' {
-  const from = openerAttributesStart(text, column)
-  if (from !== -1) return from
-  return ATTRIBUTE_LINE.test(text) ? 0 : 'skip'
-}
-
-// An attribute line above the block. Behind container marks it is the block's only when it starts
-// at the block's column, and behind a list marker only for the item the block continues.
-function aboveLineFrom(text: string, itemContinues: boolean, column: number): number | 'skip' | 'stop' {
-  const attribute = ATTRIBUTE_LINE.exec(text)
-  if (!attribute) return /^\s*(?:>\s*)*%%/.test(text) ? 'skip' : 'stop'
-  if (attribute[1]!.trim() === '') return 0
-  if (!itemContinues && /[-*+\d]/.test(attribute[1]!)) return 'stop'
-  return text[column] === '{' ? column : 'stop'
+// Every key spelled `wrong` on the block's own line and on the brace-ending lines above it.
+function nearMissCandidates(lines: string[], diagnostic: Diagnostic, wrong: string): Array<{ line: number; character: number }> {
+  const hits: Array<{ line: number; character: number }> = []
+  for (let line = diagnostic.range.start.line; line >= 0; line--) {
+    const text = lines[line] ?? ''
+    let from = 0
+    if (line === diagnostic.range.start.line) {
+      const opener = openerAttributesStart(text, diagnostic.range.start.character)
+      if (opener !== -1) from = opener
+      else if (!/\{.*\}\s*$/.test(text)) continue
+    } else if (/^\s*(?:>\s*)*%%/.test(text)) {
+      continue
+    } else if (!/\{.*\}\s*$/.test(text)) {
+      break
+    }
+    for (const token of attributeTokens(text, from)) {
+      if ((token.kind === 'word' || token.kind === 'pair') && token.key === wrong) hits.push({ line, character: token.start })
+    }
+  }
+  return hits
 }
 
 /** Appends a block at the end, after a blank line so it cannot join a trailing paragraph. */
