@@ -119,6 +119,7 @@ test('the declared id is the one the attribute block sets, quoted text aside', (
   assert.deepEqual(declared('{#fig}\n::: note {#inner}{\u00a0}\nbody\n:::\n'), [{ line: 0, character: 2 }])
   assert.deepEqual(declared('\uFEFF::: figure {#fig}\n![a](a.png)\n:::\n^ Figure #: g\n'), [{ line: 0, character: 14 }])
   assert.deepEqual(declared('{#fig title="a {b}"}\n![a](a.png)\n^ Figure #: g\n'), [{ line: 0, character: 2 }])
+  assert.deepEqual(declared("{#fig title='Bob\\'s'}\n![a](a.png)\n^ Figure #: g\n"), [{ line: 0, character: 2 }])
   assert.deepEqual(declared('{title="Use {x}"}\n::: figure {#fig}\n![a](a.png)\n:::\n^ Figure #: g\n'), [{ line: 1, character: 13 }])
   assert.deepEqual(declared('\uFEFF{.x}\n```csv {table #fig aligns=left,left}\na,b\n```\n^ Table #: t\n'), [{ line: 1, character: 15 }])
   // 0.2 has no tilde fence: the escaped text is paragraph content.
@@ -176,6 +177,12 @@ test('quote ownership of attribute lines follows quote depth, not indentation', 
   const index = new WorkspaceIndex()
   index.update('file:///a.crv', '  {#outer}\n> {id=outer}\n> ::: note {#inner}\n> body\n> :::\n\n[o](#outer)\n', 1)
   assert.deepEqual(index.definitions('heading', 'outer').map((definition) => definition.range.start), [{ line: 0, character: 4 }])
+})
+
+test('a fenced quote keeps the id above it', () => {
+  const index = new WorkspaceIndex()
+  index.update('file:///a.crv', '{#outer}\n::: >\nbody\n:::\n\n[o](#outer)\n', 1)
+  assert.deepEqual(index.diagnostics('file:///a.crv'), [])
 })
 
 test('a fence-like run in an indented paragraph is no opener', () => {

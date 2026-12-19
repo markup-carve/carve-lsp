@@ -18,4 +18,5 @@ test('text shaped like a control comment controls nothing', () => {
   // Two spaces after `%%`, and a control inside a code block.
   assert.equal(arity('%%  carve-lint-disable\n' + FENCE), 1)
   assert.equal(arity('```\n%% carve-lint-disable\n```\n\n' + FENCE), 1)
+  assert.equal(arity('`%% carve-lint-disable` %%carve-lint-disable\n\n' + FENCE), 1)
 })

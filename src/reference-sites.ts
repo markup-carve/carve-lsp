@@ -104,8 +104,9 @@ export function referenceModel(source: string): ReferenceModel {
         : node.pos?.startColumn ? astColumnToCharacter(lines[blockLine] ?? '', node.pos.startColumn) : positionAt(at.start).character
       const start = firstLine(node, blockLine)
       // Inside a quote's span, an attribute line behind its own `>` belongs to the quote's first child.
-      const ownDepth = node.type === 'block_quote' ? quoteDepth(lines[blockLine] ?? '') : Infinity
-      const nested = (text: string) => quoteDepth(text) >= ownDepth
+      // A fenced quote (`::: >`) has no marker of its own, so nothing above it is nested.
+      const ownDepth = node.type === 'block_quote' ? quoteDepth(lines[blockLine] ?? '') : 0
+      const nested = (text: string) => ownDepth > 0 && quoteDepth(text) >= ownDepth
       const authored = authoredId(lines, start, blockLine, attrId, column, nested)
       if (authored) sites.push({ kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored })
     }

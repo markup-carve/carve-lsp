@@ -59,7 +59,7 @@ export function tableRows(table: { children?: unknown }): FlatRow[] {
 }
 
 // A quoted value may hold braces (`{title="a {b}"}`), so quotes are read as one unit.
-const ATTRIBUTE_OR_COMMENT = /^\uFEFF?[ \t>]*(?:(?:\{(?:[^{}"']|"(?:[^"\\]|\\.)*"|'[^']*')*\})+|%%(?!%).*)[ \t]*$/
+const ATTRIBUTE_OR_COMMENT = /^\uFEFF?[ \t>]*(?:(?:\{(?:[^{}"']|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*\})+|%%(?!%).*)[ \t]*$/
 
 /**
  * The 0-based line a block's own markup opens on. A 0.2 span starts at the

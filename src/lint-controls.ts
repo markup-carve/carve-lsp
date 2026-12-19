@@ -1,4 +1,5 @@
 import { walkNodes } from './ast-walk.js'
+import { astColumnToCharacter } from './position.js'
 
 /**
  * Lint control comments (C2-B-215, C2-B-216) for findings the server reports
@@ -23,10 +24,9 @@ export class LintControls {
     walkNodes(document, (node) => {
       if (node.type !== 'comment' || node.form !== 'line' || typeof node.value !== 'string' || !node.pos?.startLine) return
       const line = node.pos.startLine - 1
-      // Exactly one space after `%%`: the parser's value drops it, so the source decides.
+      // Exactly one space after `%%`: the parser's value drops it, so the source at the comment decides.
       const text = lines[line] ?? ''
-      const at = text.indexOf('%% carve-lint-')
-      if (at === -1 || !/^%% [^ ]/.test(text.slice(at))) return
+      if (!/^%% [^ ]/.test(text.slice(astColumnToCharacter(text, node.pos.startColumn ?? 1)))) return
       const match = CONTROL.exec(node.value)
       if (!match) return
       const rules = (match[2] ?? '').split(/[ ,]+/).filter(Boolean)
