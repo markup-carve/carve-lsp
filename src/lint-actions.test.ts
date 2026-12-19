@@ -147,6 +147,9 @@ test('replaces a near-miss consumed key in a fence opener\'s attribute block', (
   // Stacked container prefixes still hold the block's attribute line.
   assert.equal(applyFirst('- > {tabel}\n  > ```csv\n  > a,b\n  > ```\n', 'Change "tabel"', {}), '- > {table}\n  > ```csv\n  > a,b\n  > ```\n')
   assert.equal(applyFirst('- > {tabel}\n  > ```csv {tabel}\n  > a,b\n  > ```\n', 'Change "tabel"', {}), undefined)
+  // Attributes of another container or of a list item are not the fence's.
+  assert.equal(applyFirst('- > {tabel}\n```csv {tabel}\na,b\n```\n', 'Change "tabel"', {}), '- > {tabel}\n```csv {table}\na,b\n```\n')
+  assert.equal(applyFirst('- -{tabel} {.foo}\n    ```csv {tabel}\n    a,b\n    ```\n', 'Change "tabel"', {}), '- -{tabel} {.foo}\n    ```csv {table}\n    a,b\n    ```\n')
   // The same word above and on the opener: no single place to change.
   assert.equal(applyFirst('{tabel}\n```csv {tabel}\na,b\n```\n', 'Change "tabel"', {}), undefined)
 })

@@ -122,7 +122,7 @@ function nearMissEdit(lines: string[], diagnostic: Diagnostic): { edit: TextEdit
   let itemContinues = !LIST_MARKER.test(lines[first] ?? '')
   for (let line = first; line >= 0; line--) {
     const text = lines[line] ?? ''
-    const from = line === first ? ownLineFrom(text, diagnostic.range.start.character) : aboveLineFrom(text, itemContinues)
+    const from = line === first ? ownLineFrom(text, diagnostic.range.start.character) : aboveLineFrom(text, itemContinues, diagnostic.range.start.character)
     if (from === 'skip') continue
     if (from === 'stop') break
     if (line !== first && LIST_MARKER.test(text)) itemContinues = false
@@ -149,11 +149,14 @@ function ownLineFrom(text: string, column: number): number | 'skip' {
   return ATTRIBUTE_LINE.test(text) ? 0 : 'skip'
 }
 
-// An attribute line above the block; one behind a list marker only for the item the block continues.
-function aboveLineFrom(text: string, itemContinues: boolean): number | 'skip' | 'stop' {
+// An attribute line above the block. Behind container marks it is the block's only when it starts
+// at the block's column, and behind a list marker only for the item the block continues.
+function aboveLineFrom(text: string, itemContinues: boolean, column: number): number | 'skip' | 'stop' {
   const attribute = ATTRIBUTE_LINE.exec(text)
-  if (attribute) return !itemContinues && /[-*+\d]/.test(attribute[1]!) ? 'stop' : 0
-  return /^\s*(?:>\s*)*%%/.test(text) ? 'skip' : 'stop'
+  if (!attribute) return /^\s*(?:>\s*)*%%/.test(text) ? 'skip' : 'stop'
+  if (attribute[1]!.trim() === '') return 0
+  if (!itemContinues && /[-*+\d]/.test(attribute[1]!)) return 'stop'
+  return text[column] === '{' ? column : 'stop'
 }
 
 /** Appends a block at the end, after a blank line so it cannot join a trailing paragraph. */
