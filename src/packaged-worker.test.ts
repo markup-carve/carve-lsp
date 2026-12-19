@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -14,7 +14,15 @@ test('the packed npm server starts its analysis worker and keeps only current di
   const consumer = join(scratch, 'consumer')
   mkdirSync(archiveDir)
   mkdirSync(consumer)
-  execFileSync('npm', ['pack', '--ignore-scripts', '--pack-destination', archiveDir], { cwd: root, stdio: 'pipe' })
+  // npm 10 runs `prepare` on pack despite --ignore-scripts, rebuilding dist/ under the test files running beside
+  // this one. The staged copy has no scripts to run.
+  const stage = join(scratch, 'stage')
+  mkdirSync(stage)
+  const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { scripts?: unknown }
+  delete manifest.scripts
+  writeFileSync(join(stage, 'package.json'), JSON.stringify(manifest, null, 2))
+  for (const entry of ['dist', 'README.md', 'LICENSE']) cpSync(join(root, entry), join(stage, entry), { recursive: true })
+  execFileSync('npm', ['pack', '--ignore-scripts', '--pack-destination', archiveDir], { cwd: stage, stdio: 'pipe' })
   const archive = readdirSync(archiveDir).find((file) => file.endsWith('.tgz'))
   assert.ok(archive, 'npm pack did not produce an archive')
   execFileSync('tar', ['-xzf', join(archiveDir, archive), '-C', consumer])
