@@ -193,7 +193,9 @@ connection.onInitialize((params) => {
   workspaceTrusted = readWorkspaceTrusted(params.initializationOptions)
   exportClient = exportSupport(params.capabilities)
   codeActionDisabledSupport = params.capabilities.textDocument?.codeAction?.disabledSupport === true
+  // A lazy action needs its `data` back on resolve, which `dataSupport` promises separately.
   codeActionResolveEditSupport = params.capabilities.textDocument?.codeAction?.resolveSupport?.properties.includes('edit') === true
+    && params.capabilities.textDocument?.codeAction?.dataSupport === true
   documentChangesSupport = params.capabilities.workspace?.workspaceEdit?.documentChanges === true
   // Every folder, not just the first: a multi-root session roots each document
   // at the folder it actually lives in.

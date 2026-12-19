@@ -187,3 +187,15 @@ test('does not move a lone backtick next to another one', () => {
   const lazy = tableEditingCodeActions(uri, source, { line: 0, character: 6 }, true).map(action => action.title)
   assert.ok(!lazy.includes('Move table column right') && !lazy.includes('Move table column left'))
 })
+
+test('agrees with the parse on rows, comments and literal braces', () => {
+  assert.equal(tableEditingCodeActions(uri, '|= a |= b |\n| 2 |{title="c|d"}\n', { line: 1, character: 2 }, true).length, 0, 'pipe in a row attribute')
+  const commented = '|= A |\n| 1 | %% note\n| 2 |\n'
+  const lazy = tableEditingCodeActions(uri, commented, { line: 1, character: 2 }, true).map(action => action.title)
+  assert.deepEqual(lazy, [...actions(commented, 1, 2).keys()])
+  assert.ok(lazy.includes('Move table row down'))
+  assert.ok(![...actions('|={1} Head |\n| 1 |\n', 0, 3).keys(), ...tableEditingCodeActions(uri, '|={1} Head |\n| 1 |\n', { line: 0, character: 3 }, true).map(action => action.title)]
+    .some(title => title.startsWith('Align')))
+  const big = '|= n |\n| 9007199254740993 |\n| 9007199254740992 |\n'
+  assert.equal(apply(big, 1, 2, 'Sort table rows by column (ascending)'), '|= n               |\n| 9007199254740992 |\n| 9007199254740993 |\n')
+})

@@ -12,7 +12,7 @@ async function start(context: { after: (fn: () => void) => void }, resolve: bool
   context.after(() => client.stop())
   await client.request('initialize', {
     processId: null,
-    capabilities: resolve ? { textDocument: { codeAction: { resolveSupport: { properties: ['edit'] } } } } : {},
+    capabilities: { textDocument: { codeAction: { resolveSupport: { properties: ['edit'] }, dataSupport: resolve } } },
     workspaceFolders: [],
   })
   client.notify('initialized', {})

@@ -171,6 +171,7 @@ function shapeOf(source: string): Shape | null {
   const rows: Shape['rows'] = []
   for (const group of (table.children ?? []) as AstNode[]) {
     for (const row of (group.children ?? []) as AstNode[]) {
+      if (row.type !== 'table_row') continue
       const cells = (row.children ?? []) as AstNode[]
       if (cells.some(cell => 'colspan' in cell || 'rowspan' in cell || 'span' in cell)) return null
       rows.push({ group: group.type ?? '', cells: cells.map(cell => JSON.stringify(cell, withoutPos)) })
@@ -212,7 +213,7 @@ function decodeText(html: string): string {
 /** Numbers compare by value and before text; text compares with the locale's collation. */
 function compareKeys(a: string, b: string): number {
   const numberA = NUMBER.test(a), numberB = NUMBER.test(b)
-  if (numberA && numberB) return Number(a) - Number(b)
+  if (numberA && numberB) return compareNumbers(a, b)
   if (numberA !== numberB) return numberA ? -1 : 1
   return collator.compare(a, b)
 }
@@ -220,6 +221,15 @@ function compareKeys(a: string, b: string): number {
 function splitsBack(row: RawRow): boolean {
   const split = splitRow(rowText(row))
   return split !== null && split.attrs === row.tail && split.cells.length === row.cells.length && split.cells.every((cell, index) => cell === row.cells[index])
+}
+
+function compareNumbers(a: string, b: string): number {
+  const integer = /^[+-]?\d+$/
+  if (integer.test(a) && integer.test(b)) {
+    const difference = BigInt(a) - BigInt(b)
+    return difference === 0n ? 0 : difference < 0n ? -1 : 1
+  }
+  return Number(a) - Number(b)
 }
 
 function swap<T>(items: readonly T[], from: number, to: number): T[] {
@@ -254,7 +264,11 @@ class TableEditor {
   private readonly shape: Shape | null
 
   constructor(readonly uri: string, readonly table: PipeTable, readonly row: number, readonly column: number) {
-    this.shape = shapeOf(this.text(table.rows))
+    const shape = shapeOf(this.text(table.rows))
+    // The raw split must agree with the parse: a pipe inside a quoted row attribute is no separator for the engine.
+    const agrees = shape !== null && shape.rows.length === table.rows.length
+      && shape.rows.every((parsed, index) => parsed.cells.length === table.rows[index]!.cells.length)
+    this.shape = agrees ? shape : null
   }
 
   /**
@@ -377,8 +391,12 @@ class TableEditor {
     const last = headCount - 1
     const current = this.shape!.aligns[this.column]
     const edits: Edit[] = []
+    const raw = rows[last]!.cells[this.column]!
+    const parsed = JSON.parse(this.shape!.rows[last]!.cells[this.column]!) as Record<string, unknown>
+    // `|={1} a |` holds the text `{1} a`: a brace block the engine did not read as a prefix gets no mark.
+    if (raw.startsWith('={') && !('attrs' in parsed || 'align' in parsed || 'valign' in parsed)) return []
     for (const align of ['left', 'center', 'right'] as const) {
-      const cell = withHorizontalMark(rows[last]!.cells[this.column]!, MARK_KEY[align])
+      const cell = withHorizontalMark(raw, MARK_KEY[align])
       if (align === current || cell === null) continue
       const changed = rows.map((row, index) => index !== last ? row : { ...row, cells: row.cells.map((raw, column) => column === this.column ? cell : raw) })
       edits.push({
@@ -414,7 +432,10 @@ class TableEditor {
         title: `Sort table rows by column (${label})`,
         rows: order.map(index => rows[index]!),
         head: headCount,
-        expected: shape => ({ aligns: shape.aligns, rows: order.map(index => asExpected(shape).rows[index]!) }),
+        expected: shape => {
+          const expected = asExpected(shape)
+          return { aligns: shape.aligns, rows: order.map(index => expected.rows[index]!) }
+        },
       })
     }
     return edits
