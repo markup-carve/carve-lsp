@@ -92,7 +92,7 @@ With the caret in a pipe table, these actions edit the table and re-align it the
 | **Align table column left** / **center** / **right** | Writes `\|={<}`, `\|={~}` or `\|={>}` on the column's cell in the last head row. Needs a head row. |
 | **Sort table rows by column (ascending)** / **(descending)** | Sorts the body rows by the column's text, numbers by value. The head stays on top. |
 
-The actions are not offered for a table inside a block quote or list item, a table with continuation rows, span marks, comment lines, rows of different lengths, a GFM separator row, or a `header-rows`, `footer-rows`, `aligns`, `valigns` or `widths` attribute. Clients that support `codeAction/resolve` get the edit when they apply the action.
+The actions are not offered for a table inside a block quote or list item, a table with continuation rows, span marks, comment lines, rows of different lengths or a GFM separator row, or a table with an attribute that counts rows or columns (`header-rows`, `footer-rows`, `body-rows`, `aligns`, `widths` and the like). An action whose result would change the head, a cell it does not edit, or how the cells split is not offered. Clients that support `codeAction/resolve` for `edit` get the edit when they apply the action; other clients get the actions only for tables of up to 50 rows, since every action formats the table.
 
 ### Lint quick fixes
 

@@ -2,21 +2,22 @@
  * Table editing code actions (insert, delete, move, align, sort) on the pipe
  * table under the caret. Each action edits the raw cells, then lets the
  * engine's `format` with `alignTables` (what `carve fmt --align-tables` runs)
- * re-align the table. A table this module cannot edit safely gets no action.
+ * re-align the table. A table this module cannot edit safely gets no action,
+ * and an edit whose result does not parse to the expected table is dropped.
  */
-import { format, parse } from './engine.js'
+import { format, parse, render } from './engine.js'
 import { CodeAction, CodeActionKind, Range, TextEdit } from 'vscode-languageserver-types'
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { resolvedDocument } from './parse-cache.js'
 import { splitRow } from './table-alignment.js'
-import { ownStartLine, tableRows } from './tree.js'
+import { ownStartLine } from './tree.js'
 
 type Alignment = 'left' | 'center' | 'right'
 
 interface RawRow { cells: string[]; tail: string }
 
 interface PipeTable {
-  /** 0-based lines: the table's span, attribute line included, and its own rows. */
+  /** 0-based lines: the table's span, attribute line included, and its own first row. */
   startLine: number
   endLine: number
   firstRow: number
@@ -26,14 +27,28 @@ interface PipeTable {
   after: string[]
   eol: string
   endCharacter: number
+  fingerprint: string
 }
 
-interface Shape { cells: (string | null)[][]; aligns: (string | null)[] }
+/** The parsed table: each row's group and its cells as JSON without positions, and each column's resolved alignment. */
+interface Shape { rows: { group: string; cells: string[] }[]; aligns: (string | null)[] }
 
-const POSITIONAL_KEYS = /(?:^|[\s{])(?:header-rows|footer-rows|aligns|valigns|widths)\s*=/
+/** A cell the result must hold: its exact JSON, any cell (`null`), or one the predicate accepts. */
+type CellExpectation = string | null | ((actual: string) => boolean)
+
+interface Expected { rows: { group: string; cells: CellExpectation[] }[]; aligns: (string | null)[] | null }
+
+interface Edit { title: string; rows: RawRow[]; head: number; expected: (shape: Shape) => Expected }
+
+/** Attributes that count rows or columns by position; an edit would shift what they select. */
+const POSITIONAL_KEYS = /(?:^|[\s{])[\w-]*(?:rows|cols|aligns|widths)\s*=/
 const ATTRIBUTE_LINE = /^\{.*\}[ \t]*$/
+const ATTRIBUTE_BLOCKS = /^(?:\{(?:[^}"']|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*\})+/
 const SEPARATOR_CELL = /^\s*:?-+:?\s*$/
+const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i
 const MARK_KEY: Record<Alignment, string> = { left: '<', center: '~', right: '>' }
+/** Building every edit formats the table once per action; clients that resolve lazily have no such bound. */
+const MAX_EAGER_ROWS = 50
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
 /** `|=` is the header mark where a space, a tab, `{`, an alignment mark or the cell end follows it (C2-B-171). */
@@ -43,7 +58,7 @@ function isHeaderCell(raw: string): boolean {
 
 /** A cell that holds only `<` or `^` after its prefix is a span mark (C2-B-172); spans make moves unsafe. */
 function isSpanMark(raw: string): boolean {
-  const content = (isHeaderCell(raw) ? raw.slice(1) : raw).replace(/^(?:\{[^{}]*\})+/, '').trim()
+  const content = (isHeaderCell(raw) ? raw.slice(1) : raw).replace(ATTRIBUTE_BLOCKS, '').trim()
   return content === '<' || content === '^'
 }
 
@@ -107,11 +122,17 @@ function readTable(source: string, node: AstNode): PipeTable | null {
   if (!split || split.after.length > 0 && !node.caption) return null
   const rows = readRows(split.rows)
   if (!rows || !isSafe(rows)) return null
-  const headCount = countHead(rows)
   return {
-    startLine, endLine, firstRow, rows, headCount, before, after: split.after,
+    startLine, endLine, firstRow, rows, headCount: countHead(rows), before, after: split.after,
     eol: eols[startLine] || '\n', endCharacter: texts[endLine]!.length,
+    fingerprint: `${startLine}:${fnv1a(texts.slice(startLine, endLine + 1).join('\n'))}`,
   }
+}
+
+function fnv1a(text: string): string {
+  let hash = 0x811c9dc5
+  for (let index = 0; index < text.length; index++) hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193)
+  return (hash >>> 0).toString(16) + ':' + text.length
 }
 
 /** The head is the leading rows whose cells are all header cells (C2-B-178). */
@@ -138,42 +159,115 @@ function rowText(row: RawRow): string {
   return '|' + row.cells.join('|') + '|' + row.tail
 }
 
-/** The tree's view of each cell, positions dropped, and of each column's resolved alignment. */
+function withoutPos(key: string, value: unknown): unknown {
+  return key === 'pos' ? undefined : value
+}
+
+/** The single table `source` parses to, or null; a cell that spans or is spanned also gives null. */
 function shapeOf(source: string): Shape | null {
   const blocks = (parse(source).children ?? []) as unknown as AstNode[]
-  const tables = blocks.filter(block => block.type === 'table')
-  if (blocks.length !== 1 || tables.length !== 1) return null
-  const table = tables[0]!
-  const cells = tableRows(table).map(row => row.cells.map(cell => JSON.stringify(cell, (key, value) => key === 'pos' ? undefined : value)))
+  const table = blocks.length === 1 && blocks[0]!.type === 'table' ? blocks[0]! : null
+  if (!table) return null
+  const rows: Shape['rows'] = []
+  for (const group of (table.children ?? []) as AstNode[]) {
+    for (const row of (group.children ?? []) as AstNode[]) {
+      const cells = (row.children ?? []) as AstNode[]
+      if (cells.some(cell => 'colspan' in cell || 'rowspan' in cell || 'span' in cell)) return null
+      rows.push({ group: group.type ?? '', cells: cells.map(cell => JSON.stringify(cell, withoutPos)) })
+    }
+  }
   const aligns = ((table.columns ?? []) as { resolvedAlign?: string }[]).map(column => column.resolvedAlign ?? null)
-  return { cells, aligns }
+  return { rows, aligns }
 }
 
-function sameShape(actual: Shape, expected: Shape): boolean {
-  const same = (a: readonly (string | null)[], b: readonly (string | null)[]) =>
-    a.length === b.length && a.every((value, index) => b[index] === null || value === b[index])
-  return same(actual.aligns, expected.aligns)
-    && actual.cells.length === expected.cells.length
-    && actual.cells.every((row, index) => same(row, expected.cells[index]!))
+function matches(actual: Shape, expected: Expected): boolean {
+  const cellMatches = (value: string, expectation: CellExpectation | undefined) =>
+    expectation === null || (typeof expectation === 'function' ? expectation(value) : value === expectation)
+  const alignsMatch = expected.aligns === null || actual.aligns.length === expected.aligns.length
+    && actual.aligns.every((value, index) => expected.aligns![index] === null || value === expected.aligns![index])
+  return alignsMatch && actual.rows.length === expected.rows.length && actual.rows.every((row, index) => {
+    const want = expected.rows[index]!
+    return row.group === want.group && row.cells.length === want.cells.length && row.cells.every((cell, column) => cellMatches(cell, want.cells[column]))
+  })
 }
 
-interface Edit { title: string; rows: RawRow[]; expected: (shape: Shape) => Shape }
+const asExpected = (shape: Shape): Expected => ({ rows: shape.rows.map(row => ({ group: row.group, cells: [...row.cells] })), aligns: shape.aligns })
+
+/** The text each cell shows, read from the rendered table: the sort key. */
+function cellTexts(source: string, rows: number, width: number): string[][] | null {
+  const html = render(source)
+  const texts = [...html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)].map(row =>
+    [...row[1]!.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/g)].map(cell => decodeText(cell[1]!)))
+  return texts.length === rows && texts.every(row => row.length === width) ? texts : null
+}
+
+function decodeText(html: string): string {
+  return html.replace(/<[^>]*>/g, '').replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos|#39);/gi, (_, entity: string) => {
+    const named: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+    if (entity[0] !== '#') return named[entity.toLowerCase()] ?? ''
+    return String.fromCodePoint(entity[1] === 'x' || entity[1] === 'X' ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10))
+  }).trim()
+}
+
+/** Numbers compare by value and before text; text compares with the locale's collation. */
+function compareKeys(a: string, b: string): number {
+  const numberA = NUMBER.test(a), numberB = NUMBER.test(b)
+  if (numberA && numberB) return Number(a) - Number(b)
+  if (numberA !== numberB) return numberA ? -1 : 1
+  return collator.compare(a, b)
+}
+
+function splitsBack(row: RawRow): boolean {
+  const split = splitRow(rowText(row))
+  return split !== null && split.attrs === row.tail && split.cells.length === row.cells.length && split.cells.every((cell, index) => cell === row.cells[index])
+}
+
+function swap<T>(items: readonly T[], from: number, to: number): T[] {
+  const result = [...items]
+  result[from] = items[to]!
+  result[to] = items[from]!
+  return result
+}
+
+function withoutAlign(cell: string): string {
+  const { align: _align, ...rest } = JSON.parse(cell) as { align?: unknown }
+  return JSON.stringify(rest)
+}
+
+/**
+ * The header cell with its horizontal mark set to `mark` (C2-B-182), or null
+ * where the brace block is one whose meaning a new mark would change.
+ */
+export function withHorizontalMark(raw: string, mark: string): string | null {
+  if (!isHeaderCell(raw)) return null
+  const rest = raw.slice(1)
+  if (!rest.startsWith('{')) return `={${mark}}` + (rest === '' || /^[ \t]/.test(rest) ? rest : ' ' + rest)
+  const close = rest.indexOf('}')
+  if (close <= 1 || /["']/.test(rest.slice(0, close))) return null
+  const block = rest.slice(1, close), after = rest.slice(close)
+  if (/^[<>~]/.test(block) || /^\?[\^~v]/.test(block)) return `={${mark}${block.slice(1)}${after}`
+  if (/^[?^]/.test(block)) return null
+  return `={${mark} ${block}${after}`
+}
 
 class TableEditor {
   private readonly shape: Shape | null
-  private readonly bare: string
 
   constructor(readonly uri: string, readonly table: PipeTable, readonly row: number, readonly column: number) {
-    this.bare = this.text(table.rows)
-    this.shape = shapeOf(this.bare)
+    this.shape = shapeOf(this.text(table.rows))
   }
 
+  /**
+   * The candidate edits whose rows keep the head the edit means to keep
+   * (C2-B-178) and split into the cells they were built from: moving a cell
+   * with a lone backtick next to another can pair them into one code span (C2-B-169).
+   */
   edits(): Edit[] {
     if (!this.shape) return []
     return [
       ...this.rowInsertions(), ...this.columnInsertions(), ...this.deletions(),
       ...this.rowMoves(), ...this.columnMoves(), ...this.alignments(), ...this.sorts(),
-    ]
+    ].filter(edit => countHead(edit.rows) === edit.head && edit.rows.every(splitsBack))
   }
 
   private text(rows: readonly RawRow[]): string {
@@ -184,53 +278,63 @@ class TableEditor {
     let formatted: string
     try { formatted = format(this.text(edit.rows), { alignTables: true }) } catch { return null }
     const actual = shapeOf(formatted)
-    if (!actual || !sameShape(actual, edit.expected(this.shape!))) return null
+    if (!actual || !matches(actual, edit.expected(this.shape!))) return null
     const newText = formatted.replace(/\n$/, '').split('\n').join(this.table.eol)
     const range = Range.create(this.table.startLine, 0, this.table.endLine, this.table.endCharacter)
     return { title: edit.title, kind: CodeActionKind.RefactorRewrite, edit: { changes: { [this.uri]: [TextEdit.replace(range, newText)] } } }
   }
 
   private rowInsertions(): Edit[] {
+    const { rows, headCount } = this.table
+    const width = rows[0]!.cells.length
     const insert = (at: number, title: string): Edit => {
-      const { rows, headCount } = this.table
       const header = at < headCount || at === rows.length && headCount === rows.length
-      const width = rows[0]!.cells.length
       const added: RawRow = { cells: Array.from({ length: width }, () => emptyCell(header)), tail: '' }
       return {
         title,
         rows: [...rows.slice(0, at), added, ...rows.slice(at)],
-        expected: shape => ({ ...shape, cells: [...shape.cells.slice(0, at), Array(width).fill(null), ...shape.cells.slice(at)] }),
+        head: headCount + (header ? 1 : 0),
+        expected: shape => {
+          const expected = asExpected(shape)
+          expected.rows.splice(at, 0, { group: header ? 'table_head' : 'table_body', cells: Array(width).fill(null) })
+          return expected
+        },
       }
     }
     return [insert(this.row, 'Insert table row above'), insert(this.row + 1, 'Insert table row below')]
   }
 
   private columnInsertions(): Edit[] {
+    const { rows, headCount } = this.table
     const insert = (at: number, title: string): Edit => ({
       title,
-      rows: this.table.rows.map((row, index) => ({ ...row, cells: [...row.cells.slice(0, at), emptyCell(index < this.table.headCount), ...row.cells.slice(at)] })),
+      rows: rows.map((row, index) => ({ ...row, cells: [...row.cells.slice(0, at), emptyCell(index < headCount), ...row.cells.slice(at)] })),
+      head: headCount,
       expected: shape => ({
         aligns: [...shape.aligns.slice(0, at), null, ...shape.aligns.slice(at)],
-        cells: shape.cells.map(cells => [...cells.slice(0, at), null, ...cells.slice(at)]),
+        rows: shape.rows.map(row => ({ group: row.group, cells: [...row.cells.slice(0, at), null, ...row.cells.slice(at)] })),
       }),
     })
     return [insert(this.column, 'Insert table column left'), insert(this.column + 1, 'Insert table column right')]
   }
 
   private deletions(): Edit[] {
-    const { rows } = this.table
+    const { rows, headCount } = this.table
     const edits: Edit[] = []
     if (rows.length > 1) edits.push({
       title: 'Delete table row',
       rows: rows.filter((_, index) => index !== this.row),
-      expected: shape => ({ ...shape, cells: shape.cells.filter((_, index) => index !== this.row) }),
+      head: headCount - (this.row < headCount ? 1 : 0),
+      // Deleting a head row may remove the mark that aligned a column (C2-B-213).
+      expected: shape => ({ aligns: this.row < headCount ? null : shape.aligns, rows: asExpected(shape).rows.filter((_, index) => index !== this.row) }),
     })
     if (rows[0]!.cells.length > 1) edits.push({
       title: 'Delete table column',
       rows: rows.map(row => ({ ...row, cells: row.cells.filter((_, index) => index !== this.column) })),
+      head: headCount,
       expected: shape => ({
         aligns: shape.aligns.filter((_, index) => index !== this.column),
-        cells: shape.cells.map(cells => cells.filter((_, index) => index !== this.column)),
+        rows: shape.rows.map(row => ({ group: row.group, cells: row.cells.filter((_, index) => index !== this.column) })),
       }),
     })
     return edits
@@ -244,17 +348,24 @@ class TableEditor {
       to < 0 || to >= rows.length || inHead(to) !== inHead(this.row) ? [] : [{
         title,
         rows: swap(rows, this.row, to),
-        expected: shape => ({ ...shape, cells: swap(shape.cells, this.row, to) }),
+        head: headCount,
+        // Reordering head rows changes which mark is the last one (C2-B-213).
+        expected: shape => ({ aligns: inHead(to) ? null : shape.aligns, rows: swap(asExpected(shape).rows, this.row, to) }),
       }]
     return [...move(this.row - 1, 'Move table row up'), ...move(this.row + 1, 'Move table row down')]
   }
 
   private columnMoves(): Edit[] {
-    const width = this.table.rows[0]!.cells.length
+    const { rows, headCount } = this.table
+    const width = rows[0]!.cells.length
     const move = (to: number, title: string): Edit[] => to < 0 || to >= width ? [] : [{
       title,
-      rows: this.table.rows.map(row => ({ ...row, cells: swap(row.cells, this.column, to) })),
-      expected: shape => ({ aligns: swap(shape.aligns, this.column, to), cells: shape.cells.map(cells => swap(cells, this.column, to)) }),
+      rows: rows.map(row => ({ ...row, cells: swap(row.cells, this.column, to) })),
+      head: headCount,
+      expected: shape => ({
+        aligns: swap(shape.aligns, this.column, to),
+        rows: shape.rows.map(row => ({ group: row.group, cells: swap(row.cells, this.column, to) })),
+      }),
     }]
     return [...move(this.column - 1, 'Move table column left'), ...move(this.column + 1, 'Move table column right')]
   }
@@ -273,10 +384,15 @@ class TableEditor {
       edits.push({
         title: `Align table column ${align}`,
         rows: changed,
-        expected: shape => ({
-          aligns: shape.aligns.map((value, column) => column === this.column ? align : value),
-          cells: shape.cells.map((cells, index) => index !== last ? cells : cells.map((value, column) => column === this.column ? null : value)),
-        }),
+        head: headCount,
+        expected: shape => {
+          const expected = asExpected(shape)
+          const original = withoutAlign(shape.rows[last]!.cells[this.column]!)
+          // Only the mark may change: the cell keeps its text, attributes and vertical mark.
+          expected.rows[last]!.cells[this.column] = actual => withoutAlign(actual) === original && (JSON.parse(actual) as { align?: unknown }).align === align
+          expected.aligns = shape.aligns.map((value, column) => column === this.column ? align : value)
+          return expected
+        },
       })
     }
     return edits
@@ -286,65 +402,31 @@ class TableEditor {
   private sorts(): Edit[] {
     const { rows, headCount } = this.table
     if (this.row < headCount || rows.length - headCount < 2) return []
-    const keys = this.shape!.cells.map(cells => plainText(cells[this.column] ?? null))
-    const sorted = (direction: 1 | -1): number[] => {
-      const body = rows.map((_, index) => index).slice(headCount)
-      body.sort((a, b) => direction * collator.compare(keys[a]!, keys[b]!) || a - b)
-      return [...rows.map((_, index) => index).slice(0, headCount), ...body]
-    }
+    const texts = cellTexts(this.text(rows), rows.length, rows[0]!.cells.length)
+    if (!texts) return []
+    const keys = texts.map(cells => cells[this.column]!)
     const edits: Edit[] = []
     for (const [direction, label] of [[1, 'ascending'], [-1, 'descending']] as const) {
-      const order = sorted(direction)
+      const indexes = rows.map((_, index) => index)
+      const order = [...indexes.slice(0, headCount), ...indexes.slice(headCount).sort((a, b) => direction * compareKeys(keys[a]!, keys[b]!) || a - b)]
       if (order.every((value, index) => value === index)) continue
       edits.push({
         title: `Sort table rows by column (${label})`,
         rows: order.map(index => rows[index]!),
-        expected: shape => ({ ...shape, cells: order.map(index => shape.cells[index]!) }),
+        head: headCount,
+        expected: shape => ({ aligns: shape.aligns, rows: order.map(index => asExpected(shape).rows[index]!) }),
       })
     }
     return edits
   }
 }
 
-function swap<T>(items: readonly T[], from: number, to: number): T[] {
-  const result = [...items]
-  result[from] = items[to]!
-  result[to] = items[from]!
-  return result
-}
-
-/** The text a cell shows, read from its serialized tree. */
-function plainText(serialized: string | null): string {
-  if (serialized === null) return ''
-  const parts: string[] = []
-  walkNodes(JSON.parse(serialized), node => {
-    if (typeof node.value === 'string') parts.push(node.value)
-  })
-  return parts.join('')
-}
-
-/**
- * The header cell with its horizontal mark set to `mark` (C2-B-182), or null
- * where the brace block is one whose meaning a new mark would change.
- */
-export function withHorizontalMark(raw: string, mark: string): string | null {
-  if (!isHeaderCell(raw)) return null
-  const rest = raw.slice(1)
-  if (!rest.startsWith('{')) return `={${mark}}` + (rest === '' || /^[ \t]/.test(rest) ? rest : ' ' + rest)
-  const close = rest.indexOf('}')
-  if (close === -1 || /["']/.test(rest.slice(0, close))) return null
-  const block = rest.slice(1, close), after = rest.slice(close)
-  if (/^[<>~]/.test(block)) return `={${mark}${block.slice(1)}${after}`
-  if (/^\?[\^~v]/.test(block)) return `={${mark}${block.slice(1)}${after}`
-  if (/^[?^]/.test(block)) return null
-  return `={${mark}${block === '' ? '' : ' ' + block}${after}`
-}
-
-interface TableEditData { carveTableEdit: { uri: string; line: number; character: number; title: string } }
+interface TableEditData { carveTableEdit: { uri: string; line: number; character: number; title: string; fingerprint: string } }
 
 function isTableEditData(data: unknown): data is TableEditData {
   const edit = (data as Partial<TableEditData> | null)?.carveTableEdit
-  return typeof edit?.uri === 'string' && typeof edit.line === 'number' && typeof edit.character === 'number' && typeof edit.title === 'string'
+  return typeof edit?.uri === 'string' && typeof edit.line === 'number' && typeof edit.character === 'number'
+    && typeof edit.title === 'string' && typeof edit.fingerprint === 'string'
 }
 
 function editorAt(uri: string, source: string, position: { line: number; character: number }): TableEditor | null {
@@ -363,28 +445,34 @@ function editorAt(uri: string, source: string, position: { line: number; charact
 export function tableEditingCodeActions(uri: string, source: string, position: { line: number; character: number }, lazy = false): CodeAction[] {
   try {
     const editor = editorAt(uri, source, position)
-    if (!editor) return []
+    if (!editor || !lazy && editor.table.rows.length > MAX_EAGER_ROWS) return []
     const edits = editor.edits()
     if (!lazy) return edits.map(edit => editor.action(edit)).filter(action => action !== null)
+    const { fingerprint } = editor.table
     return edits.map(edit => ({
       title: edit.title,
       kind: CodeActionKind.RefactorRewrite,
-      data: { carveTableEdit: { uri, line: position.line, character: position.character, title: edit.title } } satisfies TableEditData,
+      data: { carveTableEdit: { uri, line: position.line, character: position.character, title: edit.title, fingerprint } } satisfies TableEditData,
     }))
   } catch {
     return []
   }
 }
 
-/** The lazy action with its edit, computed against `source`; null for an action this module did not create. */
+/**
+ * The lazy action with its edit, computed against `source`; null for an action
+ * this module did not create. A table that changed since the action was
+ * offered gets no edit, so a stale action never edits another row.
+ */
 export function resolveTableEditingAction(action: CodeAction, source: (uri: string) => string | null): CodeAction | null {
   if (!isTableEditData(action.data)) return null
-  const { uri, line, character, title } = action.data.carveTableEdit
+  const { uri, line, character, title, fingerprint } = action.data.carveTableEdit
   try {
     const text = source(uri)
     const editor = text === null ? null : editorAt(uri, text, { line, character })
-    const edit = editor?.edits().find(candidate => candidate.title === title)
-    const resolved = edit ? editor!.action(edit) : null
+    if (!editor || editor.table.fingerprint !== fingerprint) return action
+    const edit = editor.edits().find(candidate => candidate.title === title)
+    const resolved = edit ? editor.action(edit) : null
     return resolved ? { ...action, edit: resolved.edit } : action
   } catch {
     return action

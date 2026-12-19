@@ -142,5 +142,48 @@ test('lazy actions carry no edit until resolved, and resolve to the eager edit',
   }
   const stale = resolveTableEditingAction(lazy[0]!, () => 'Text\n')
   assert.equal(stale?.edit, undefined, 'a document that no longer holds the table resolves to no edit')
+  const shifted = table.replace('| pear | 3 |\n', '| pear | 3 |\n| new | 1 |\n')
+  const deleteRow = tableEditingCodeActions(uri, table, { line: 2, character: 3 }, true).find(action => action.title === 'Delete table row')!
+  assert.equal(resolveTableEditingAction(deleteRow, () => shifted)?.edit, undefined, 'an edited table resolves to no edit')
   assert.equal(resolveTableEditingAction({ title: 'Other', data: { carveExport: 'html' } }, () => table), null)
+})
+
+test('keeps the head, cell text and attributes the edit does not mean to change', () => {
+  assert.ok(![...actions('|={} Name |\n| 1 |\n', 0, 3).keys()].some(title => title.startsWith('Align')), '`{}` is text, not a prefix')
+  const bodyHeader = '|= a |\n| c |\n|= b |\n'
+  const offered = actions(bodyHeader, 2, 2)
+  assert.ok(!offered.has('Move table row up'), 'a header-only body row does not move into the head')
+  assert.ok(!offered.has('Sort table rows by column (ascending)'))
+  assert.ok(!actions('|= a | x |\n|= b | y |\n| c | z |\n', 2, 8).has('Delete table column'), 'a body row does not become a head row')
+  for (const key of ['body-rows=2,1', 'header-cols=1', 'body-header-rows=1'])
+    assert.equal(tableEditingCodeActions(uri, `{${key}}\n| a |\n| b |\n| c |\n`, { line: 1, character: 2 }).length, 0, key)
+  assert.equal(tableEditingCodeActions(uri, '| a |{title="{test}"} < |\n| 1 | 2 |\n', { line: 0, character: 2 }).length, 0, 'span behind a quoted brace')
+})
+
+test('deleting the head row that aligns a column resolves to an edit', () => {
+  const source = '|={>} a | b |\n| 1 | 2 |\n'
+  const eager = actions(source, 0, 3)
+  assert.equal(eager.get('Delete table row'), '| 1 | 2 |')
+  const lazy = tableEditingCodeActions(uri, source, { line: 0, character: 3 }, true).find(action => action.title === 'Delete table row')!
+  assert.equal(resolveTableEditingAction(lazy, () => source)?.edit?.changes?.[uri]?.[0]?.newText, '| 1 | 2 |')
+})
+
+test('sorts numbers by value and links by their text', () => {
+  const numbers = '|= n |\n| -2 |\n| 1.2 |\n| -10 |\n| 1.11 |\n| x |\n'
+  assert.equal(apply(numbers, 1, 2, 'Sort table rows by column (ascending)'), '|= n   |\n| -10  |\n| -2   |\n| 1.11 |\n| 1.2  |\n| x    |\n')
+  const links = '|= l |\n| <https://z.org> |\n| <https://a.org> |\n'
+  assert.equal(apply(links, 1, 2, 'Sort table rows by column (ascending)'), '|= l              |\n| <https://a.org> |\n| <https://z.org> |\n')
+})
+
+test('builds eager edits only for tables up to 50 rows', () => {
+  const rows = (count: number) => '|= a |\n' + Array.from({ length: count }, (_, index) => `| ${index} |`).join('\n') + '\n'
+  assert.ok(tableEditingCodeActions(uri, rows(49), { line: 1, character: 2 }).length > 0)
+  assert.equal(tableEditingCodeActions(uri, rows(50), { line: 1, character: 2 }).length, 0)
+  assert.ok(tableEditingCodeActions(uri, rows(50), { line: 1, character: 2 }, true).length > 0)
+})
+
+test('does not move a lone backtick next to another one', () => {
+  const source = '| ` | a | ` |\n'
+  const lazy = tableEditingCodeActions(uri, source, { line: 0, character: 6 }, true).map(action => action.title)
+  assert.ok(!lazy.includes('Move table column right') && !lazy.includes('Move table column left'))
 })
