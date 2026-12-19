@@ -252,3 +252,8 @@ test('a listing whose id a heading also claims answers nothing on its opener', (
   const source = '{#x}\n# Title\n\n```js {#x}\nx\n```\n^ Listing #: L\n\nSee </#x> and [Title][].\n'
   assert.equal(referencesAt(URI, source, { line: 3, character: 8 }, withDecl), null)
 })
+
+test('a paragraph id a heading also claims answers nothing', () => {
+  const source = '{#x}\n# Title\n\n{#x}\nPlain text\n\nSee </#x> and [Title][].\n'
+  assert.equal(referencesAt(URI, source, { line: 3, character: 2 }, withDecl), null)
+})

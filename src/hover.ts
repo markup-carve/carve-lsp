@@ -9,6 +9,7 @@ import {
 } from './engine.js'
 import { astColumnToCharacter, characterToAstColumn, sourceLines } from './position.js'
 import { captionTargetById, type CaptionTarget } from './captions.js'
+import { headingId } from './tree.js'
 import { colonFenceHover } from './colon-fences.js'
 import { walkNodes } from './ast-walk.js'
 import { resolvedDocument } from './parse-cache.js'
@@ -131,7 +132,14 @@ function astHoverAt(doc: Document, position: Position, lines: string[]): Hover |
   // A crossref's help depends on what the id NAMES, so the whole document is in
   // scope for it while every other rule reads one node. It is looked up through
   // this resolver rather than from inside the inline walk.
-  const resolveRef: RefResolver = (id) => captionTargetById(doc, id)
+  // A heading that carries the id wins it (the engine renders the heading's text), whatever host reuses it.
+  const headingIds = new Set<string>()
+  walkNodes(doc, (node) => {
+    if (node.type !== 'heading') return
+    const id = headingId(node as { attrs?: { id?: string }; generatedId?: string })
+    if (id) headingIds.add(id)
+  })
+  const resolveRef: RefResolver = (id) => headingIds.has(id) ? null : captionTargetById(doc, id)
   // Every node, footnote bodies and line blocks included.
   walkNodes(doc, (node) => {
     if (node.type === 'document') return

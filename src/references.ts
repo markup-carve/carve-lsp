@@ -132,7 +132,7 @@ function captionIdDeclaredAt(model: ReferenceModel, position: Position): string 
   if (!model.doc) return null
   // An id under the cursor wins over a host that merely shares its line (a panel opening with a table).
   const written = siteAt(model, position, (site) => site.kind === 'caption' && site.declaration && site.keyRange !== null && contains(site.keyRange, position))
-  if (written) return written.key
+  if (written && captionTargetById(model.doc, written.key)?.pos === written.node?.pos) return written.key
   const lineIndex = position.line
   const declaredOn = new Map<string, number>()
   for (const site of model.sites) {
