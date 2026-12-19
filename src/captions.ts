@@ -130,9 +130,10 @@ function collectPanels(
   for (const child of group.children) {
     if (!isPanel(child)) continue
     panels.add(child)
-    // An include draws its letter but carries no anchor: the engine drops its attributes.
-    // A listing in an unnumbered group stays out too, so it cannot shadow a numbered host reusing its id.
-    if (child.type !== 'include' && !(child.type === 'code_block' && groupText === null)) pushTarget(
+    // An include draws its letter but carries no anchor: the engine drops its attributes. Any other
+    // captioned panel is a target only in a numbered group, so it cannot shadow a numbered host reusing its id.
+    const anchored = isFigure(child) || child.type === 'table' || (child.type !== 'include' && groupText !== null)
+    if (anchored) pushTarget(
       targets,
       child,
       'panel',

@@ -415,3 +415,8 @@ test('a listing in an unnumbered group neither shadows a numbered host nor names
   const group = analyzeCarve(source).symbols.find((symbol) => symbol.detail === '1 panel')
   assert.deepEqual(group?.children?.map((child) => child.name), ['Listing #: Demo'])
 })
+
+test('a captioned quote in an unnumbered group does not shadow a numbered host', () => {
+  const source = '::: figure\n{#x}\n> q\n^ Quote\n:::\n\n{#x}\n![a](a.png)\n^ Figure #: A\n\nSee </#x>.\n'
+  assert.equal(captionTargetById(parse(source), 'x')?.text, 'Figure 1')
+})
