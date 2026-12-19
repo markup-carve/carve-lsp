@@ -64,7 +64,7 @@ function groupAt(uri: string, model: Lookup, position: Position, context: Refere
     if (listing === null) return null
     // A heading that reuses the id wins it, and the listing then declares nothing.
     if (findDeclarationById(model, listing.id)?.kind !== 'caption') return null
-    return collectRefs(uri, model, listing.id, rootDeclaration(listing.line, 'caption'), context)
+    return collectRefs(uri, model, listing.id, { ...rootDeclaration(listing.line, 'caption'), host: listing.host }, context)
   }
 
   // Detect what construct the cursor sits on, then gather all locations.
@@ -116,7 +116,8 @@ function resolveHeadingGroup(
     site.kind === 'heading' && site.declaration && site.node?.pos !== undefined &&
     (ownStartLine(site.node.pos, model.lines) === position.line || (site.keyRange !== null && contains(site.keyRange, position))))
   if (heading) {
-    return collectRefs(uri, model, heading.key, rootDeclaration(ownStartLine(heading.node!.pos!, model.lines), 'heading'), context)
+    const host = model.crossref?.twin(heading.node!)?.pos
+    return collectRefs(uri, model, heading.key, { ...rootDeclaration(ownStartLine(heading.node!.pos!, model.lines), 'heading'), host }, context)
   }
   return null
 }
@@ -133,7 +134,7 @@ function usageGroup(uri: string, model: Lookup, position: Position, context: Ref
   if (!usage) return null
   // A usage in a shadowed snippet body or an unreferenced footnote renders nothing and reaches nothing.
   if (model.crossref && usage.node && !model.crossref.anchored(usage.node)) return []
-  const declaration = findDeclarationById(model, usage.key, usage.node?.type === 'xref')
+  const declaration = findDeclarationById(model, usage.key, usage.node?.type === 'xref', usage.implicit === true)
   if (declaration === null) return []
   return collectRefs(uri, model, usage.key, declaration, context)
 }
@@ -162,7 +163,7 @@ function resolveCaptionDeclarationGroup(
   if (declared === null) return null
   // A heading that reuses the id owns its references; this line declares nothing.
   if (findDeclarationById(model, declared.id)?.kind !== 'caption') return null
-  return collectRefs(uri, model, declared.id, rootDeclaration(declared.line, 'caption'), context)
+  return collectRefs(uri, model, declared.id, { ...rootDeclaration(declared.line, 'caption'), host: declared.host }, context)
 }
 
 /**
@@ -170,7 +171,7 @@ function resolveCaptionDeclarationGroup(
  * the authored id is written on (an attribute line above, or since 0.2.3 the
  * host's own opener), which the reference model recorded as its key range.
  */
-function captionIdDeclaredAt(model: ReferenceModel, position: Position): { id: string, line: number } | null {
+function captionIdDeclaredAt(model: ReferenceModel, position: Position): { id: string, line: number, host: object } | null {
   const crossref = model.crossref
   if (!crossref) return null
   // An id under the cursor wins over a host that merely shares its line (a panel opening with a table).
@@ -178,10 +179,13 @@ function captionIdDeclaredAt(model: ReferenceModel, position: Position): { id: s
   // On another block's id (a list item's marker attributes, say) the line declares nothing.
   if (written) {
     const pos = written.node?.pos
-    return pos !== undefined && crossref.owns(written.key, written.node) ? { id: written.key, line: ownStartLine(pos, model.lines) } : null
+    const host = crossref.twin(written.node)?.pos as SourcePosition | undefined
+    return pos !== undefined && host !== undefined && crossref.owns(written.key, written.node)
+      ? { id: written.key, line: ownStartLine(pos, model.lines), host: crossref.hostPos(host) }
+      : null
   }
   const lineIndex = position.line
-  let found: { id: string, line: number } | null = null
+  let found: { id: string, line: number, host: object } | null = null
   // Keyed by host, so another block reusing the id declares nothing for this one.
   const declaredOn = new Map<object, number>()
   for (const site of model.sites) {
@@ -196,19 +200,21 @@ function captionIdDeclaredAt(model: ReferenceModel, position: Position): { id: s
     const declares = lineIndex === hostLine || lineIndex === declaredOn.get(pos)
     if (!declares || position.character < spanColumn(model, pos, lineIndex) || !crossref.ownsPos(target.id, pos)) continue
     // Targets come in document order: a later host on the line is nested in an earlier one, and the inner one wins.
-    found = { id: target.id, line: hostLine }
+    found = { id: target.id, line: hostLine, host: pos }
   }
   return found
 }
 
 // The id of the listing whose opener, or authored id line, is this line, when that listing is the id's crossref target.
-function listingDeclaredAt(model: ReferenceModel, lineIndex: number): { id: string, line: number } | null {
+function listingDeclaredAt(model: ReferenceModel, lineIndex: number): { id: string, line: number, host: object | undefined } | null {
   const site = model.sites.find((candidate) =>
     candidate.kind === 'caption' && candidate.declaration && candidate.node?.type === 'code_block' && candidate.node.pos !== undefined &&
     (ownStartLine(candidate.node.pos, model.lines) === lineIndex || candidate.keyRange?.start.line === lineIndex))
   const pos = site?.node?.pos
   if (!site || !pos || !model.crossref) return null
-  return model.crossref.owns(site.key, site.node) ? { id: site.key, line: ownStartLine(pos, model.lines) } : null
+  const twin = model.crossref.twin(site.node)?.pos as SourcePosition | undefined
+  const host = twin && model.crossref.hostPos(twin)
+  return model.crossref.owns(site.key, site.node) ? { id: site.key, line: ownStartLine(pos, model.lines), host } : null
 }
 
 // Where the host's span starts on this line: an enclosing container's marker and attributes sit before it.
@@ -221,7 +227,7 @@ function spanColumn(model: ReferenceModel, pos: { startLine?: number; startColum
  * `at` names the target across files: a target an include contributes has no line in this document (-1) and keeps
  * its merged-tree position in `pos`.
  */
-type Declaration = { line: number; at: string; kind: 'heading' | 'caption'; pos?: SourcePosition }
+type Declaration = { line: number; at: string; kind: 'heading' | 'caption'; pos?: SourcePosition; host?: object }
 
 function rootDeclaration(line: number, kind: Declaration['kind']): Declaration {
   return { line, at: `\u0000${line}`, kind }
@@ -229,8 +235,8 @@ function rootDeclaration(line: number, kind: Declaration['kind']): Declaration {
 
 function declarationAt(model: Lookup, pos: SourcePosition, kind: Declaration['kind']): Declaration {
   const file = (pos as { file?: string }).file
-  if (file === undefined) return rootDeclaration(ownStartLine(pos, model.lines), kind)
-  return { line: -1, at: `${file}\u0000${pos.startLine}`, kind, pos }
+  if (file === undefined) return { ...rootDeclaration(ownStartLine(pos, model.lines), kind), host: pos }
+  return { line: -1, at: `${file}\u0000${pos.startLine}`, kind, pos, host: pos }
 }
 
 /**
@@ -248,10 +254,11 @@ function findDeclarationById(
   model: Lookup,
   targetId: string,
   xref = false,
+  collapsed = false,
 ): Declaration | null {
   const crossref = model.crossref
-  // A crossref takes the first numbered host, a fragment link the first host.
-  const target = crossref?.target(targetId, xref)
+  // A crossref takes the first numbered host, a fragment link the first rendered host, a collapsed reference the heading.
+  const target = crossref?.target(targetId, xref, collapsed)
   return crossref && target ? declarationAt(model, target.pos, target.kind === 'heading' ? 'heading' : 'caption') : null
 }
 
@@ -286,12 +293,15 @@ function collectRefs(
   }
 
   // A crossref and a fragment link spelling the same id can reach different hosts: keep the usages that reach this one.
-  const reaches = new Map<boolean, boolean>()
-  const reachesHere = (xref: boolean): boolean => {
-    let answer = reaches.get(xref)
+  const reaches = new Map<string, boolean>()
+  const reachesHere = (xref: boolean, collapsed: boolean): boolean => {
+    const key = `${xref}/${collapsed}`
+    let answer = reaches.get(key)
     if (answer === undefined) {
-      answer = findDeclarationById(model, id, xref)?.at === declaration.at
-      reaches.set(xref, answer)
+      const found = findDeclarationById(model, id, xref, collapsed)
+      // Two hosts can start on one line (a quote opening with a listing): the host decides when both name one.
+      answer = found?.at === declaration.at && (declaration.host === undefined || found.host === declaration.host)
+      reaches.set(key, answer)
     }
     return answer
   }
@@ -299,7 +309,7 @@ function collectRefs(
     if (site.kind !== 'heading' || site.declaration || site.key !== id) continue
     // A shadowed snippet body or an unreferenced footnote renders nothing, so it holds no usage.
     if (model.crossref && site.node && !model.crossref.anchored(site.node)) continue
-    if (!reachesHere(site.node?.type === 'xref')) continue
+    if (!reachesHere(site.node?.type === 'xref', site.implicit === true)) continue
     // A collapsed [text][] reaches headings only - see the note on this function. Its key is the heading the render
     // linked by its text.
     if (site.implicit && declaration.kind !== 'heading') continue
@@ -311,7 +321,7 @@ function collectRefs(
 }
 
 /** The usages inside included files: the merged tree holds them with their file, and only what reaches the target counts. */
-function includedUsages(crossref: CrossrefModel, id: string, declaration: Declaration, reachesHere: (xref: boolean) => boolean): Location[] {
+function includedUsages(crossref: CrossrefModel, id: string, declaration: Declaration, reachesHere: (xref: boolean, collapsed: boolean) => boolean): Location[] {
   const locs: Location[] = []
   const labels = labelsByFile(crossref.targets)
   walkNodes(crossref.targets, (node, ancestors) => {
@@ -320,7 +330,7 @@ function includedUsages(crossref: CrossrefModel, id: string, declaration: Declar
     if (pos === undefined || fileOf(node) === undefined || !crossref.rendered(node)) return
     // A snippet body is resolved where it expands, and an expanded copy has no position: its authored id decides, as in the root.
     const authored = ancestors.some((ancestor) => ancestor.type === 'snippet_definition')
-    if (!usesId(crossref, node, id, declaration, authored) || !reachesHere(node.type === 'xref')) return
+    if (!usesId(crossref, node, id, declaration, authored) || !reachesHere(node.type === 'xref', node.namespace === 'link' && node.refForm === 'collapsed')) return
     // As in the root, only an unbound collapsed reference reaches a heading.
     if (node.namespace === 'link' && (node.refForm !== 'collapsed' || bound(labels, node, ancestors))) return
     const at = crossref.span(pos)

@@ -164,7 +164,7 @@ function crossrefDefinition(uri: string, source: string, model: ReferenceModel, 
   // A reference in a shadowed snippet body or an unreferenced footnote renders nothing.
   if (!crossref || (site.node && !crossref.anchored(site.node))) return null
   // A crossref reaches a CAPTIONED HOST as well - a figure, a table, a composite figure or one of its panels (PART 9R R4).
-  const target = crossref.target(site.key, site.node?.type === 'xref')
+  const target = crossref.target(site.key, site.node?.type === 'xref', site.implicit === true)
   if (!target) return null
   // A collapsed reference's key is the heading the render linked by its text (PART 9R R1), formatted labels included.
   if (site.implicit && target.kind !== 'heading') return null

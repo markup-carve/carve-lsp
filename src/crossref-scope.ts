@@ -17,6 +17,11 @@ export function crossrefScopeNodes(doc: Document): readonly AstNode[] {
   return scopeOf(doc).nodes
 }
 
+/** How many leading scope nodes the render reaches; the rest are fallbacks kept for files that may include this one. */
+export function reachedCount(doc: Document): number {
+  return scopeOf(doc).reached
+}
+
 /** Whether the render places any footnote: a note reached from rendered content. */
 export function rendersNotes(doc: Document): boolean {
   return scopeOf(doc).notes
@@ -39,7 +44,7 @@ export function resolvedNode<T>(doc: Document, node: T): T {
   return (scopeOf(doc).resolved.get(node as AstNode) as T | undefined) ?? node
 }
 
-type Scope = { nodes: AstNode[], resolved: Map<AstNode, AstNode>, notes: boolean, members?: Set<unknown> }
+type Scope = { nodes: AstNode[], resolved: Map<AstNode, AstNode>, notes: boolean, reached: number, members?: Set<unknown> }
 
 const scopeByDoc = new WeakMap<Document, Scope>()
 const completeDocs = new WeakSet<Document>()
@@ -65,25 +70,27 @@ function collectScope(doc: Document): Scope {
   const complete = completeDocs.has(doc)
   const own = new ScopeWalk(doc as unknown as AstNode, complete)
   // Snippet expansion is the one step `parse` skips and a render runs; without a use the two trees resolve alike.
-  if (!own.sawSnippetUse) return { nodes: own.nodes, resolved: new Map(), notes: own.notes }
+  if (!own.sawSnippetUse) return { nodes: own.nodes, resolved: new Map(), notes: own.notes, reached: own.reached }
   let view: AstNode
   try {
     view = renderView(doc) as unknown as AstNode
   } catch {
     // A tree the resolve stage refuses keeps the parse tree: snippet uses then count as unexpanded.
-    return { nodes: own.nodes, resolved: new Map(), notes: own.notes }
+    return { nodes: own.nodes, resolved: new Map(), notes: own.notes, reached: own.reached }
   }
   const twins = twinsOf(view, doc as unknown as AstNode)
   const walk = new ScopeWalk(view, complete, doc as unknown as AstNode)
   const nodes: AstNode[] = []
   const resolved = new Map<AstNode, AstNode>()
-  for (const copy of walk.nodes) {
+  let reached = 0
+  walk.nodes.forEach((copy, index) => {
     const twin = twins.get(copy)
-    if (twin === undefined || resolved.has(twin)) continue
+    if (twin === undefined || resolved.has(twin)) return
     resolved.set(twin, copy)
     nodes.push(twin)
-  }
-  return { nodes, resolved, notes: walk.notes }
+    if (index < walk.reached) reached = nodes.length
+  })
+  return { nodes, resolved, notes: walk.notes, reached }
 }
 
 /**
@@ -192,6 +199,8 @@ class ScopeWalk {
   private readonly pending: Array<{ note: AstNode, scope: NoteScope }> = []
   // Whether a note was reached before the fallbacks that keep notes in scope without rendering them.
   notes = false
+  // How many of `nodes` the render reaches, before the fallbacks.
+  reached = 0
   private readonly root: NoteScope
   private readonly fileScopes = new Map<AstNode, NoteScope>()
   // The winning definition of each snippet name, and the file scope it was written in.
@@ -212,6 +221,7 @@ class ScopeWalk {
     this.collectSnippets(doc, this.root)
     this.walkBody(doc.children, this.root)
     this.drain()
+    this.reached = this.nodes.length
     this.notes = this.pending.length > 0
     // An unresolved include may reference any root footnote, so with one present none is ruled out - in a standalone
     // file; a complete document's unresolved include renders nothing.
