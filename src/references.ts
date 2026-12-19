@@ -120,6 +120,8 @@ function resolveCaptionDeclarationGroup(
   if (declared === null) return null
   const declaration = findDeclarationById(model, declared)
   if (declaration === null) return []
+  // A heading that reuses the id owns its references; this line declares nothing.
+  if (declaration.kind !== 'caption') return null
   return collectRefs(uri, model, declared, declaration, context)
 }
 
@@ -134,14 +136,15 @@ function captionIdDeclaredAt(model: ReferenceModel, position: Position): string 
   const written = siteAt(model, position, (site) => site.kind === 'caption' && site.declaration && site.keyRange !== null && contains(site.keyRange, position))
   if (written && captionTargetById(model.doc, written.key)?.pos === written.node?.pos) return written.key
   const lineIndex = position.line
-  const declaredOn = new Map<string, number>()
+  // Keyed by host, so another block reusing the id declares nothing for this one.
+  const declaredOn = new Map<unknown, number>()
   for (const site of model.sites) {
-    if (site.kind === 'caption' && site.declaration && site.keyRange) declaredOn.set(site.key, site.keyRange.start.line)
+    if (site.kind === 'caption' && site.declaration && site.keyRange && site.node?.pos) declaredOn.set(site.node.pos, site.keyRange.start.line)
   }
   for (const target of captionTargets(model.doc)) {
     if (!target.pos) continue
     const hostLine = ownStartLine(target.pos, model.lines)
-    if (lineIndex === hostLine || lineIndex === declaredOn.get(target.id)) return target.id
+    if (lineIndex === hostLine || lineIndex === declaredOn.get(target.pos)) return target.id
   }
   return null
 }

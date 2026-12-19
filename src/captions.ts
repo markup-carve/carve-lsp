@@ -130,9 +130,8 @@ function collectPanels(
   for (const child of group.children) {
     if (!isPanel(child)) continue
     panels.add(child)
-    // An include draws its letter but carries no anchor: the engine drops its attributes. Any other
-    // captioned panel is a target only in a numbered group, so it cannot shadow a numbered host reusing its id.
-    const anchored = isFigure(child) || child.type === 'table' || (child.type !== 'include' && groupText !== null)
+    // Every captioned child draws a letter; figures, tables and (in a numbered group) listings are targets.
+    const anchored = isFigure(child) || child.type === 'table' || (child.type === 'code_block' && groupText !== null)
     if (anchored) pushTarget(
       targets,
       child,
