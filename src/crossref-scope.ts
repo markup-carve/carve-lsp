@@ -87,6 +87,8 @@ function twinsOf(view: AstNode, doc: AstNode): Map<AstNode, AstNode> {
   const twins = new Map<AstNode, AstNode>()
   const seenAt = new Map<string, number>()
   forEachNode(view, (node) => {
+    // An expanded snippet copy, and everything below it, has no parse twin.
+    if (node.origin !== undefined) return false
     const key = placeKey(node)
     if (key === null) return
     const at = seenAt.get(key) ?? 0
@@ -98,7 +100,8 @@ function twinsOf(view: AstNode, doc: AstNode): Map<AstNode, AstNode> {
 }
 
 /** Pre-order over every property but `pos` and `attrs`, like `walkNodes`, without recursion. */
-function forEachNode(root: unknown, visit: (node: AstNode) => void): void {
+/** Return false from `visit` to skip the node's subtree. */
+function forEachNode(root: unknown, visit: (node: AstNode) => boolean | void): void {
   const stack: unknown[] = [root]
   for (let value = stack.pop(); value !== undefined; value = stack.pop()) {
     if (Array.isArray(value)) {
@@ -107,7 +110,7 @@ function forEachNode(root: unknown, visit: (node: AstNode) => void): void {
     }
     if (!value || typeof value !== 'object') continue
     const node = value as AstNode
-    if (typeof node.type === 'string') visit(node)
+    if (typeof node.type === 'string' && visit(node) === false) continue
     pushChildren(node, (child) => stack.push(child))
   }
 }
