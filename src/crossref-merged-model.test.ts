@@ -555,3 +555,22 @@ test('an included multiline target ends on its own first line', () => {
   assert.equal(found?.uri, childUri('child.crv'))
   assert.deepEqual(found?.range, { start: { line: 1, character: 0 }, end: { line: 1, character: 3 } })
 })
+
+test('an included caption snippet expands once the document expands a snippet elsewhere', () => {
+  const includes = includesOf({ '/book/child.crv': '{$s}: See </#A>.\n\n> q\n^ Quote #: {{ $s }}\n' })
+  const source = '{$t}: x\n\n{{ $t }}\n\n{{ child.crv }}\n\n# A\n'
+  assert.match(rendered(source, includes), /See <a href="#A">/)
+  const found = referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, on(source, '# A', 2), { includeDeclaration: false }, includes)
+  assert.deepEqual(found?.map((location) => location.uri), [childUri('child.crv')])
+})
+
+test('a footnote referenced from a failed code include caption still anchors its heading', () => {
+  const child = '{{ missing.js @code:js }}\n^ Listing #: See[^a].\n\n[^a]: # A\n'
+  const includes = includesOf({ '/book/child.crv': child })
+  const source = '{{ child.crv }}\n\nGo </#A>.\n'
+  assert.match(rendered(source, includes), /<h1 id="A">/)
+  assert.match(rendered(source, includes), /Go <a href="#A">/)
+  const found = definitionRequest(indexOf({ [ROOT]: source }), ROOT, source, on(source, '#A', 1), includes)
+  assert.equal(found?.uri, childUri('child.crv'))
+  assert.equal(found?.range.start.line, 3)
+})

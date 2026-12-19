@@ -192,11 +192,14 @@ class ScopeWalk {
   private drained = 0
   // The snippets whose expanded copies the walk reached.
   private readonly expanded = new Set<string>()
+  // Snippet copies inside captions: the render keeps them only when a copy outside any caption exists (carve-js 6674).
+  private readonly captionCopies: Item[] = []
 
   constructor(doc: AstNode, private readonly complete = false) {
     this.root = new NoteScope(null, doc)
     this.collectSnippets(doc, this.root)
     this.walkBody(doc.children, this.root)
+    if (this.expanded.size > 0) for (const copy of this.captionCopies) this.walkBody(copy.value, copy.scope)
     this.drain()
     this.notes = this.pending.length > 0
     // An unresolved include may reference any root footnote, so with one present none is ruled out - in a standalone
@@ -267,9 +270,11 @@ class ScopeWalk {
       if (!value || typeof value !== 'object') continue
       const node = value as AstNode
       let inner = item.scope
-      // The render drops a snippet's expanded copy inside a caption (carve-js 6674): it expands nothing there.
       const caption = item.caption === true || node.type === 'caption'
-      if (caption && node.origin !== undefined) continue
+      if (caption && node.origin !== undefined) {
+        this.captionCopies.push({ value: node, scope: item.scope })
+        continue
+      }
       if (typeof node.type === 'string') {
         inner = this.copyScope(node) ?? inner
         if (!this.visit(node, inner)) continue
@@ -290,8 +295,16 @@ class ScopeWalk {
 
   /** Records one node; false skips its subtree. */
   private visit(node: AstNode, scope: NoteScope): boolean {
-    // In a complete document, a code include that produced no code block renders its caption as plain text.
-    if (this.complete && node.type === 'include' && !Array.isArray(node.children) && (node.options as { code?: unknown } | undefined)?.code !== undefined) return false
+    // In a complete document, a code include that produced no code block renders its caption as plain text; its
+    // footnote references still number their notes.
+    if (this.complete && node.type === 'include' && !Array.isArray(node.children) && (node.options as { code?: unknown } | undefined)?.code !== undefined) {
+      forEachNode(node.caption, (inner) => {
+        if (inner.type === 'inline_footnote') this.queue(inner, scope)
+        const note = inner.type === 'footnote_ref' && typeof inner.key === 'string' ? scope.lookUp(inner.key) : undefined
+        if (note) this.queue(note, this.scopeOfNote(note, scope))
+      })
+      return false
+    }
     // A definition is no content where it is written; a snippet's body counts where the engine expanded it.
     if (node.type === 'footnote' || node.type === 'snippet_definition') return false
     if (node.type === 'inline_footnote') {
