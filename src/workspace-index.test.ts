@@ -97,6 +97,11 @@ test('the declared id is the one the attribute block sets, quoted text aside', (
   assert.deepEqual(declared(`::: figure {title="See #fig here" #fig}\n${group}`), [{ line: 0, character: 35 }])
   assert.deepEqual(declared(`::: figure {id="fig"}\n${group}`), [{ line: 0, character: 16 }])
   assert.deepEqual(declared(`- ::: figure {#fig}\n  ${group.replaceAll('\n', '\n  ').trimEnd()}\n`), [{ line: 0, character: 15 }])
+  assert.deepEqual(declared('{width=50% #fig}\n![a](a.png)\n^ Figure #: g\n'), [{ line: 0, character: 12 }])
+  assert.deepEqual(declared('{#fig}\n# Title ::: {#fig}\n'), [{ line: 0, character: 2 }])
+  assert.deepEqual(declared('{#fig}\n%% {id=fig}\n# Heading\n'), [{ line: 0, character: 2 }])
+  assert.deepEqual(declared('{id=other ID=fig}\n# H\n'), [{ line: 0, character: 13 }])
+  assert.deepEqual(declared('{#fig}\n```csv "{id=foo}" {table}\na,b\n```\n^ Table #: t\n'), [{ line: 0, character: 2 }])
   // A captioned code block is a numbered listing, whichever line carries its id.
   assert.deepEqual(declared('```js {#fig}\nx\n```\n^ Listing #: Example\n'), [{ line: 0, character: 8 }])
   assert.deepEqual(declared('{#fig}\n```js\nx\n```\n^ Listing #: Example\n'), [{ line: 0, character: 2 }])

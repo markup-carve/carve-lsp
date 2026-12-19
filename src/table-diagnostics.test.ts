@@ -42,6 +42,9 @@ test('the arity check reads the attributes that take effect, fence openers inclu
   // Only the keys themselves count: not a prefixed key, not text in a quoted value.
   assert.deepEqual(surplus('```csv {table data-widths="1,2,3"}\na,b\n```\n'), [])
   assert.deepEqual(surplus('{title="aligns=1,2,3"}\n| a | b |\n'), [])
+  assert.deepEqual(surplus('```csv "{aligns=1,2,3}" {table}\na,b\n```\n'), [])
+  assert.deepEqual(surplus('```csv {width=50% table aligns=left,right,left}\na,b\n```\n'),
+    [[{ line: 0, character: 24 }, 'aligns has 3 entries for a 2-column table.']])
   assert.deepEqual(surplus('{aligns="left,right,center"}\n{data-aligns="left,right"}\n| a | b |\n'),
     [[{ line: 0, character: 1 }, 'aligns has 3 entries for a 2-column table.']])
 })

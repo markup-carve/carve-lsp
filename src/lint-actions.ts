@@ -126,7 +126,7 @@ function nearMissEdit(lines: string[], diagnostic: Diagnostic): { edit: TextEdit
         break
       }
       // The block's own line: only a fence opener's trailing attribute blocks hold keys.
-      from = openerAttributesStart(text)
+      from = openerAttributesStart(text, diagnostic.range.start.character)
       if (from === -1) continue
     }
     for (const token of attributeTokens(text, from)) {

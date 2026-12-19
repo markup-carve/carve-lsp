@@ -7,7 +7,7 @@ export interface AttributeToken {
   kind: 'id' | 'class' | 'pair' | 'word'
   /** The key of a pair, or the word, id or class name itself. */
   key: string
-  /** The value of a pair or the id; the name for a class or word. */
+  /** The value of a pair (escapes decoded) or the id; the name for a class or word. */
   value: string
   /** Character offsets of the whole token and of its value. */
   start: number
@@ -53,11 +53,19 @@ function nameToken(line: string, start: number, tokens: AttributeToken[]): numbe
   }
   const quote = line[nameEnd + 1]
   const quoted = quote === '"' || quote === "'"
-  const end = quoted ? quotedEnd(line, nameEnd + 1) : scanName(line, nameEnd + 1)
+  const end = quoted ? quotedEnd(line, nameEnd + 1) : scanValue(line, nameEnd + 1)
   const valueStart = nameEnd + 1 + (quoted ? 1 : 0)
   const valueEnd = quoted ? Math.max(valueStart, end - 1) : end
-  tokens.push({ kind: 'pair', key: name, value: line.slice(valueStart, valueEnd), start, end, valueStart, valueEnd })
+  const value = line.slice(valueStart, valueEnd).replace(/\\([!-/:-@[-`{-~])/g, '$1')
+  tokens.push({ kind: 'pair', key: name, value, start, end, valueStart, valueEnd })
   return end
+}
+
+// An unquoted value runs to whitespace or the closing brace; `%` is a value character there.
+function scanValue(line: string, from: number): number {
+  let at = from
+  while (at < line.length && !/[\s}]/.test(line[at]!)) at += 1
+  return at
 }
 
 function scanName(line: string, from: number): number {
@@ -78,13 +86,27 @@ function skipComment(line: string, open: number): number {
   return close === -1 ? line.length : close + 1
 }
 
-/** Where the attribute blocks of a code fence or colon fence opener on `line` start, or -1. */
-export function openerAttributesStart(line: string): number {
-  const opener = /(?:^|[\s>])(?:`{3,}|~{3,}|:{3,})[^{`]*(?=\{.*\}\s*$)/.exec(line)
-  return opener ? opener.index + opener[0].length : -1
+/**
+ * Where the trailing attribute blocks of a code fence or colon fence opener
+ * start, or -1. `column` is the character the parser puts the block at, so a
+ * fence-like run inside a heading or paragraph is no opener; a quoted title is
+ * skipped, so braces inside it are no attributes.
+ */
+export function openerAttributesStart(line: string, column: number): number {
+  const fence = /^(?:`{3,}|~{3,}|:{3,})/.exec(line.slice(column))
+  if (!fence || !/\}\s*$/.test(line)) return -1
+  let at = column + fence[0].length
+  while (at < line.length) {
+    const char = line[at]!
+    if (char === '"' || char === "'") { at = quotedEnd(line, at); continue }
+    if (char === '{') return at
+    if (char === '`') return -1
+    at += 1
+  }
+  return -1
 }
 
-/** The id a block of tokens sets: the last `#id` or `id=` wins. */
+/** The id a block of tokens sets: the last `#id` or `id=` (any case) wins. */
 export function lastId(tokens: readonly AttributeToken[]): AttributeToken | undefined {
-  return tokens.filter((token) => token.kind === 'id' || (token.kind === 'pair' && token.key === 'id')).at(-1)
+  return tokens.filter((token) => token.kind === 'id' || (token.kind === 'pair' && token.key.toLowerCase() === 'id')).at(-1)
 }

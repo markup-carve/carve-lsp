@@ -4,6 +4,7 @@ import { ownStartLine, tableRows } from './tree.js'
 import { resolvedDocument } from './parse-cache.js'
 import type { Document } from './engine.js'
 import { attributeTokens, openerAttributesStart } from './attribute-tokens.js'
+import { astColumnToCharacter } from './position.js'
 
 /**
  * The draft #1344 table check the engine lint does not run: a positional
@@ -43,7 +44,8 @@ export class TableDiagnosticCollector {
     for (let attrLine = node.pos.startLine - 1; attrLine < ownLine; attrLine += 1) {
       for (const attr of positionalAttributes(this.lines[attrLine] ?? '')) effective.set(attr.name, { ...attr, line: attrLine })
     }
-    for (const attr of openerAttributes(this.lines[ownLine] ?? '')) effective.set(attr.name, { ...attr, line: ownLine })
+    const column = astColumnToCharacter(this.lines[ownLine] ?? '', node.pos.startColumn ?? 1)
+    for (const attr of openerAttributes(this.lines[ownLine] ?? '', column)) effective.set(attr.name, { ...attr, line: ownLine })
     for (const attr of effective.values()) {
       if (attr.values.length > columns) {
         this.diagnostics.push(diagnostic('table-column-arity', DiagnosticSeverity.Error, attr.line,
@@ -64,8 +66,8 @@ function positionalAttributes(line: string, from = 0): PositionalAttribute[] {
 }
 
 // The trailing attribute blocks of a code fence opener (a CSV or TSV table).
-function openerAttributes(line: string): PositionalAttribute[] {
-  const from = openerAttributesStart(line)
+function openerAttributes(line: string, column: number): PositionalAttribute[] {
+  const from = openerAttributesStart(line, column)
   return from === -1 ? [] : positionalAttributes(line, from)
 }
 

@@ -1,7 +1,7 @@
 import { type Position, type Range } from 'vscode-languageserver-types'
 import { parse, type Document } from './engine.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
-import { astOffsetToIndex } from './position.js'
+import { astColumnToCharacter, astOffsetToIndex } from './position.js'
 import { headingId, ownStartLine } from './tree.js'
 import { attributeTokens, lastId, openerAttributesStart, type AttributeToken } from './attribute-tokens.js'
 
@@ -98,7 +98,9 @@ export function referenceModel(source: string): ReferenceModel {
     // A verbatim block is a target only with a caption (a numbered listing).
     if (at && attrId && node.type !== 'heading' && (!VERBATIM.has(node.type!) || node.caption) &&
       !ancestors.some((ancestor) => INLINE_HOSTS.has(ancestor.type!))) {
-      const authored = authoredId(lines, node.pos ? ownStartLine(node.pos, lines) : positionAt(at.start).line, attrId)
+      const blockLine = node.pos ? ownStartLine(node.pos, lines) : positionAt(at.start).line
+      const column = node.pos?.startColumn ? astColumnToCharacter(lines[blockLine] ?? '', node.pos.startColumn) : positionAt(at.start).character
+      const authored = authoredId(lines, blockLine, attrId, column)
       if (authored) sites.push({ kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored })
     }
     if (VERBATIM.has(node.type!)) {
@@ -249,13 +251,14 @@ const INLINE_HOSTS = new Set(['paragraph', 'heading', 'table_cell', 'definition_
  * The `#id` an author wrote for a block, on the attribute lines directly above
  * it. Null when the id is the parser's own.
  */
-function authoredId(lines: string[], blockLine: number, id: string): Range | null {
+function authoredId(lines: string[], blockLine: number, id: string, column?: number): Range | null {
   // A fence or div opener's trailing attribute block overrides the lines above it.
-  const from = openerAttributesStart(lines[blockLine] ?? '')
+  const from = column === undefined ? -1 : openerAttributesStart(lines[blockLine] ?? '', column)
   const own = from === -1 ? undefined : lastId(attributeTokens(lines[blockLine]!, from))
   if (own) return own.value === id ? idRange(blockLine, own) : null
   for (let line = blockLine - 1; line >= 0; line -= 1) {
     const text = lines[line]!
+    if (/^\s*(?:>\s*)*%%/.test(text)) continue
     if (!/\{[^{}]*\}\s*$/.test(text)) return null
     const found = lastId(attributeTokens(text))
     if (found) return found.value === id ? idRange(line, found) : null
