@@ -1,6 +1,7 @@
 import { type Location, type Position, type ReferenceContext } from 'vscode-languageserver-types'
 import { type Document, type InlineNode } from './engine.js'
 import { headingId, ownStartLine } from './tree.js'
+import { astColumnToCharacter } from './position.js'
 import { smartPunctuationText } from './inline-text.js'
 import { captionTargetById, captionTargets } from './captions.js'
 import { walkNodes } from './ast-walk.js'
@@ -134,7 +135,8 @@ function captionIdDeclaredAt(model: ReferenceModel, position: Position): string 
   if (!model.doc) return null
   // An id under the cursor wins over a host that merely shares its line (a panel opening with a table).
   const written = siteAt(model, position, (site) => site.kind === 'caption' && site.declaration && site.keyRange !== null && contains(site.keyRange, position))
-  if (written && captionTargetById(model.doc, written.key)?.pos === written.node?.pos) return written.key
+  // On another block's id (a list item's marker attributes, say) the line declares nothing.
+  if (written) return captionTargetById(model.doc, written.key)?.pos === written.node?.pos ? written.key : null
   const lineIndex = position.line
   // Keyed by host, so another block reusing the id declares nothing for this one.
   const declaredOn = new Map<object, number>()
@@ -144,7 +146,8 @@ function captionIdDeclaredAt(model: ReferenceModel, position: Position): string 
   for (const target of captionTargets(model.doc)) {
     if (!target.pos) continue
     const hostLine = ownStartLine(target.pos, model.lines)
-    if (lineIndex === hostLine || lineIndex === declaredOn.get(target.pos)) return target.id
+    const declares = lineIndex === hostLine ? position.character >= hostColumn(model, target.pos, hostLine) : lineIndex === declaredOn.get(target.pos)
+    if (declares) return target.id
   }
   return null
 }
@@ -156,6 +159,12 @@ function listingDeclaredAt(model: ReferenceModel, lineIndex: number): string | n
     (ownStartLine(candidate.node.pos, model.lines) === lineIndex || candidate.keyRange?.start.line === lineIndex))
   if (!site || !model.doc) return null
   return captionTargetById(model.doc, site.key)?.pos === site.node?.pos ? site.key : null
+}
+
+// Where the host starts on its own line: an enclosing container's marker and attributes sit before it.
+function hostColumn(model: ReferenceModel, pos: { startLine?: number; startColumn?: number }, hostLine: number): number {
+  if (pos.startLine !== hostLine + 1 || pos.startColumn === undefined) return 0
+  return astColumnToCharacter(model.lines[hostLine] ?? '', pos.startColumn)
 }
 
 type Declaration = { line: number; kind: 'heading' | 'caption'; text?: string }

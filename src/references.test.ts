@@ -257,3 +257,9 @@ test('a paragraph id a heading also claims answers nothing', () => {
   const source = '{#x}\n# Title\n\n{#x}\nPlain text\n\nSee </#x> and [Title][].\n'
   assert.equal(referencesAt(URI, source, { line: 3, character: 2 }, withDecl), null)
 })
+
+test('a list item id on a listing opener line is not the listing', () => {
+  const source = '-{#item} ```js {#x}\n  x\n  ```\n  ^ Listing #: L\n\nSee </#x>.\n'
+  assert.equal(referencesAt(URI, source, { line: 0, character: 4 }, noDecl), null)
+  assert.deepEqual(referencesAt(URI, source, { line: 0, character: 17 }, noDecl)?.map((l) => l.range.start.line), [5])
+})
