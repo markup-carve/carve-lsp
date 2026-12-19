@@ -200,8 +200,7 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
           // The heading a collapsed reference reaches is the one a render links: a snippet in a heading moves ids.
           const resolvedHref = crossref.resolved(node).href
           const target = typeof resolvedHref === 'string' ? resolvedHref : ''
-          // An unbound reference-style link the render resolves reaches a heading (PART 9R R1), collapsed or full.
-          if (!definedLabels.has(key) && target.startsWith('#')) {
+          if (!definedLabels.has(key) && collapsed && target.startsWith('#')) {
             sites.push({ kind: 'heading', key: target.slice(1), declaration: false, implicit: true, label: rawLabel, node, range: range(at.start, at.end), keyRange: null })
           } else if (!definedLabels.has(key) && collapsed && node.type === 'link' && target === '' && crossref.merged) {
             // The merged render leaves it literal: an implicit heading reference that reaches nothing (empty key).

@@ -86,17 +86,22 @@ export class CrossrefModel {
   }
 
   /**
-   * What `id` names: a heading first, then the first numbered host for a crossref or the first host for a fragment
-   * link, and for a fragment link any other block that renders the id (a paragraph, an uncaptioned listing).
+   * What `id` names: a heading first, then the first numbered host for a crossref, or for a fragment link the first
+   * captioned host and then any other block that renders the id (a paragraph, an uncaptioned listing).
    */
   target(id: string, xref: boolean): CrossrefTarget | null {
     const doc = this.targets
     const heading = this.headingIds().get(id)
     if (heading?.pos) return { kind: 'heading', node: heading, pos: heading.pos }
-    // A crossref links only a numbered host (carve-js `numberedXrefAnchors`); an unnumbered one stays literal text.
-    const caption = xref ? crossrefTargetById(doc, id) : captionTargetById(doc, id)
-    if (caption?.pos && !(xref && caption.text === null)) return { kind: 'caption', node: caption, pos: caption.pos }
-    const block = xref ? undefined : this.blockIds().get(id)
+    if (xref) {
+      // A crossref links only a numbered host (carve-js `numberedXrefAnchors`); an unnumbered one stays literal text.
+      const caption = crossrefTargetById(doc, id)
+      return caption?.pos && caption.text !== null ? { kind: 'caption', node: caption, pos: caption.pos } : null
+    }
+    // A fragment link reaches the first captioned host, else the first other block rendering the id.
+    const caption = captionTargetById(doc, id)
+    if (caption?.pos) return { kind: 'caption', node: caption, pos: caption.pos }
+    const block = this.blockIds().get(id)
     return block?.pos ? { kind: 'block', node: block, pos: block.pos as SourcePosition } : null
   }
 

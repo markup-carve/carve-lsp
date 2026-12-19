@@ -292,6 +292,8 @@ function collectRefs(
   }
   for (const site of model.sites) {
     if (site.kind !== 'heading' || site.declaration || site.key !== id) continue
+    // A shadowed snippet body or an unreferenced footnote renders nothing, so it holds no usage.
+    if (model.crossref && site.node && !model.crossref.anchored(site.node)) continue
     if (!reachesHere(site.node?.type === 'xref')) continue
     // A collapsed [text][] reaches headings only - see the note on this function. Its key is the heading the render
     // linked by its text.
@@ -314,7 +316,8 @@ function includedUsages(crossref: CrossrefModel, id: string, declaration: Declar
     // A snippet body is resolved where it expands, and an expanded copy has no position: its authored id decides, as in the root.
     const authored = ancestors.some((ancestor) => ancestor.type === 'snippet_definition')
     if (!usesId(crossref, node, id, declaration, authored) || !reachesHere(node.type === 'xref')) return
-    if (node.namespace === 'link' && bound(labels, node, ancestors)) return
+    // As in the root, only an unbound collapsed reference reaches a heading.
+    if (node.namespace === 'link' && (node.refForm !== 'collapsed' || bound(labels, node, ancestors))) return
     const at = crossref.span(pos)
     if (at) locs.push(at)
   })
@@ -327,7 +330,7 @@ function usesId(crossref: CrossrefModel, node: AstNode, id: string, declaration:
   if (node.type === 'xref' && node.namespace !== 'heading') return false
   const href = authored && node.type === 'xref' ? `#${String(node.key)}` : resolvedNode(crossref.targets, node).href
   if (href !== `#${id}`) return false
-  // An unbound reference-style link reaches a heading only (PART 9R R1).
+  // A collapsed reference reaches a heading only (PART 9R R1).
   return node.namespace !== 'link' || declaration.kind === 'heading'
 }
 

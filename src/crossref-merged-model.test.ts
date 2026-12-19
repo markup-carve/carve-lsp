@@ -214,18 +214,6 @@ test('a crossref authored in an included snippet is a usage where it expands', (
     [[childUri('child.crv'), 0, 12]])
 })
 
-test('an unbound full reference the render links to a heading is a usage, in the root and in an include', () => {
-  const includes = includesOf({ '/book/child.crv': 'See [text][A].\n' })
-  const source = '{{ child.crv }}\n\n# A\n\nAlso [x][A].\n'
-  const html = rendered(source, includes)
-  assert.match(html, /See <a href="#A">text<\/a>\./)
-  assert.match(html, /Also <a href="#A">x<\/a>\./)
-  const usage = on(source, '[x][A]', 0)
-  assert.deepEqual(spots(referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, { line: 2, character: 2 }, { includeDeclaration: false }, includes)),
-    [[ROOT, usage.line, usage.character], [childUri('child.crv'), 0, 4]])
-  assert.equal(definitionAt(ROOT, source, on(source, '[x][A]'), includes)?.range.start.line, 2)
-})
-
 test('attributes on a link reference definition anchor nothing', () => {
   const includes = includesOf({ '/book/child.crv': '{#p}\n[foo]: https://example.com\n' })
   const source = '{{ child.crv }}\n\nSee [Go](#p).\n'
@@ -275,12 +263,19 @@ test('a shadowed included snippet holds no usage', () => {
 
 test('a reference inside a heading answers for its own target, not the heading', () => {
   const includes = includesOf({ '/book/child.crv': 'Child.\n' })
-  const source = '{{ child.crv }}\n\n# A\n\n# See [go][A]\n\nSee </#A>.\n'
+  const source = '{{ child.crv }}\n\n# A\n\n# See [A][]\n\nSee </#A>.\n'
   const index = indexOf({ [ROOT]: source })
-  const inner = on(source, '[go][A]', 0)
+  const inner = on(source, '[A][]', 0)
   const xref = on(source, 'See </#A>', 4)
-  assert.deepEqual(spots(referencesRequest(index, ROOT, source, { line: inner.line, character: inner.character + 5 }, { includeDeclaration: true }, includes)),
+  assert.deepEqual(spots(referencesRequest(index, ROOT, source, { line: inner.line, character: inner.character + 1 }, { includeDeclaration: true }, includes)),
     [[ROOT, 2, 0], [ROOT, inner.line, inner.character], [ROOT, xref.line, xref.character]])
+})
+
+test('a shadowed root snippet holds no usage', () => {
+  const includes = includesOf({ '/book/child.crv': '{$s}: plain\n\n# A\n' })
+  const source = '{{ child.crv }}\n\n{$s}: See [A][].\n\nUse {{ $s }}.\n'
+  assert.doesNotMatch(rendered(source, includes), /Use See/)
+  assert.deepEqual(referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, on(source, '[A][]', 1), { includeDeclaration: false }, includes), [])
 })
 
 test('block fragment targets follow anchor order', () => {
