@@ -202,7 +202,8 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
             : collapsed ? (rawRef.endsWith('][]') ? at.end - 3 : -1)
               : (rawRef.endsWith(']') ? at.start + rawRef.lastIndexOf('][') : -1)
           const labelStart = collapsed ? at.start + open : textEnd + 2
-          const rawLabel = textEnd < 0 ? '' : collapsed ? text.slice(labelStart, textEnd) : ref
+          // A full reference's label as authored: the parser's key folds its whitespace.
+          const rawLabel = textEnd < 0 ? '' : collapsed ? text.slice(labelStart, textEnd) : text.slice(labelStart, closingBracket(text, labelStart))
           const written = rawLabel !== '' && text.slice(labelStart, labelStart + rawLabel.length) === rawLabel &&
             text.startsWith(collapsed ? '][]' : ']', labelStart + rawLabel.length)
           const keyRange = written ? range(labelStart, labelStart + rawLabel.length) : null
@@ -245,6 +246,25 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
 
   sites.sort((a, b) => a.range.start.line - b.range.start.line || a.range.start.character - b.range.start.character)
   return model
+}
+
+// The index of the `]` closing a label that starts at `from`, skipping backslash escapes.
+function closingBracket(text: string, from: number): number {
+  for (let at = from; at < text.length; at++) {
+    if (text[at] === '\\') at++
+    else if (text[at] === ']' || text[at] === '\n') return at
+  }
+  return text.length
+}
+
+/**
+ * The crossref usage under the cursor. A collapsed reference a merge left literal (empty key) gives way to any
+ * construct inside its label, such as a footnote reference, which still renders.
+ */
+export function crossrefUsageAt(model: ReferenceModel, position: Position): ReferenceSite | null {
+  const usage = siteAt(model, position, (site) => site.kind === 'heading' && !site.declaration)
+  if (usage?.key === '' && siteAt(model, position, (site) => site !== usage && site.kind !== 'heading') !== null) return null
+  return usage
 }
 
 /** Whether the cursor is on a collapsed link reference the standalone parse leaves unbound, which a merge may resolve. */

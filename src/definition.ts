@@ -8,7 +8,7 @@ import { resolveIncludes, v2IncludeConfig, type IncludeOptions } from './include
 import { portableIncludePaths } from './include-paths.js'
 import { walkNodes } from './ast-walk.js'
 import { crossrefScopeNodes } from './crossref-scope.js'
-import { collapsedReferenceAt, inVerbatim, referenceModel, siteAt, type ReferenceModel, type ReferenceSite } from './reference-sites.js'
+import { collapsedReferenceAt, crossrefUsageAt, inVerbatim, referenceModel, siteAt, type ReferenceModel, type ReferenceSite } from './reference-sites.js'
 
 /**
  * Go-to-definition for Carve constructs:
@@ -43,7 +43,7 @@ export function definitionLookup(
   includes?: IncludeOptions,
 ): { location: Location | null, final: boolean } {
   const model = modelAt(source, position, includes)
-  const crossref = siteAt(model, position, (site) => site.kind === 'heading' && !site.declaration)
+  const crossref = crossrefUsageAt(model, position)
   // The directive's path opens the included file; a reference in a code include's caption is still a reference.
   const included = crossref ? null : includeDefinitionAt(source, position, includes)
   if (included) return { location: included, final: true }

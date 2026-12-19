@@ -8,7 +8,7 @@ import { walkNodes, type AstNode } from './ast-walk.js'
 import { crossrefScopeNodes } from './crossref-scope.js'
 import { type CrossrefModel } from './crossref-model.js'
 import { type IncludeOptions } from './includes.js'
-import { contains, inVerbatim, normalizeLabel, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
+import { contains, crossrefUsageAt, inVerbatim, normalizeLabel, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
 
 /**
  * Find-references for Carve constructs (same-document scope).
@@ -52,8 +52,7 @@ export function documentReferences(
   const locations = usage ? usageGroup(uri, model, position, context) : groupAt(uri, model, position, context)
   // The id of a crossref usage under the cursor: the index may read it as a link reference (a collapsed reference
   // only the merge resolves) or not at all (a reference inside a heading, whose line the index gives the heading).
-  const site = siteAt(model, position, (candidate) => candidate.kind === 'heading' && !candidate.declaration)
-  return { locations, merged: model.crossref?.merged ?? false, usage: site?.key }
+  return { locations, merged: model.crossref?.merged ?? false, usage: crossrefUsageAt(model, position)?.key }
 }
 
 function groupAt(uri: string, model: Lookup, position: Position, context: ReferenceContext): Location[] | null {
@@ -130,7 +129,7 @@ function lookup(source: string, includes: IncludeOptions | undefined): Lookup {
 }
 
 function usageGroup(uri: string, model: Lookup, position: Position, context: ReferenceContext): Location[] | null {
-  const usage = siteAt(model, position, (site) => site.kind === 'heading' && !site.declaration)
+  const usage = crossrefUsageAt(model, position)
   if (!usage) return null
   // A usage in a shadowed snippet body or an unreferenced footnote renders nothing and reaches nothing.
   if (model.crossref && usage.node && !model.crossref.anchored(usage.node)) return []

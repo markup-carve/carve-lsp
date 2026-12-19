@@ -457,3 +457,21 @@ test('an unreferenced root footnote stays out when an include fails', () => {
   assert.doesNotMatch(rendered(source, includes), /href="#A"/)
   assert.deepEqual(referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, on(source, '[A][]', 1), { includeDeclaration: true }, includes), [])
 })
+
+test('a full reference keeps its authored label range for rename', async () => {
+  const { prepareRename } = await import('./rename.js')
+  const source = '[Foo Bar]: https://example.com\n\nSee [one][Foo  Bar].\n'
+  const line = source.split('\n')[2]!
+  const at = line.indexOf('Foo  Bar')
+  const range = prepareRename(source, { line: 2, character: at + 1 })?.range
+  assert.deepEqual(range && [range.start.character, range.end.character], [at, at + 'Foo  Bar'.length])
+})
+
+test('a footnote reference inside a literal collapsed reference still navigates', () => {
+  const includes = includesOf(overriddenChild)
+  const source = '{{ child.crv }}\n\n{$s}: Local\n\n# {{ $s }}\n\nSee [foo[^n]][].\n\n[^n]: note\n'
+  assert.match(rendered(source, includes), /fnref/)
+  const index = indexOf({ [ROOT]: source })
+  const position = on(source, '[^n]', 2)
+  assert.equal(definitionRequest(index, ROOT, source, position, includes)?.range.start.line, 8)
+})
