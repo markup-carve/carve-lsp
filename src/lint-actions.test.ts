@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { render } from './engine.js'
-import { analyzeCarve } from './analyze.js'
+import { analyzeCarve, fixOptions } from './analyze.js'
+import { migrationCodeActions } from './migration-actions.js'
 import { lintCodeActions } from './lint-actions.js'
 
 const diagnostic = (code: string) => ({
@@ -56,8 +57,8 @@ test('a created definition is separated from a trailing paragraph', () => {
 // C2-W-156: the `deprecated-*` migration rules fire only in lint upgrade mode.
 const UPGRADE = { lint: { upgrade: true } }
 
-function applyFirst(source: string, title?: string): string | undefined {
-  const diagnostics = analyzeCarve(source, UPGRADE).diagnostics
+function applyFirst(source: string, title?: string, options: Parameters<typeof analyzeCarve>[1] = UPGRADE): string | undefined {
+  const diagnostics = analyzeCarve(source, options).diagnostics
   const actions = lintCodeActions('file:///a.crv', source, diagnostics)
   const action = title ? actions.find((candidate) => candidate.title.startsWith(title)) : actions[0]
   const edit = action?.edit?.changes?.['file:///a.crv']?.[0]
@@ -80,7 +81,7 @@ test('a refused plus line gets no escape action', () => {
   assert.ok(!analyzeCarve(attached, UPGRADE).diagnostics.some((d) => d.code === 'plus-attach'))
   const plusAttach = { lint: { upgrade: true, severities: { 'plus-attach': 'warning' as const } } }
   assert.ok(analyzeCarve(attached, plusAttach).diagnostics.some((d) => d.code === 'plus-attach'))
-  assert.equal(applyFirst(attached, 'Escape the +'), undefined)
+  assert.equal(applyFirst(attached, 'Escape the +', plusAttach), undefined)
 })
 
 test('rewrites a deprecated alignment prefix in the braced spelling (carve#5091 D3)', () => {
@@ -126,6 +127,26 @@ test('indents a description separator below its list to the column the engine na
   assert.equal(applyFirst('- a\n\n  :: term\n : detail\n', 'Indent'), '- a\n\n  :: term\n  : detail\n')
   assert.equal(applyFirst('- a\n\n  :: term\n: detail\n', 'Indent'), '- a\n\n  :: term\n  : detail\n')
   assert.deepEqual(analyzeCarve('- a\n\n  :: term\n  : detail\n').diagnostics.filter((d) => d.code === 'description-separator-below-content-column'), [])
+})
+
+test('replaces a near-miss consumed key in a fence opener\'s attribute block', () => {
+  for (const [source, expected] of [
+    ['```csv {tabel}\na,b\n```\n', '```csv {table}\na,b\n```\n'],
+    ['{.x}\n```csv {tabel}\na,b\n```\n', '{.x}\n```csv {table}\na,b\n```\n'],
+    ['> ```csv {tabel}\n> a,b\n> ```\n', '> ```csv {table}\n> a,b\n> ```\n'],
+  ] as const) assert.equal(applyFirst(source, 'Change "tabel"', {}), expected, source)
+  // The same word above and on the opener: no single place to change.
+  assert.equal(applyFirst('{tabel}\n```csv {tabel}\na,b\n```\n', 'Change "tabel"', {}), undefined)
+})
+
+test('Fix All rewrites a style rule only when the settings turn it on', () => {
+  const source = '- +\ntext\n'
+  const fixAll = (lint: NonNullable<Parameters<typeof analyzeCarve>[1]>['lint']) => migrationCodeActions(
+    'file:///a.crv', source, analyzeCarve(source, { lint }).diagnostics, fixOptions(lint),
+  ).find((action) => action.title.startsWith('Fix all'))
+  assert.equal(fixAll({}), undefined)
+  assert.equal(fixAll({ severities: { 'plus-attach': 'off' } }), undefined)
+  assert.equal(fixAll({ severities: { 'plus-attach': 'warning' } })?.edit?.changes?.['file:///a.crv']?.[0]?.newText, '- text\n')
 })
 
 test('replaces a near-miss consumed key with the key the engine suggests', () => {

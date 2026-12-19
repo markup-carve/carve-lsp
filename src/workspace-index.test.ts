@@ -76,6 +76,16 @@ test('headings and captions share the document anchor namespace', () => {
   assert.equal(index.definitions('heading', 'plot')[0]?.kind, 'caption')
 })
 
+test('an id on a figure group opener is a declaration, ahead of the lines above it', () => {
+  // Engine 0.2.3 reads a trailing attribute block on an opener (C2-A-148).
+  const index = new WorkspaceIndex()
+  index.update('file:///a.crv', '{#old}\n::: figure {#fig}\n![a](a.png)\n^ (a) A\n:::\n^ Figure #: g\n', 1)
+  index.update('file:///c.crv', 'See </#fig>.\n', 1)
+  assert.deepEqual(index.diagnostics('file:///c.crv').map(({ code }) => code), [])
+  const [figure] = index.definitions('heading', 'fig')
+  assert.deepEqual(figure?.range.start, { line: 1, character: 13 })
+})
+
 test('reports workspace-wide dead references and duplicate declarations', () => {
   const index = new WorkspaceIndex()
   index.update('file:///a.crv', '{#same}\n# A\n', 1)

@@ -248,6 +248,15 @@ const INLINE_HOSTS = new Set(['paragraph', 'heading', 'table_cell', 'definition_
  */
 function authoredId(lines: string[], blockLine: number, id: string): Range | null {
   const token = new RegExp(`[{\\s]#(${escapeRegExp(id)})(?=[\\s}])`)
+  // A fence or div opener's trailing attribute block overrides the lines above it.
+  const opener = /^\s*(?:>\s*)*(?::{3,}|`{3,}|~{3,})[^{`]*(?=\{.*\}\s*$)/.exec(lines[blockLine] ?? '')
+  if (opener) {
+    const own = token.exec(lines[blockLine]!.slice(opener[0].length))
+    if (own) {
+      const start = opener[0].length + own.index + own[0].indexOf('#') + 1
+      return { start: { line: blockLine, character: start }, end: { line: blockLine, character: start + id.length } }
+    }
+  }
   for (let line = blockLine - 1; line >= 0; line -= 1) {
     const text = lines[line]!
     if (!/\{[^{}]*\}\s*$/.test(text)) return null

@@ -118,10 +118,13 @@ function nearMissEdit(lines: string[], diagnostic: Diagnostic): { edit: TextEdit
   const word = new RegExp(`(?<=[{\\s])${wrong.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=[\\s=}])`, 'g')
   const hits: Array<{ line: number; character: number }> = []
   for (let line = diagnostic.range.start.line; line >= 0; line--) {
-    const text = lines[line] ?? ''
+    let text = lines[line] ?? ''
     if (!/^\s*(?:>\s*)*\{.*\}\s*$/.test(text)) {
       if (line < diagnostic.range.start.line) break
-      continue
+      // The block's own line: only a fence opener's trailing attribute blocks hold keys.
+      const opener = /^\s*(?:>\s*)*(?:`{3,}|~{3,})[^{`]*(?=\{.*\}\s*$)/.exec(text)
+      if (!opener) continue
+      text = ' '.repeat(opener[0].length) + text.slice(opener[0].length)
     }
     // Blank quoted values, keeping offsets, so only keys and bare words match.
     const keys = text.replace(/"(?:[^"\\]|\\.)*"/g, (quoted) => ' '.repeat(quoted.length))

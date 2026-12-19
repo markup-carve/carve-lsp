@@ -662,6 +662,16 @@ function lintRules(severities: NonNullable<AnalyzeOptions['lint']>['severities']
   return Object.fromEntries(known.map(([id, severity]) => [id, severity === 'off' ? 'off' : 'on']))
 }
 
+/** What `fix` needs of the lint settings to rewrite exactly the findings lint reports (C2-T-049). */
+export function fixOptions(settings: AnalyzeOptions['lint']): Omit<LintOptions, 'includes'> {
+  const rules = lintRules(settings?.severities)
+  return {
+    ...(settings?.platforms?.length ? { platforms: settings.platforms } : {}),
+    ...(rules ? { rules: rules as LintOptions['rules'] } : {}),
+    ...(settings?.upgrade === true ? { upgrade: true } : {}),
+  }
+}
+
 function ruleOptedIn(severities: NonNullable<AnalyzeOptions['lint']>['severities'], id: string): boolean {
   const severity = severities?.[id]
   return severity !== undefined && severity !== 'off'

@@ -27,6 +27,18 @@ test('the surplus arity check follows the engine rule opt-in', () => {
   assert.deepEqual(arity?.range.start, { line: 0, character: 1 })
 })
 
+test('the arity check reads the attributes that take effect, fence openers included', () => {
+  const surplus = (source: string) => analyzeCarve(source, ARITY_ON).diagnostics
+    .filter((item) => item.code === 'table-column-arity').map((item) => [item.range.start, item.message])
+  assert.deepEqual(surplus('```csv {table aligns="left,right,center"}\na,b\n1,2\n```\n'),
+    [[{ line: 0, character: 14 }, 'aligns has 3 entries for a 2-column table.']])
+  assert.deepEqual(surplus('> ```csv {table widths="1,2,3"}\n> a,b\n> ```\n'),
+    [[{ line: 0, character: 16 }, 'widths has 3 entries for a 2-column table.']])
+  // The opener's block and a later attribute line override the surplus value above them.
+  assert.deepEqual(surplus('{aligns="left,right,center"}\n```csv {table aligns="right,left"}\na,b\n```\n'), [])
+  assert.deepEqual(surplus('{aligns="left,right,center"}\n{aligns="right,left"}\n| a | b |\n'), [])
+})
+
 test('flags more positional entries than columns', () => {
   const [arity] = tableDiagnostics('{aligns="left,right,center"}\n| a | b |\n')
   assert.equal(arity?.code, 'table-column-arity')

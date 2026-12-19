@@ -36,19 +36,35 @@ export class TableDiagnosticCollector {
     const rows = tableRows(node)
     const columns = Math.max(0, ...rows.map((row) => row.cells?.length ?? 0))
     // A 0.2 table span starts at the attribute lines it took (C2-A-148), so those lines are its own.
-    for (let attrLine = node.pos.startLine - 1; attrLine < ownStartLine(node.pos, this.lines); attrLine += 1) {
-      for (const attr of positionalAttributes(this.lines[attrLine] ?? '')) {
-        if (attr.values.length > columns) {
-          this.diagnostics.push(diagnostic('table-column-arity', DiagnosticSeverity.Error, attrLine,
-            attr.start, attr.end, `${attr.name} has ${attr.values.length} entries for a ${columns}-column table.`))
-        }
+    // A later line overrides an earlier one, and a fence opener's own block overrides them all.
+    const effective = new Map<string, PositionalAttribute & { line: number }>()
+    const ownLine = ownStartLine(node.pos, this.lines)
+    for (let attrLine = node.pos.startLine - 1; attrLine < ownLine; attrLine += 1) {
+      for (const attr of positionalAttributes(this.lines[attrLine] ?? '')) effective.set(attr.name, { ...attr, line: attrLine })
+    }
+    for (const attr of openerAttributes(this.lines[ownLine] ?? '')) effective.set(attr.name, { ...attr, line: ownLine })
+    for (const attr of effective.values()) {
+      if (attr.values.length > columns) {
+        this.diagnostics.push(diagnostic('table-column-arity', DiagnosticSeverity.Error, attr.line,
+          attr.start, attr.end, `${attr.name} has ${attr.values.length} entries for a ${columns}-column table.`))
       }
     }
   }
 }
 
-function positionalAttributes(line: string): Array<{ name: string; values: string[]; start: number; end: number }> {
-  const attrs: Array<{ name: string; values: string[]; start: number; end: number }> = []
+interface PositionalAttribute { name: string; values: string[]; start: number; end: number }
+
+// The trailing attribute blocks of a code fence opener (a CSV or TSV table).
+function openerAttributes(line: string): PositionalAttribute[] {
+  const opener = /^(?:[ \t]*>)*[ \t]*(?:`{3,}|~{3,})[^{`]*/.exec(line)
+  if (!opener) return []
+  return positionalAttributes(line.slice(opener[0].length)).map((attr) => ({
+    ...attr, start: attr.start + opener[0].length, end: attr.end + opener[0].length,
+  }))
+}
+
+function positionalAttributes(line: string): PositionalAttribute[] {
+  const attrs: PositionalAttribute[] = []
   for (const match of line.matchAll(/\b(aligns|valigns|widths)=(?:"([^"]*)"|'([^']*)'|([^\s}]+))/g)) {
     const raw = match[2] ?? match[3] ?? match[4] ?? ''
     attrs.push({ name: match[1]!, values: raw.split(','), start: match.index!, end: match.index! + match[0].length })
