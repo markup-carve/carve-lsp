@@ -185,17 +185,44 @@ function trimLabelEnd(text: string): string {
   return text.slice(0, end)
 }
 
+// Inlines the engine leaves out of a caption label.
+const SILENT = new Set(['footnote_ref', 'inline_footnote', 'xref', 'raw_inline', 'critic_comment', 'comment', 'citation_group'])
+
+interface LabelInline {
+  type: string
+  value?: string
+  key?: string
+  target?: string
+  name?: string
+  text?: string
+  href?: string
+  alt?: string
+  children?: unknown
+  pairs?: ReadonlyArray<{ base: InlineNode[], annotation: InlineNode[] }>
+}
+
+// The label text the engine's caption key reads (its `captionLabelText`), node by node.
 function plainText(nodes: readonly InlineNode[]): string {
   let out = ''
-  for (const node of nodes) {
-    if (node.type === 'text') out += node.value
-    else if ('children' in node && Array.isArray(node.children)) {
-      out += plainText(node.children as InlineNode[])
-    } else if (node.type === 'code' || node.type === 'math') out += node.value
-    else if (node.type === 'literal_inline') out += node.value
-    else if (node.type === 'non_breaking_space') out += '\u00a0'
-    else if (node.type === 'soft_break' || node.type === 'hard_break') out += ' '
-    else out += smartPunctuationText(node)
-  }
+  for (const node of nodes) out += labelText(node as unknown as LabelInline)
   return out
+}
+
+function labelText(node: LabelInline): string {
+  switch (node.type) {
+    case 'text': case 'code': case 'math': case 'literal_inline': return node.value ?? ''
+    case 'non_breaking_space': return '\u00a0'
+    case 'soft_break': case 'hard_break': return ' '
+    case 'smart_punctuation': return smartPunctuationText(node)
+    case 'abbreviation': return node.key ?? ''
+    case 'mention': return `@${node.target ?? ''}`
+    case 'tag': return `#${node.name ?? ''}`
+    case 'symbol': return `:${node.name ?? ''}:`
+    case 'autolink': return node.text ?? node.href ?? ''
+    case 'image': return node.alt ?? ''
+    case 'ruby': return (node.pairs ?? []).map((pair) => `${plainText(pair.base)}(${plainText(pair.annotation)})`).join('')
+    case 'inline_extension': if (node.name === 'index') return ''
+  }
+  if (SILENT.has(node.type) || !Array.isArray(node.children)) return ''
+  return plainText(node.children as InlineNode[])
 }

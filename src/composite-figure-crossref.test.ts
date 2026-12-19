@@ -393,3 +393,12 @@ test('a crossref label keeps an escaped space and a long space run stays linear'
   captionTargets(parse(`{#f}\n![b](b.png)\n^ Figure${' '.repeat(40_000)}X #: L\n`))
   assert.ok(performance.now() - started < 1000)
 })
+
+test('a crossref label reads inlines as the engine does', () => {
+  const label = (caption: string): string | null | undefined =>
+    captionTargets(parse('{#one}\n```js\nx\n```\n^ ' + caption + ' #: L\n\n[^n]: note\n')).find((target) => target.id === 'one')?.text
+  assert.equal(label('Listing @demo'), 'Listing @demo 1')
+  assert.equal(label('Listing ^[note]'), 'Listing 1')
+  assert.equal(label('Listing [^n]'), 'Listing 1')
+  assert.equal(label('Listing #tag'), 'Listing #tag 1')
+})

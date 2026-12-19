@@ -311,8 +311,9 @@ function quoteDepth(text: string): number {
 function ownQuoteDepth(lines: string[], pos: AstNode['pos']): number {
   const line = lines[(pos?.startLine ?? 1) - 1] ?? ''
   const before = pos?.startColumn ? astColumnToCharacter(line, pos.startColumn) : 0
-  // Only a standalone `>` is a marker: a footnote label like `[^a>b]:` is not.
-  return (line.slice(0, before).match(/(?<![^\s>])>(?![^\s>])/g) ?? []).length + 1
+  // Only a standalone `>` is a marker; a footnote label (`[^a > b]:`) holds none.
+  const prefix = line.slice(0, before).replace(/\[\^(?:\\.|[^\]\\])*\]:/g, '')
+  return (prefix.match(/(?<![^\s>])>(?![^\s>])/g) ?? []).length + 1
 }
 
 const COMMENT_LINE = /^\s*(?:>\s*)*%%/
