@@ -14,6 +14,10 @@ test('lint control comments cover the server\'s surplus arity finding (C2-B-215,
   assert.equal(arity('%% carve-lint-disable other-rule\n' + FENCE), 1)
 })
 
+test('a control comment behind content counts', () => {
+  assert.equal(arity('Intro %% carve-lint-disable table-column-arity\n\n' + FENCE), 0)
+})
+
 test('text shaped like a control comment controls nothing', () => {
   // Two spaces after `%%`, and a control inside a code block.
   assert.equal(arity('%%  carve-lint-disable\n' + FENCE), 1)

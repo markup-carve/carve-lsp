@@ -26,7 +26,9 @@ export class LintControls {
       const line = node.pos.startLine - 1
       // Exactly one space after `%%`: the parser's value drops it, so the source at the comment decides.
       const text = lines[line] ?? ''
-      if (!/^%% [^ ]/.test(text.slice(astColumnToCharacter(text, node.pos.startColumn ?? 1)))) return
+      // Behind content the comment starts at the space before `%%`.
+      const marker = text.indexOf('%%', astColumnToCharacter(text, node.pos.startColumn ?? 1))
+      if (marker === -1 || !/^%% [^ ]/.test(text.slice(marker))) return
       const match = CONTROL.exec(node.value)
       if (!match) return
       const rules = (match[2] ?? '').split(/[ ,]+/).filter(Boolean)

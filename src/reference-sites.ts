@@ -95,8 +95,8 @@ export function referenceModel(source: string): ReferenceModel {
   const visit = (node: AstNode, ancestors: readonly AstNode[]): boolean | void => {
     const at = span(node)
     const attrId = (node.attrs as { id?: string } | undefined)?.id
-    // A verbatim block is a target only as a captioned code block (a numbered listing).
-    if (at && attrId && node.type !== 'heading' && (!VERBATIM.has(node.type!) || (node.type === 'code_block' && node.caption)) &&
+    // Among verbatim blocks only a code block renders its id (a fragment target, or a numbered listing).
+    if (at && attrId && node.type !== 'heading' && (!VERBATIM.has(node.type!) || node.type === 'code_block') &&
       !ancestors.some((ancestor) => INLINE_HOSTS.has(ancestor.type!))) {
       const blockLine = node.pos ? ownStartLine(node.pos, lines) : positionAt(at.start).line
       // A paragraph or quote has no opener of its own, whatever its first line looks like.
@@ -105,7 +105,8 @@ export function referenceModel(source: string): ReferenceModel {
       const start = firstLine(node, blockLine)
       // Inside a quote's span, an attribute line behind its own `>` belongs to the quote's first child.
       // A fenced quote (`::: >`) has no marker of its own, so nothing above it is nested.
-      const ownDepth = node.type === 'block_quote' ? quoteDepth(lines[blockLine] ?? '') : 0
+      const fenced = /^[\uFEFF \t>]*:{3,}[ \t]*>/.test(lines[blockLine] ?? '')
+      const ownDepth = node.type === 'block_quote' && !fenced ? quoteDepth(lines[blockLine] ?? '') : 0
       const nested = (text: string) => ownDepth > 0 && quoteDepth(text) >= ownDepth
       const authored = authoredId(lines, start, blockLine, attrId, column, nested)
       if (authored) sites.push({ kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored })

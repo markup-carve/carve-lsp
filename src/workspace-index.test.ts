@@ -120,6 +120,7 @@ test('the declared id is the one the attribute block sets, quoted text aside', (
   assert.deepEqual(declared('\uFEFF::: figure {#fig}\n![a](a.png)\n:::\n^ Figure #: g\n'), [{ line: 0, character: 14 }])
   assert.deepEqual(declared('{#fig title="a {b}"}\n![a](a.png)\n^ Figure #: g\n'), [{ line: 0, character: 2 }])
   assert.deepEqual(declared("{#fig title='Bob\\'s'}\n![a](a.png)\n^ Figure #: g\n"), [{ line: 0, character: 2 }])
+  assert.deepEqual(declared('{title=a{b}\n::: figure {#fig}\n![a](a.png)\n:::\n^ Figure #: g\n'), [{ line: 1, character: 13 }])
   assert.deepEqual(declared('{title="Use {x}"}\n::: figure {#fig}\n![a](a.png)\n:::\n^ Figure #: g\n'), [{ line: 1, character: 13 }])
   assert.deepEqual(declared('\uFEFF{.x}\n```csv {table #fig aligns=left,left}\na,b\n```\n^ Table #: t\n'), [{ line: 1, character: 15 }])
   // 0.2 has no tilde fence: the escaped text is paragraph content.
@@ -136,8 +137,11 @@ test('a generated heading id is not read from the heading above', () => {
     [[{ line: 1, character: 2 }, true]])
 })
 
-test('a comment block and an uncaptioned code block are no declarations', () => {
-  for (const source of ['{#hidden}\n%%%\ntext\n%%%\n', '```js {#hidden}\nx\n```\n']) {
+test('a comment block is no declaration; an uncaptioned code block is a fragment target', () => {
+  const fragment = new WorkspaceIndex()
+  fragment.update('file:///a.crv', '```js {#lst}\nx\n```\n\n[See example](#lst)\n', 1)
+  assert.deepEqual(fragment.diagnostics('file:///a.crv'), [])
+  for (const source of ['{#hidden}\n%%%\ntext\n%%%\n']) {
     const index = new WorkspaceIndex()
     index.update('file:///a.crv', source, 1)
     assert.deepEqual(index.definitions('heading', 'hidden'), [], source)
@@ -179,10 +183,12 @@ test('quote ownership of attribute lines follows quote depth, not indentation', 
   assert.deepEqual(index.definitions('heading', 'outer').map((definition) => definition.range.start), [{ line: 0, character: 4 }])
 })
 
-test('a fenced quote keeps the id above it', () => {
-  const index = new WorkspaceIndex()
-  index.update('file:///a.crv', '{#outer}\n::: >\nbody\n:::\n\n[o](#outer)\n', 1)
-  assert.deepEqual(index.diagnostics('file:///a.crv'), [])
+test('a fenced quote keeps the id above it, also inside a quote', () => {
+  for (const source of ['{#outer}\n::: >\nbody\n:::\n\n[o](#outer)\n', '> {#outer}\n> ::: >\n> body\n> :::\n\n[o](#outer)\n']) {
+    const index = new WorkspaceIndex()
+    index.update('file:///a.crv', source, 1)
+    assert.deepEqual(index.diagnostics('file:///a.crv'), [], source)
+  }
 })
 
 test('a fence-like run in an indented paragraph is no opener', () => {
