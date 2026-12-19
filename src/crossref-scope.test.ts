@@ -156,3 +156,12 @@ test('a shallower snippet use reaches what a deep one could not', () => {
   assert.equal(engineText(source, 'x'), 'B')
   assert.equal(definitionLine(source, 'x'), refLine(source) - 2)
 })
+
+test('unused snippets are scanned flat, after the notes an include may reference', () => {
+  const withInclude = '{$s}: Via[^b].\n\n{{ child.crv }}\n\n[^a]: {#x}\n    # A\n\n[^b]: {#x}\n    # B\n\nSee </#x>.\n'
+  assert.equal(definitionLine(withInclude, 'x'), 5)
+  let deep = ''
+  for (let level = 0; level < 16; level++) deep += `{$s${level}}: ${'['.repeat(195)}{{ $s${level + 1} }}${']{.x}'.repeat(195)}\n\n`
+  deep += '{$s16}: end[^n].\n\n[^n]: {#x}\n    # N\n\nSee </#x>.\n'
+  assert.ok(scanDocument('file:///d.crv', deep).length > 0)
+})

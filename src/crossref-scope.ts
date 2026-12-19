@@ -55,6 +55,7 @@ class ScopeWalk {
   private depth = 0
   private hasInclude = false
   private drained = 0
+  private flat = false
 
   constructor(doc: Document) {
     walkNodes(doc, (node) => {
@@ -66,12 +67,13 @@ class ScopeWalk {
     })
     this.walkBody(doc.children)
     this.drain()
-    // Another file may use a snippet defined here: what its body references stays in scope, after the local uses.
-    for (const snippet of this.snippets.values()) this.expandSnippet(snippet)
-    this.drain()
     // An include may reference any root footnote, so with one present none is ruled out.
-    if (!this.hasInclude) return
-    for (const note of this.definitions.values()) this.queue(note)
+    if (this.hasInclude) for (const note of this.definitions.values()) this.queue(note)
+    this.drain()
+    // Another file may use a snippet defined here: what its body references stays in scope, after the local uses.
+    // Each body is scanned flat; every definition gets its own turn, so expanding the uses inside it adds nothing.
+    this.flat = true
+    for (const snippet of this.snippets.values()) this.walkBody(snippet.children ?? [])
     this.drain()
   }
 
@@ -113,7 +115,7 @@ class ScopeWalk {
 
   private expand(use: AstNode): void {
     const snippet = typeof use.name === 'string' ? this.snippets.get(use.name) : undefined
-    if (snippet) this.expandSnippet(snippet)
+    if (snippet && !this.flat) this.expandSnippet(snippet)
   }
 
   private expandSnippet(snippet: AstNode): void {
