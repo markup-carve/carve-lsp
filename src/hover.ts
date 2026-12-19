@@ -10,7 +10,7 @@ import {
 import { astColumnToCharacter, characterToAstColumn, sourceLines } from './position.js'
 import { crossrefTargetById, type CaptionTarget } from './captions.js'
 import { colonFenceHover } from './colon-fences.js'
-import { walkNodes } from './ast-walk.js'
+import { walkNodes, type AstNode } from './ast-walk.js'
 import { anchorHeadingId, crossrefScopeNodes } from './crossref-scope.js'
 import { resolvedDocument } from './parse-cache.js'
 import { CrossrefModel } from './crossref-model.js'
@@ -89,8 +89,10 @@ export function hoverAt(source: string, position: Position, includes?: IncludeOp
 
   let rules = lexicalRules
   try {
-    const doc = resolvedDocument(source)
-    const hover = astHoverAt(doc, position, lines, () => CrossrefModel.of(doc, source, includes).targets)
+    // Line endings normalized, as the merge reads them, so a node keeps its merged twin.
+    const doc = resolvedDocument(source.replace(/\r\n?/g, '\n'))
+    let model: CrossrefModel | undefined
+    const hover = astHoverAt(doc, position, lines, () => (model ??= CrossrefModel.of(doc, source, includes)))
     if (hover) return hover
   } catch {
     // Guess at markup only for documents that do not parse.
@@ -122,8 +124,8 @@ export function hoverAt(source: string, position: Position, includes?: IncludeOp
   return null
 }
 
-/** `targets` gives the tree crossrefs resolve in, the merged document when includes merge; built only for a crossref. */
-function astHoverAt(doc: Document, position: Position, lines: string[], targets: () => Document): Hover | null {
+/** `crossref` gives the model crossrefs resolve in, the merged document when includes merge; built only for a crossref. */
+function astHoverAt(doc: Document, position: Position, lines: string[], crossref: () => CrossrefModel): Hover | null {
   // The request counts UTF-16 code units and the AST may count codepoints, so
   // the cursor converts once here and every comparison below stays in the
   // parser's unit. The range converts back on the way out.
@@ -136,8 +138,11 @@ function astHoverAt(doc: Document, position: Position, lines: string[], targets:
   // scope for it while every other rule reads one node. It is looked up through
   // this resolver rather than from inside the inline walk.
   // A heading that carries the id wins it, as in definition and references (the engine renders the heading).
-  const resolveRef: RefResolver = (id) => {
-    const tree = targets()
+  const resolveRef: RefResolver = (id, node) => {
+    const model = crossref()
+    // A reference in a shadowed snippet body or an unreferenced footnote renders nothing.
+    if (model.merged && !model.anchored(node as AstNode)) return null
+    const tree = model.targets
     return documentHeadingIds(tree).has(id) ? null : crossrefTargetById(tree, id)
   }
   // Every node, footnote bodies and line blocks included.
@@ -238,7 +243,7 @@ function inlineContents(node: InlineNode, resolveRef: RefResolver): string | nul
   }
 }
 
-type RefResolver = (id: string) => CaptionTarget | null
+type RefResolver = (id: string, node: InlineNode) => CaptionTarget | null
 
 // One walk per parsed tree, like the caption index: hover runs on every cursor move.
 const headingIdsByDoc = new WeakMap<Document, Set<string>>()
@@ -270,7 +275,7 @@ function crossrefContents(node: InlineNode, resolveRef: RefResolver): string {
     '**Cross-reference**\n\nA `</#id>` reference links to the heading or captioned host carrying that id.'
   const id = (node as { key?: unknown }).key
   if (typeof id !== 'string') return generic
-  const target = resolveRef(id)
+  const target = resolveRef(id, node)
   if (!target) return generic
   if (target.text === null) {
     return (

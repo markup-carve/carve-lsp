@@ -82,8 +82,7 @@ export class CrossrefModel {
   /** The resolved copy of a target-tree node. */
   resolvedTarget<T>(node: T): T {
     this.copies ??= captionCopies(this.targets)
-    const copy = this.copies.get(node as AstNode) as T | undefined
-    return resolvedNode(this.targets, copy ?? node)
+    return (this.copies.get(node as AstNode) as T | undefined) ?? resolvedNode(this.targets, node)
   }
 
   /** The first anchored heading the predicate accepts, in render order. */
@@ -105,13 +104,30 @@ export class CrossrefModel {
     if (xref) {
       // A crossref links only a numbered host (carve-js `numberedXrefAnchors`); an unnumbered one stays literal text.
       const caption = crossrefTargetById(doc, id)
-      return caption?.pos && caption.text !== null ? { kind: 'caption', node: caption, pos: caption.pos } : null
+      return caption?.pos && caption.text !== null ? { kind: 'caption', node: caption, pos: this.authoredAt(caption.pos) } : null
     }
     // A fragment link reaches the first captioned host, else the first other block rendering the id.
     const caption = captionTargetById(doc, id)
-    if (caption?.pos) return { kind: 'caption', node: caption, pos: caption.pos }
+    if (caption?.pos) return { kind: 'caption', node: caption, pos: this.authoredAt(caption.pos) }
     const block = this.blockIds().get(id)
-    return block?.pos ? { kind: 'block', node: block, pos: block.pos as SourcePosition } : null
+    return block?.pos ? { kind: 'block', node: block, pos: this.authoredAt(block.pos as SourcePosition) } : null
+  }
+
+  private directives: Map<object, SourcePosition> | undefined
+
+  // The code block a code include becomes sits in the included file, but its id and caption are written on the
+  // directive: the target is the directive.
+  private authoredAt(pos: SourcePosition): SourcePosition {
+    if (!this.merge) return pos
+    if (!this.directives) {
+      const directives = new Map<object, SourcePosition>()
+      walkNodes(this.targets, (node) => {
+        const block = node.type === 'include' && Array.isArray(node.children) ? (node.children as AstNode[])[0] : undefined
+        if (block?.pos && node.pos && (node.options as { code?: unknown } | undefined)?.code !== undefined) directives.set(block.pos, node.pos as SourcePosition)
+      })
+      this.directives = directives
+    }
+    return this.directives.get(pos) ?? pos
   }
 
   private blocks: Map<string, AstNode> | undefined
@@ -208,11 +224,13 @@ export class CrossrefModel {
 export const VERBATIM = new Set(['code_block', 'raw_block', 'comment', 'code', 'raw_inline', 'math', 'frontmatter', 'autolink'])
 const INLINE_HOSTS = new Set(['paragraph', 'heading', 'table_cell', 'definition_term', 'line_block'])
 // Directives and definitions render no element, so their attributes anchor nothing.
-const RENDERS_NOTHING = new Set(['include', 'link_reference_definition', 'abbreviation_def', 'citation_definition', 'snippet_definition'])
+const RENDERS_NOTHING = new Set(['link_reference_definition', 'abbreviation_def', 'citation_definition', 'snippet_definition'])
 
 /** Whether a node with an id renders it as a block anchor: among verbatim blocks only a code block does. */
 export function declaresBlockId(node: AstNode, ancestors: readonly AstNode[]): boolean {
   // A snippet body renders only where it expands, as a copy whose ids are its own.
+  // A code include hands its attributes to the code block it becomes; any other include's attributes do nothing.
+  if (node.type === 'include') return (node.options as { code?: unknown } | undefined)?.code !== undefined
   return node.type !== 'heading' && !RENDERS_NOTHING.has(node.type!) && (!VERBATIM.has(node.type!) || node.type === 'code_block') &&
     !ancestors.some((ancestor) => INLINE_HOSTS.has(ancestor.type!) || ancestor.type === 'snippet_definition')
 }
@@ -243,14 +261,14 @@ function placeKey(node: AstNode | undefined): string | null {
 // Keyed by place: a root node occurs once in the merged tree, a child's nodes carry a file and never match.
 /**
  * A code include's caption is authored on the directive and resolved on the code block the include becomes, as a
- * copy without positions: each authored caption node maps to its copy.
+ * copy without positions: each authored caption node maps to the copy in the resolved view, snippets expanded.
  */
 function captionCopies(tree: Document): Map<AstNode, AstNode> {
   const copies = new Map<AstNode, AstNode>()
   walkNodes(tree, (node) => {
-    if (node.type !== 'include' || !Array.isArray(node.children)) return
-    const block = (node.children as AstNode[])[0]
-    if (node.caption && block?.caption) pairNodes(node.caption as AstNode, block.caption as AstNode, copies)
+    if (node.type !== 'include' || !Array.isArray(node.children) || !node.caption) return
+    const block = (resolvedNode(tree, node).children as AstNode[] | undefined)?.[0]
+    if (block?.caption) pairNodes(node.caption as AstNode, block.caption as AstNode, copies)
   })
   return copies
 }

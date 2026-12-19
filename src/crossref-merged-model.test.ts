@@ -322,3 +322,48 @@ test('an id inside an included snippet body anchors nothing', () => {
   assert.doesNotMatch(rendered(source, includes), /id="p"/)
   assert.equal(definitionRequest(indexOf({ [ROOT]: source }), ROOT, source, on(source, '[go](#p)', 6), includes), null)
 })
+
+test('an id on a code include declares the listing it becomes', () => {
+  const files = { '/book/child.js': 'x = 1\n' }
+  const includes = includesOf(files)
+  const source = '{#p}\n{{ child.js @code:js }}\n^ Listing #: L\n\nSee </#p>.\n'
+  assert.match(rendered(source, includes), /<figure id="p">/)
+  const index = indexOf({ [ROOT]: source })
+  const usage = on(source, '</#p>', 0)
+  assert.deepEqual(spots(referencesRequest(index, ROOT, source, { line: 0, character: 2 }, { includeDeclaration: false }, includes)), [[ROOT, usage.line, usage.character]])
+  assert.ok(index.diagnostics(ROOT).every((diagnostic) => diagnostic.code !== 'workspace-unresolved-heading'))
+})
+
+test('a reference in a code include caption beats the directive', () => {
+  const includes = includesOf({ '/book/child.js': 'x = 1\n' })
+  const source = '# A\n\n{{ child.js @code:js }}\n^ Listing #: See [A][].\n'
+  const location = definitionAt(ROOT, source, on(source, '[A][]', 1), includes)
+  assert.equal(location?.uri, ROOT)
+  assert.equal(location?.range.start.line, 0)
+})
+
+test('a reference in a code include caption reaches the heading a snippet names', () => {
+  const includes = includesOf({ '/book/child.js': 'x = 1\n' })
+  const source = '{$s}: Title\n\n# {{ $s }}\n\n{{ child.js @code:js }}\n^ Listing #: See [Title][].\n'
+  assert.match(rendered(source, includes), /See <a href="#Title">Title<\/a>\./)
+  const usage = on(source, '[Title][]', 0)
+  assert.deepEqual(spots(referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, { line: 2, character: 2 }, { includeDeclaration: false }, includes)),
+    [[ROOT, usage.line, usage.character]])
+})
+
+test('hover on a crossref in a shadowed snippet resolves nothing', () => {
+  const includes = includesOf({ '/book/child.crv': '{$s}: plain\n\n{#x}\n| t |\n^ Table #: T\n' })
+  const source = '{{ child.crv }}\n\n{$s}: See </#x>.\n\nUse {{ $s }}.\n'
+  const hover = hoverAt(source, on(source, '</#x>', 4), includes)
+  const text = typeof hover?.contents === 'object' && 'value' in hover.contents ? hover.contents.value : ''
+  assert.doesNotMatch(text, /Resolves to/)
+})
+
+test('references on a reference inside a heading group other files by its own id', () => {
+  const source = '# A\n\n# See [A][]\n'
+  const other = 'file:///book/other.crv'
+  const index = indexOf({ [ROOT]: source, [other]: 'Go to </#A> and </#See-A>.\n' })
+  const inner = on(source, '[A][]', 0)
+  assert.deepEqual(spots(referencesRequest(index, ROOT, source, { line: inner.line, character: inner.character + 1 }, { includeDeclaration: false })),
+    [[ROOT, inner.line, inner.character], [other, 0, 9]])
+})

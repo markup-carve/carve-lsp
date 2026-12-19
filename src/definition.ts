@@ -42,9 +42,11 @@ export function definitionLookup(
   position: Position,
   includes?: IncludeOptions,
 ): { location: Location | null, final: boolean } {
-  const included = includeDefinitionAt(source, position, includes)
-  if (included) return { location: included, final: true }
   const model = modelAt(source, position, includes)
+  const crossref = siteAt(model, position, (site) => site.kind === 'heading' && !site.declaration)
+  // The directive's path opens the included file; a reference in a code include's caption is still a reference.
+  const included = crossref ? null : includeDefinitionAt(source, position, includes)
+  if (included) return { location: included, final: true }
   const lines = model.lines
   const line = lines[position.line] ?? ''
   if (inVerbatim(model, model.offsetAt(position))) return { location: null, final: false }
@@ -55,7 +57,6 @@ export function definitionLookup(
 
   // 2. Cross-reference </#id>, fragment link [text](#id), or a collapsed
   //    [Heading][] with no matching definition
-  const crossref = siteAt(model, position, (site) => site.kind === 'heading' && !site.declaration)
   if (crossref) {
     return { location: crossrefDefinition(uri, source, model, crossref), final: model.crossref?.merged ?? false }
   }

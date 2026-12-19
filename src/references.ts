@@ -38,7 +38,7 @@ export function referencesAt(
 /**
  * The references the open document answers, and whether a merge decided them: a merge that ran is the render's
  * answer for a crossref, so no other file is matched by spelling. `usage` looks the cursor up as a usage only;
- * `crossref` says whether the cursor sits on a crossref usage of the merged model.
+ * `usage` is the id of the crossref usage under the cursor, if any.
  */
 export function documentReferences(
   uri: string,
@@ -47,12 +47,13 @@ export function documentReferences(
   context: ReferenceContext,
   includes: IncludeOptions | undefined,
   usage: boolean,
-): { locations: Location[] | null, merged: boolean, crossref: boolean } {
+): { locations: Location[] | null, merged: boolean, usage: string | undefined } {
   const model = lookup(source, includes)
   const locations = usage ? usageGroup(uri, model, position, context) : groupAt(uri, model, position, context)
-  // A collapsed reference only the merge resolves is a link reference to the standalone index.
-  const crossref = siteAt(model, position, (site) => site.kind === 'heading' && !site.declaration) !== null
-  return { locations, merged: model.crossref?.merged ?? false, crossref }
+  // The id of a crossref usage under the cursor: the index may read it as a link reference (a collapsed reference
+  // only the merge resolves) or not at all (a reference inside a heading, whose line the index gives the heading).
+  const site = siteAt(model, position, (candidate) => candidate.kind === 'heading' && !candidate.declaration)
+  return { locations, merged: model.crossref?.merged ?? false, usage: site?.key }
 }
 
 function groupAt(uri: string, model: Lookup, position: Position, context: ReferenceContext): Location[] | null {
