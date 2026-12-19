@@ -6,7 +6,7 @@ import {
   type Position as SourcePosition,
 } from './engine.js'
 import { smartPunctuationText } from './inline-text.js'
-import { walkNodes } from './ast-walk.js'
+import { crossrefScopeNodes } from './crossref-scope.js'
 import { captionInlines, isFigure } from './tree.js'
 
 /**
@@ -49,25 +49,37 @@ export interface CaptionTarget {
 
 // One walk per parsed tree. Hover resolves every crossref in the document, so
 // walking per lookup made a single hover quadratic in the number of crossrefs.
-const targetsByDoc = new WeakMap<Document, { list: readonly CaptionTarget[], byId: Map<string, CaptionTarget> }>()
+const targetsByDoc = new WeakMap<Document, Index>()
 
 /** Every captioned host in the document that carries an id, in source order. */
 export function captionTargets(doc: Document): readonly CaptionTarget[] {
   return indexed(doc).list
 }
 
-/** The target an id names, or null. Ids compare exactly; the first host wins. */
+/** The host a fragment `#id` names, or null. Ids compare exactly; the first host wins. */
 export function captionTargetById(doc: Document, id: string): CaptionTarget | null {
   return indexed(doc).byId.get(id) ?? null
 }
 
-function indexed(doc: Document): { list: readonly CaptionTarget[], byId: Map<string, CaptionTarget> } {
+/** The host a `</#id>` names: the first numbered host, since an unnumbered one renders no crossref (carve-js `numberedXrefAnchors`). */
+export function crossrefTargetById(doc: Document, id: string): CaptionTarget | null {
+  const entry = indexed(doc)
+  return entry.numberedById.get(id) ?? entry.byId.get(id) ?? null
+}
+
+type Index = { list: readonly CaptionTarget[], byId: Map<string, CaptionTarget>, numberedById: Map<string, CaptionTarget> }
+
+function indexed(doc: Document): Index {
   let entry = targetsByDoc.get(doc)
   if (!entry) {
     const list = collectTargets(doc)
     const byId = new Map<string, CaptionTarget>()
-    for (const target of list) if (!byId.has(target.id)) byId.set(target.id, target)
-    entry = { list, byId }
+    const numberedById = new Map<string, CaptionTarget>()
+    for (const target of list) {
+      if (!byId.has(target.id)) byId.set(target.id, target)
+      if (target.text !== null && !numberedById.has(target.id)) numberedById.set(target.id, target)
+    }
+    entry = { list, byId, numberedById }
     targetsByDoc.set(doc, entry)
   }
   return entry
@@ -76,11 +88,10 @@ function indexed(doc: Document): { list: readonly CaptionTarget[], byId: Map<str
 function collectTargets(doc: Document): CaptionTarget[] {
   const targets: CaptionTarget[] = []
   const panels = new Set<unknown>()
-  // Every container is walked, list items and footnote bodies included: a
-  // captioned figure there is a crossref target like any other.
-  walkNodes(doc, (node) => {
+  // Every container is walked, list items and referenced footnote bodies included, in the engine's anchor order.
+  for (const node of crossrefScopeNodes(doc)) {
     const block = node as unknown as BlockNode
-    if (panels.has(node)) return
+    if (panels.has(node)) continue
     if (block.type === 'figure_group') {
       const groupText = captionRefText(captionInlines(block.caption))
       pushTarget(targets, block, 'composite figure', groupText)
@@ -94,7 +105,7 @@ function collectTargets(doc: Document): CaptionTarget[] {
       const text = captionRefText(captionInlines(block.caption))
       if (text !== null) pushTarget(targets, block, 'listing', text)
     }
-  })
+  }
   return targets
 }
 
@@ -130,8 +141,9 @@ function collectPanels(
   for (const child of group.children) {
     if (!isPanel(child)) continue
     panels.add(child)
-    // Every captioned child draws a letter; figures, tables and (in a numbered group) listings are targets.
-    const anchored = isFigure(child) || child.type === 'table' || (child.type === 'code_block' && groupText !== null)
+    // Every panel of a numbered group is an anchor, a captioned quote as much as a figure (carve-js `panelAnchors`).
+    // An unnumbered group's listing stays out: its null text would shadow a numbered host reusing the id.
+    const anchored = groupText !== null || isFigure(child) || child.type === 'table'
     if (anchored) pushTarget(
       targets,
       child,
@@ -154,6 +166,8 @@ function pushTarget(
   kind: CaptionTarget['kind'],
   text: string | null,
 ): void {
+  // An include's attributes do not act on the included content, so its id anchors nothing (carve-js `attributesAct`).
+  if ((node as { type: string }).type === 'include') return
   const id = (node as { attrs?: { id?: string } }).attrs?.id
   if (!id) return
   targets.push({ id, kind, text, pos: node.pos })

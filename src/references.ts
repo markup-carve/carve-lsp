@@ -5,6 +5,7 @@ import { astColumnToCharacter } from './position.js'
 import { smartPunctuationText } from './inline-text.js'
 import { captionTargetById, captionTargets } from './captions.js'
 import { walkNodes } from './ast-walk.js'
+import { crossrefScopeNodes } from './crossref-scope.js'
 import { contains, implicitKey, inVerbatim, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
 
 /**
@@ -202,14 +203,12 @@ function findDeclarationById(
 
 type Heading = import('./engine.js').Heading
 
-/** The first heading anywhere in the document - list items and footnote bodies included - that matches. */
+/** The first heading the engine anchors - list items and referenced footnote bodies included - that matches. */
 function findHeading(doc: Document, matches: (heading: Heading) => boolean): Heading | null {
-  let found: Heading | null = null
-  walkNodes(doc, (node) => {
-    if (found) return false
-    if (node.type === 'heading' && matches(node as unknown as Heading)) found = node as unknown as Heading
-  })
-  return found
+  for (const node of crossrefScopeNodes(doc)) {
+    if (node.type === 'heading' && matches(node as unknown as Heading)) return node as unknown as Heading
+  }
+  return null
 }
 
 /**
