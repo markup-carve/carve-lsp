@@ -269,3 +269,8 @@ test('a list item id on a listing attribute line is not the listing', () => {
   assert.equal(referencesAt(URI, source, { line: 0, character: 4 }, noDecl), null)
   assert.deepEqual(referencesAt(URI, source, { line: 0, character: 11 }, noDecl)?.map((l) => l.range.start.line), [6])
 })
+
+test('a figure that lost its id to an earlier listing declares nothing on its lines', () => {
+  const source = '```js {#x}\nx\n```\n^ Listing #: L\n\n{#x}\n![a](a.png)\n^ Figure #: A\n\nSee </#x>.\n'
+  assert.equal(referencesAt(URI, source, { line: 6, character: 1 }, noDecl), null)
+})

@@ -144,7 +144,8 @@ function captionIdDeclaredAt(model: ReferenceModel, position: Position): string 
     if (site.kind === 'caption' && site.declaration && site.keyRange && site.node?.pos) declaredOn.set(site.node.pos, site.keyRange.start.line)
   }
   for (const target of captionTargets(model.doc)) {
-    if (!target.pos) continue
+    // A host that lost its id to an earlier one reusing it declares nothing.
+    if (!target.pos || captionTargetById(model.doc, target.id) !== target) continue
     const hostLine = ownStartLine(target.pos, model.lines)
     const declares = lineIndex === hostLine || lineIndex === declaredOn.get(target.pos)
     if (declares && position.character >= spanColumn(model, target.pos, lineIndex)) return target.id

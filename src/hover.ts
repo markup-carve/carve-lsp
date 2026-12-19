@@ -133,11 +133,7 @@ function astHoverAt(doc: Document, position: Position, lines: string[]): Hover |
   // scope for it while every other rule reads one node. It is looked up through
   // this resolver rather than from inside the inline walk.
   // A heading that carries the id wins it, as in definition and references (the engine renders the heading).
-  let headingIds: Set<string> | undefined
-  const resolveRef: RefResolver = (id) => {
-    headingIds ??= documentHeadingIds(doc)
-    return headingIds.has(id) ? null : captionTargetById(doc, id)
-  }
+  const resolveRef: RefResolver = (id) => documentHeadingIds(doc).has(id) ? null : captionTargetById(doc, id)
   // Every node, footnote bodies and line blocks included.
   walkNodes(doc, (node) => {
     if (node.type === 'document') return
@@ -238,8 +234,14 @@ function inlineContents(node: InlineNode, resolveRef: RefResolver): string | nul
 
 type RefResolver = (id: string) => CaptionTarget | null
 
-function documentHeadingIds(doc: Parameters<typeof walkNodes>[0]): Set<string> {
+// One walk per parsed tree, like the caption index: hover runs on every cursor move.
+const headingIdsByDoc = new WeakMap<Document, Set<string>>()
+
+function documentHeadingIds(doc: Document): Set<string> {
+  const cached = headingIdsByDoc.get(doc)
+  if (cached) return cached
   const ids = new Set<string>()
+  headingIdsByDoc.set(doc, ids)
   walkNodes(doc, (node) => {
     if (node.type !== 'heading') return
     const id = headingId(node as { attrs?: { id?: string }; generatedId?: string })
