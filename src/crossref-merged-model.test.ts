@@ -244,3 +244,49 @@ test('a crossref to an unnumbered host is literal text and resolves nowhere', ()
   const plain = '{#tab}\n| t |\n\nSee </#tab> and [Go](#tab).\n'
   assert.equal(definitionAt('file:///d.crv', plain, on(plain, '</#tab>', 4)), null)
 })
+
+test('a numbered block quote is a crossref target', () => {
+  const includes = includesOf({ '/book/child.crv': 'Child.\n' })
+  const source = '{{ child.crv }}\n\n{#X}\n> Block quote\n^ Quote #: Foo\n\nSee </#X>.\n'
+  assert.match(rendered(source, includes), /See <a href="#X">Quote 1<\/a>\./)
+  const index = indexOf({ [ROOT]: source })
+  assert.equal(definitionRequest(index, ROOT, source, on(source, '</#X>', 4), includes)?.range.start.line, 3)
+  const usage = on(source, '</#X>', 0)
+  assert.deepEqual(spots(referencesRequest(index, ROOT, source, on(source, '</#X>', 4), { includeDeclaration: false }, includes)), [[ROOT, usage.line, usage.character]])
+  const hover = hoverAt(source, on(source, '</#X>', 4), includes)
+  const text = typeof hover?.contents === 'object' && 'value' in hover.contents ? hover.contents.value : ''
+  assert.match(text, /Resolves to \*\*Quote 1\*\* \(quote\)\./)
+})
+
+test('a link in an included snippet counts by the heading the expansion reaches', () => {
+  const includes = includesOf({ '/book/child.crv': '{$s}: Title\n\n{$msg}: See [Title][].\n' })
+  const source = '{{ child.crv }}\n\n# {{ $s }}\n\nUse {{ $msg }}.\n'
+  assert.match(rendered(source, includes), /Use See <a href="#Title">Title<\/a>\./)
+  assert.deepEqual(spots(referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, { line: 2, character: 2 }, { includeDeclaration: false }, includes)),
+    [[childUri('child.crv'), 2, 12]])
+})
+
+test('a shadowed included snippet holds no usage', () => {
+  const includes = includesOf({ '/book/child.crv': '{$s}: See </#A>.\n' })
+  const source = '{$s}: plain\n\n{{ child.crv }}\n\n# A\n\nUse {{ $s }}.\n'
+  assert.doesNotMatch(rendered(source, includes), /href="#A"/)
+  assert.deepEqual(referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, { line: 4, character: 2 }, { includeDeclaration: false }, includes), [])
+})
+
+test('a reference inside a heading answers for its own target, not the heading', () => {
+  const includes = includesOf({ '/book/child.crv': 'Child.\n' })
+  const source = '{{ child.crv }}\n\n# A\n\n# See [go][A]\n\nSee </#A>.\n'
+  const index = indexOf({ [ROOT]: source })
+  const inner = on(source, '[go][A]', 0)
+  const xref = on(source, 'See </#A>', 4)
+  assert.deepEqual(spots(referencesRequest(index, ROOT, source, { line: inner.line, character: inner.character + 5 }, { includeDeclaration: true }, includes)),
+    [[ROOT, 2, 0], [ROOT, inner.line, inner.character], [ROOT, xref.line, xref.character]])
+})
+
+test('block fragment targets follow anchor order', () => {
+  const includes = includesOf({ '/book/child.crv': '[^a]: {#x}\n    Note.\n\n{#x}\nMain[^a].\n' })
+  const source = '{{ child.crv }}\n\nSee [go](#x).\n'
+  const location = definitionAt(ROOT, source, on(source, '[go](#x)', 6), includes)
+  assert.equal(location?.uri, childUri('child.crv'))
+  assert.equal(location?.range.start.line, 4)
+})

@@ -116,16 +116,18 @@ export class CrossrefModel {
     return headings
   }
 
-  // The first anchored block declaring each id, for fragment links.
+  // The first block declaring each id in anchor order, for fragment links.
   private blockIds(): Map<string, AstNode> {
     if (this.blocks) return this.blocks
-    const blocks = new Map<string, AstNode>()
-    const doc = this.targets
-    walkNodes(doc, (node, ancestors) => {
-      const id = (node.attrs as { id?: string } | undefined)?.id
-      if (id === undefined || blocks.has(id) || !declaresBlockId(node, ancestors) || !inCrossrefScope(doc, node)) return
-      blocks.set(id, node)
+    const eligible = new Set<AstNode>()
+    walkNodes(this.targets, (node, ancestors) => {
+      if ((node.attrs as { id?: string } | undefined)?.id !== undefined && declaresBlockId(node, ancestors)) eligible.add(node)
     })
+    const blocks = new Map<string, AstNode>()
+    for (const node of crossrefScopeNodes(this.targets)) {
+      const id = (node.attrs as { id?: string } | undefined)?.id
+      if (id !== undefined && eligible.has(node) && !blocks.has(id)) blocks.set(id, node)
+    }
     this.blocks = blocks
     return blocks
   }

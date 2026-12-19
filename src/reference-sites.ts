@@ -203,7 +203,7 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
           // An unbound reference-style link the render resolves reaches a heading (PART 9R R1), collapsed or full.
           if (!definedLabels.has(key) && target.startsWith('#')) {
             sites.push({ kind: 'heading', key: target.slice(1), declaration: false, implicit: true, label: rawLabel, node, range: range(at.start, at.end), keyRange: null })
-          } else if (!definedLabels.has(key) && collapsed && target === '' && crossref.merged) {
+          } else if (!definedLabels.has(key) && collapsed && node.type === 'link' && target === '' && crossref.merged) {
             // The merged render leaves it literal: an implicit heading reference that reaches nothing (empty key).
             sites.push({ kind: 'heading', key: '', declaration: false, implicit: true, label: rawLabel, node, range: range(at.start, at.end), keyRange: null })
           } else {

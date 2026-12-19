@@ -5,7 +5,7 @@ import { astColumnToCharacter } from './position.js'
 import { smartPunctuationText } from './inline-text.js'
 import { captionTargets } from './captions.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
-import { crossrefScopeNodes, resolvedNode } from './crossref-scope.js'
+import { crossrefScopeNodes, inCrossrefScope, resolvedNode } from './crossref-scope.js'
 import { type CrossrefModel } from './crossref-model.js'
 import { type IncludeOptions } from './includes.js'
 import { contains, inVerbatim, normalizeLabel, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
@@ -108,6 +108,9 @@ function resolveHeadingGroup(
   position: Position,
   context: ReferenceContext,
 ): Location[] | null {
+  // A usage under the cursor wins over the heading whose line holds it.
+  const usage = usageGroup(uri, model, position, context)
+  if (usage) return usage
   // Cursor anywhere on a heading's line, or on the id an attribute line above it writes
   const heading = model.sites.find((site) =>
     site.kind === 'heading' && site.declaration && site.node?.pos !== undefined &&
@@ -115,8 +118,7 @@ function resolveHeadingGroup(
   if (heading) {
     return collectRefs(uri, model, heading.key, rootDeclaration(ownStartLine(heading.node!.pos!, model.lines), 'heading'), context)
   }
-
-  return usageGroup(uri, model, position, context)
+  return null
 }
 
 /** The reference model, whose crossref sites and targets come from the merged document when includes merged. */
@@ -307,7 +309,8 @@ function includedUsages(crossref: CrossrefModel, id: string, declaration: Declar
   const labels = labelsByFile(crossref.targets)
   walkNodes(crossref.targets, (node, ancestors) => {
     const pos = node.pos as SourcePosition | undefined
-    if (pos === undefined || fileOf(node) === undefined) return
+    // A shadowed snippet body or an unreferenced footnote renders nothing, so it holds no usage.
+    if (pos === undefined || fileOf(node) === undefined || !inCrossrefScope(crossref.targets, node)) return
     // A snippet body is resolved where it expands, and an expanded copy has no position: its authored id decides, as in the root.
     const authored = ancestors.some((ancestor) => ancestor.type === 'snippet_definition')
     if (!usesId(crossref, node, id, declaration, authored) || !reachesHere(node.type === 'xref')) return
@@ -322,7 +325,7 @@ function includedUsages(crossref: CrossrefModel, id: string, declaration: Declar
 function usesId(crossref: CrossrefModel, node: AstNode, id: string, declaration: Declaration, authored: boolean): boolean {
   if (node.type !== 'xref' && node.type !== 'link' && node.type !== 'image') return false
   if (node.type === 'xref' && node.namespace !== 'heading') return false
-  const href = authored ? (node.type === 'xref' ? `#${String(node.key)}` : node.href) : resolvedNode(crossref.targets, node).href
+  const href = authored && node.type === 'xref' ? `#${String(node.key)}` : resolvedNode(crossref.targets, node).href
   if (href !== `#${id}`) return false
   // An unbound reference-style link reaches a heading only (PART 9R R1).
   return node.namespace !== 'link' || declaration.kind === 'heading'
