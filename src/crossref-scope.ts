@@ -193,7 +193,7 @@ class ScopeWalk {
   // The snippets whose expanded copies the walk reached.
   private readonly expanded = new Set<string>()
 
-  constructor(doc: AstNode, complete = false) {
+  constructor(doc: AstNode, private readonly complete = false) {
     this.root = new NoteScope(null, doc)
     this.collectSnippets(doc, this.root)
     this.walkBody(doc.children, this.root)
@@ -287,6 +287,8 @@ class ScopeWalk {
 
   /** Records one node; false skips its subtree. */
   private visit(node: AstNode, scope: NoteScope): boolean {
+    // In a complete document, a code include that produced no code block renders its caption as plain text.
+    if (this.complete && node.type === 'include' && !Array.isArray(node.children) && (node.options as { code?: unknown } | undefined)?.code !== undefined) return false
     // A definition is no content where it is written; a snippet's body counts where the engine expanded it.
     if (node.type === 'footnote' || node.type === 'snippet_definition') return false
     if (node.type === 'inline_footnote') {

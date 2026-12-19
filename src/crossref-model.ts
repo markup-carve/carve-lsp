@@ -66,14 +66,9 @@ export class CrossrefModel {
     return twin !== undefined && this.rendered(twin)
   }
 
-  private dropped: Set<AstNode> | undefined
-
   /** Whether a target-tree node is rendered content (a merged document's scope holds only expanded snippet bodies). */
   rendered(node: AstNode): boolean {
-    if (!inCrossrefScope(this.targets, node)) return false
-    if (!this.merge) return true
-    this.dropped ??= failedCaptions(this.targets)
-    return !this.dropped.has(node)
+    return inCrossrefScope(this.targets, node)
   }
 
   /** The id a render gives this root heading. */
@@ -270,16 +265,6 @@ function placementDirective(doc: Document): AstNode | undefined {
   return found
 }
 
-// The caption of a code include that produced no code block renders as plain text: nothing in it links.
-function failedCaptions(doc: Document): Set<AstNode> {
-  const dropped = new Set<AstNode>()
-  walkNodes(doc, (node) => {
-    const code = (node.options as { code?: unknown } | undefined)?.code !== undefined
-    if (node.type !== 'include' || !code || Array.isArray(node.children) || !node.caption) return
-    walkNodes(node.caption, (inner) => { dropped.add(inner) })
-  })
-  return dropped
-}
 
 const holdsIncludeByDoc = new WeakMap<Document, boolean>()
 

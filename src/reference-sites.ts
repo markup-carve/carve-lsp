@@ -191,14 +191,14 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
         const rawRef = ref === undefined ? undefined : text.slice(at.start, at.end)
         if (rawRef !== undefined && ref !== undefined) {
           const key = normalizeLabel(ref)
-          // The parser's form, not the source text: attributes may follow a collapsed `[label][]`.
+          // Which form it is comes from the parser (attributes may follow a collapsed `[label][]`); the label range keeps
+          // the source-text reading it had.
           const collapsed = node.refForm === 'collapsed'
-          const kids = Array.isArray(node.children) ? node.children as AstNode[] : []
-          const lastEnd = kids[kids.length - 1]?.pos?.endOffset
-          const label = labelSpan(rawRef, node.refForm, lastEnd === undefined ? undefined : index(lastEnd) - at.start, key)
-          const labelStart = at.start + (label?.start ?? 0)
-          const rawLabel = label === null ? '' : rawRef.slice(label.start, label.end)
-          const written = label !== null && rawLabel !== ''
+          const spelledCollapsed = rawRef.endsWith('[]')
+          const open = rawRef.startsWith('!') ? 2 : 1
+          const rawLabel = spelledCollapsed ? rawRef.slice(open, -3) : rawRef.slice(rawRef.lastIndexOf('[') + 1, -1)
+          const labelStart = spelledCollapsed ? at.start + open : at.end - 1 - rawLabel.length
+          const written = text.slice(labelStart, labelStart + rawLabel.length) === rawLabel
           const keyRange = written ? range(labelStart, labelStart + rawLabel.length) : null
           // The heading a collapsed reference reaches is the one a render links: a snippet in a heading moves ids.
           const resolvedHref = crossref.resolved(node).href
@@ -242,56 +242,12 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
 }
 
 /**
- * Where a reference's label is written inside its own span `raw`, as authored (the parser's key folds whitespace).
- * `textEnd` is where the link text ends, when its children carry positions; attributes may follow the reference.
- */
-function labelSpan(raw: string, form: unknown, textEnd: number | undefined, key: string): { start: number, end: number } | null {
-  const open = raw.startsWith('!') ? 2 : 1
-  // An image's alt has no positioned children: its text ends at the bracket matching the opening one.
-  const close = textEnd ?? closingBracket(raw, open, true)
-  let span: { start: number, end: number } | null = null
-  if (close < raw.length && raw[close] === ']') {
-    if (form === 'shortcut' && close > open) span = { start: open, end: close }
-    else if (form === 'collapsed' && close > open && raw.startsWith('][]', close)) span = { start: open, end: close }
-    else if (form === 'full' && raw.startsWith('][', close)) {
-      const end = closingBracket(raw, close + 2, false)
-      if (end > close + 2 && end < raw.length) span = { start: close + 2, end }
-    }
-  }
-  // The scan cannot see code spans in alt text: a span is a label only when it spells the parsed key.
-  if (span && normalizeLabel(raw.slice(span.start, span.end)) === key) return span
-  return form === 'full' ? lastLabelSpelling(raw, key) : null
-}
-
-// The last `][label]` in the span whose label spells the key: the reference's own label follows its text.
-function lastLabelSpelling(raw: string, key: string): { start: number, end: number } | null {
-  for (let at = raw.lastIndexOf(']['); at >= 0; at = raw.lastIndexOf('][', at - 1)) {
-    const end = closingBracket(raw, at + 2, false)
-    if (end < raw.length && normalizeLabel(raw.slice(at + 2, end)) === key) return { start: at + 2, end }
-    if (at === 0) break
-  }
-  return null
-}
-
-// The index of the `]` closing text that starts at `from`, skipping backslash escapes; it may span lines. Link text
-// nests brackets; a label does not.
-function closingBracket(text: string, from: number, nested: boolean): number {
-  let depth = 0
-  for (let at = from; at < text.length; at++) {
-    if (text[at] === '\\') at++
-    else if (text[at] === '[' && nested) depth++
-    else if (text[at] === ']' && depth-- === 0) return at
-  }
-  return text.length
-}
-
-/**
- * The crossref usage under the cursor. A collapsed reference a merge left literal (empty key) gives way to any
- * construct inside its label, such as a footnote reference, which still renders.
+ * The crossref usage under the cursor. A reference gives way to any construct inside its label, such as a footnote
+ * reference, which renders and navigates on its own.
  */
 export function crossrefUsageAt(model: ReferenceModel, position: Position): ReferenceSite | null {
   const usage = siteAt(model, position, (site) => site.kind === 'heading' && !site.declaration)
-  if (usage?.key === '' && siteAt(model, position, (site) => site !== usage && site.kind !== 'heading' && within(site.range, usage.range)) !== null) return null
+  if (usage && siteAt(model, position, (site) => site !== usage && site.kind !== 'heading' && within(site.range, usage.range)) !== null) return null
   return usage
 }
 

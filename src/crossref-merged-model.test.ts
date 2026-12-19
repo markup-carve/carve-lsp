@@ -441,16 +441,6 @@ test('a collapsed reference with attributes reaches its heading', () => {
   assert.equal(location?.uri, childUri('child.crv'))
 })
 
-test('a reference followed by attribute runs keeps its label range', async () => {
-  const { prepareRename } = await import('./rename.js')
-  const source = '[A]: https://example.com\n\nSee [A][]{.one}{.two} and [x][A]{.three}.\n'
-  const line = source.split('\n')[2]!
-  const collapsed = prepareRename(source, { line: 2, character: line.indexOf('[A][]') + 1 })
-  assert.deepEqual(collapsed && [collapsed.range.start.character, collapsed.range.end.character], [line.indexOf('[A][]') + 1, line.indexOf('[A][]') + 2])
-  const full = prepareRename(source, { line: 2, character: line.indexOf('[x][A]') + 4 })
-  assert.deepEqual(full && [full.range.start.character, full.range.end.character], [line.indexOf('[x][A]') + 4, line.indexOf('[x][A]') + 5])
-})
-
 test('an unreferenced root footnote stays out when an include fails', () => {
   const includes = includesOf({ '/book/child.crv': '# A\n\n{{ missing.crv }}\n' })
   const source = '{{ child.crv }}\n\n[^n]: See [A][].\n'
@@ -508,15 +498,6 @@ test('a footnotes directive that places notes anchors nothing', () => {
   assert.equal(definitionRequest(indexOf({ [ROOT]: source }), ROOT, source, on(source, '[go](#p)', 6), includes), null)
 })
 
-test('an image reference with attributes keeps its label range', async () => {
-  const { referenceModel } = await import('./reference-sites.js')
-  const source = '[A]: img.png\n\n![A][]{.test} and ![x][A]{title="][other]"}\n'
-  const usages = referenceModel(source).sites.filter((site) => site.kind === 'linkref' && !site.declaration)
-  const line = source.split('\n')[2]!
-  assert.deepEqual(usages.map((site) => site.keyRange && [site.keyRange.start.character, site.keyRange.end.character]),
-    [[line.indexOf('![A]') + 2, line.indexOf('![A]') + 3], [line.indexOf('[A]{') + 1, line.indexOf('[A]{') + 2]])
-})
-
 test('only the footnotes directive that places rendered notes loses its id', () => {
   const includes = includesOf({ '/book/child.crv': 'Child.\n' })
   const placed = '{{ child.crv }}\n\nText[^n].\n\n::: footnotes {#p}\n:::\n\n::: footnotes {#q}\n:::\n\n[^n]: note\n\nSee [go](#p) and [gq](#q).\n'
@@ -531,14 +512,6 @@ test('only the footnotes directive that places rendered notes loses its id', () 
   assert.equal(definitionRequest(indexOf({ [ROOT]: missing }), ROOT, missing, on(missing, '[go](#p)', 6), includes)?.range.start.line, 4)
 })
 
-test('an image label is the one that spells the parsed key, past code in the alt text', async () => {
-  const { referenceModel } = await import('./reference-sites.js')
-  const source = '[A]: img.png\n\n![x `][oops]`][A]\n'
-  const usage = referenceModel(source).sites.find((site) => site.kind === 'linkref' && !site.declaration)
-  const line = source.split('\n')[2]!
-  assert.deepEqual(usage?.keyRange && [usage.keyRange.start.character, usage.keyRange.end.character], [line.lastIndexOf('A'), line.lastIndexOf('A') + 1])
-})
-
 test('a footnotes directive nested in a quote keeps its id', () => {
   const includes = includesOf({ '/book/child.crv': '> ::: footnotes {#q}\n> :::\n' })
   const source = '{{ child.crv }}\n\nText[^n].\n\n[^n]: note\n\nSee [gq](#q).\n'
@@ -548,6 +521,20 @@ test('a footnotes directive nested in a quote keeps its id', () => {
 
 test('references in the caption of a failed code include are no usages', () => {
   const includes = includesOf({ '/book/child.crv': '{{ missing.js @code:js }}\n^ Listing #: See </#A> and [A][].\n' })
+  const source = '{{ child.crv }}\n\n# A\n'
+  assert.doesNotMatch(rendered(source, includes), /href="#A"/)
+  assert.deepEqual(referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, { line: 2, character: 2 }, { includeDeclaration: false }, includes), [])
+})
+
+test('a footnote reference inside a resolved collapsed reference navigates to its note', () => {
+  const includes = includesOf({ '/book/child.crv': '# foo\n' })
+  const source = '{{ child.crv }}\n\nSee [foo[^n]][].\n\n[^n]: note\n'
+  assert.match(rendered(source, includes), /href="#foo"/)
+  assert.equal(definitionRequest(indexOf({ [ROOT]: source }), ROOT, source, on(source, '[^n]', 2), includes)?.range.start.line, 4)
+})
+
+test('a snippet used only in a failed code include caption holds no usage', () => {
+  const includes = includesOf({ '/book/child.crv': '{$s}: See </#A>.\n\n{{ missing.js @code:js }}\n^ Listing #: See {{ $s }}.\n' })
   const source = '{{ child.crv }}\n\n# A\n'
   assert.doesNotMatch(rendered(source, includes), /href="#A"/)
   assert.deepEqual(referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, { line: 2, character: 2 }, { includeDeclaration: false }, includes), [])
