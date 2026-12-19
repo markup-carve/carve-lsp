@@ -16,13 +16,14 @@ const OUTLINE_TYPES = new Set(['heading', 'figure_group', 'snippet_definition'])
 const INLINE_HOSTS = new Set(['heading', 'paragraph'])
 
 /** Visit the prepared tree once for the LSP's three structural consumers. */
-export function collectAnalysisTree(source: string, document: Document, prepared: PreparedLint): AnalysisTreeFacts {
-  const tables = new TableDiagnosticCollector(source)
+export function collectAnalysisTree(source: string, document: Document, prepared: PreparedLint, tableChecks = true): AnalysisTreeFacts {
+  // The table checks run parser probes, so they are skipped when their rule is off.
+  const tables = tableChecks ? new TableDiagnosticCollector(source) : undefined
   const fences = new ColonFenceCollector(source, prepared)
   const outline: AstNode[] = []
   const headings: HeadingSite[] = []
   walkNodes(document.children, (node, ancestors) => {
-    tables.visit(node, ancestors)
+    tables?.visit(node, ancestors)
     fences.visit(node, ancestors)
     if (isHeading(node) && node.pos?.startLine !== undefined &&
       !ancestors.some((parent) => INLINE_HOSTS.has(parent.type ?? ''))) {
@@ -34,7 +35,7 @@ export function collectAnalysisTree(source: string, document: Document, prepared
     }
   })
   outline.sort((a, b) => (a.pos?.startLine ?? 0) - (b.pos?.startLine ?? 0))
-  return { tables: tables.diagnostics, fences: fences.finish(), outline, headings }
+  return { tables: tables?.diagnostics ?? [], fences: fences.finish(), outline, headings }
 }
 
 function isHeading(node: AstNode): node is AstNode & Heading {

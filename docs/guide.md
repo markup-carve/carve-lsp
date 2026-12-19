@@ -17,7 +17,14 @@ This release serves Carve 0.2. Every engine call goes through the 0.2 API
   upgrade help and stay off until the `lint.upgrade` setting is on. A `+` line
   is text in 0.2, so the "Escape the `+`" quick fix is gone.
 - Opt-in 0.2 rules, such as `djot-plus-bullet`, stay off until the `severities`
-  setting names them.
+  setting names them. Since engine 0.2.3 the style rules are opt-in too:
+  `block-opener-overindented`, `fence-closer-indented`,
+  `figure-group-single-panel`, `heading-marker-mixed`,
+  `list-item-block-overindented`, `plus-attach`,
+  `slash-emphasis-across-lines` and `table-column-arity`. The server's own
+  check for a positional table attribute with more entries than columns reports
+  under `table-column-arity` and follows the same switch. See
+  [Turning on style rules](#turning-on-style-rules).
 - Shapes 0.2 reads differently are followed as the engine reads them: a
   definition inside a quote is text, a tilde run opens no code fence, a GFM
   separator row is an ordinary table row, and an id in two included files is a
@@ -269,6 +276,26 @@ Example `.carverc.json`:
   }
 }
 ```
+
+### Turning on style rules
+
+Give a style rule a severity in `severities` to run it; `"off"` keeps it off.
+This `.carverc.json` reports mixed heading markers and table attributes that
+do not fit the column count as warnings:
+
+```json
+{
+  "carve": {
+    "severities": {
+      "heading-marker-mixed": "warning",
+      "table-column-arity": "warning"
+    }
+  }
+}
+```
+
+With it, `{aligns="left,right,center"}` above a two-column table gets a
+`table-column-arity` warning on the attribute. Without it, the table gets none.
 
 ### Bare list marker hint
 

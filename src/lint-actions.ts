@@ -1,5 +1,6 @@
-import { render } from './engine.js'
+import { lint, render } from './engine.js'
 import { CodeActionKind, type CodeAction, type Diagnostic, type TextEdit } from 'vscode-languageserver-types'
+import { attributeTokens, openerAttributesStart } from './attribute-tokens.js'
 
 /** Safe, local rewrites for diagnostics emitted by lintCarve. */
 export function lintCodeActions(uri: string, source: string, diagnostics: Diagnostic[]): CodeAction[] {
@@ -7,6 +8,7 @@ export function lintCodeActions(uri: string, source: string, diagnostics: Diagno
   const actions: CodeAction[] = []
   let rendered: string | undefined
   const original = () => (rendered ??= render(lines.join('\n')))
+  const nearMissBudget = { lints: MAX_NEAR_MISS_LINTS }
   for (const diagnostic of diagnostics) {
     const code = String(diagnostic.code ?? '')
     const line = lines[diagnostic.range.start.line] ?? ''
@@ -24,7 +26,7 @@ export function lintCodeActions(uri: string, source: string, diagnostics: Diagno
     } else if (code === 'description-separator-below-content-column') {
       actions.push(...markerColumnActions(uri, line, diagnostic, 'separator'))
     } else if (code === 'consumed-key-near-miss') {
-      const fix = nearMissEdit(lines, diagnostic)
+      const fix = nearMissEdit(lines, diagnostic, nearMissBudget)
       if (fix) ({ edit, title } = fix)
     } else if (code === 'deprecated-cell-alignment') {
       const fix = bracedAlignmentEdit(line, diagnostic)
@@ -110,29 +112,83 @@ function markerColumnActions(uri: string, line: string, diagnostic: Diagnostic, 
   return actions
 }
 
-/** The near-miss key sits on the attribute lines directly above the block the finding covers. */
-function nearMissEdit(lines: string[], diagnostic: Diagnostic): { edit: TextEdit; title: string } | null {
+/**
+ * The near-miss key sits on the block's opener or on the attribute lines above
+ * it. Which brace run the parser attaches depends on container context, so
+ * every candidate is applied and linted again: the fix is the one edit that
+ * clears this finding, and there is none when no single edit does.
+ */
+function nearMissEdit(lines: string[], diagnostic: Diagnostic, budget: { lints: number }): { edit: TextEdit; title: string } | null {
   const match = /^"([^"]+)" is not a consumed key here; did you mean \{([^}]+)\}\?/.exec(diagnostic.message)
   if (!match) return null
   const [, wrong, right] = match as unknown as [string, string, string]
-  const word = new RegExp(`(?<=[{\\s])${wrong.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=[\\s=}])`, 'g')
-  const hits: Array<{ line: number; character: number }> = []
-  for (let line = diagnostic.range.start.line; line >= 0; line--) {
-    const text = lines[line] ?? ''
-    if (!/^\s*(?:>\s*)*\{.*\}\s*$/.test(text)) {
-      if (line < diagnostic.range.start.line) break
-      continue
-    }
-    // Blank quoted values, keeping offsets, so only keys and bare words match.
-    const keys = text.replace(/"(?:[^"\\]|\\.)*"/g, (quoted) => ' '.repeat(quoted.length))
-    for (const hit of keys.matchAll(word)) hits.push({ line, character: hit.index! })
-  }
-  if (hits.length !== 1) return null
-  const { line, character } = hits[0]!
+  const candidates = nearMissCandidates(lines, diagnostic, wrong)
+  // Each candidate costs a lint of the document, so a block with more of them gets no fix. The
+  // finding must also be the document's own, not one published for an included file or stale.
+  if (!candidates || candidates.length === 0 || candidates.length > MAX_NEAR_MISS_CANDIDATES) return null
+  // The lints of one code action request share a budget, so many findings cannot stall the server.
+  if (budget.lints < candidates.length + 1) return null
+  budget.lints -= candidates.length + 1
+  if (!findingStaysOnLine(lines.join('\n'), diagnostic)) return null
+  const fixes = candidates.filter(({ line, character }) => {
+    const edited = [...lines]
+    edited[line] = edited[line]!.slice(0, character) + right + edited[line]!.slice(character + wrong.length)
+    return !findingStaysOnLine(edited.join('\n'), diagnostic)
+  })
+  if (fixes.length !== 1) return null
+  const { line, character } = fixes[0]!
   return {
     edit: { range: { start: { line, character }, end: { line, character: character + wrong.length } }, newText: right },
     title: `Change "${wrong}" to "${right}"`,
   }
+}
+
+const MAX_NEAR_MISS_CANDIDATES = 4
+const MAX_NEAR_MISS_LINTS = 12
+// Attribute lines above a block that the candidate scan reads at most.
+const MAX_NEAR_MISS_LINES = 16
+
+// Whether the edited text still reports this finding on its line (the edit adds no line breaks).
+function findingStaysOnLine(text: string, diagnostic: Diagnostic): boolean {
+  const lines = text.split('\n')
+  const encoder = new TextEncoder()
+  let start = 0
+  for (let line = 0; line < diagnostic.range.start.line; line++) start += encoder.encode(lines[line] ?? '').length + 1
+  const end = start + encoder.encode(lines[diagnostic.range.start.line] ?? '').length
+  return lint(text).some((finding) => finding.code === diagnostic.code && finding.message === diagnostic.message &&
+    finding.range !== undefined && finding.range.startOffset >= start && finding.range.startOffset <= end)
+}
+
+// A line ending in a closing brace with an opening one before it, checked in linear time.
+function bracesAtEnd(text: string): boolean {
+  const end = text.trimEnd()
+  return end.endsWith('}') && end.includes('{')
+}
+
+// Every key spelled `wrong` on the block's own line and on the brace-ending lines above it;
+// null when the run of such lines goes on past the scan limit, so a hit there could be missed.
+function nearMissCandidates(lines: string[], diagnostic: Diagnostic, wrong: string): Array<{ line: number; character: number }> | null {
+  const hits: Array<{ line: number; character: number }> = []
+  const first = diagnostic.range.start.line
+  for (let line = first; line >= 0; line--) {
+    const text = lines[line] ?? ''
+    // Past the limit, a line that still continues the run could hold another key.
+    if (first - line > MAX_NEAR_MISS_LINES) return bracesAtEnd(text) || /^\s*(?:>\s*)*%%/.test(text) ? null : hits
+    let from = 0
+    if (line === first) {
+      const opener = openerAttributesStart(text, diagnostic.range.start.character)
+      if (opener !== -1) from = opener
+      else if (!bracesAtEnd(text)) continue
+    } else if (/^\s*(?:>\s*)*%%/.test(text)) {
+      continue
+    } else if (!bracesAtEnd(text)) {
+      break
+    }
+    for (const token of attributeTokens(text, from)) {
+      if ((token.kind === 'word' || token.kind === 'pair') && token.key === wrong) hits.push({ line, character: token.start })
+    }
+  }
+  return hits
 }
 
 /** Appends a block at the end, after a blank line so it cannot join a trailing paragraph. */

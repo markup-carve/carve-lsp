@@ -68,6 +68,7 @@ export function migrationCodeActions(
   uri: string,
   source: string,
   diagnostics: Diagnostic[],
+  options?: Omit<LintOptions, 'includes'>,
 ): CodeAction[] {
   const fixes = locatedFixes(source)
   const actions: CodeAction[] = []
@@ -95,7 +96,7 @@ export function migrationCodeActions(
     })
   }
 
-  const fixAll = migrationFixAllAction(uri, source)
+  const fixAll = migrationFixAllAction(uri, source, options)
   if (fixAll) actions.push(fixAll)
 
   return actions
@@ -105,13 +106,15 @@ export function migrationCodeActions(
  * A single source action that rewrites every auto-fixable finding in the
  * document, as `carve lint --fix` does. Offered only when something would
  * change. Ambiguous findings are left in place; they keep their per-diagnostic
- * warning for manual review.
+ * warning for manual review. `options` are the lint settings, so a rule the
+ * settings keep off is not rewritten.
  */
 export function migrationFixAllAction(
   uri: string,
   source: string,
+  options?: Omit<LintOptions, 'includes'>,
 ): CodeAction | null {
-  const { output, applied } = fix(normalize(source))
+  const { output, applied } = fix(normalize(source), options)
   if (Object.keys(applied).length === 0) return null
 
   // The whole-document range. Computed on the normalized text, whose

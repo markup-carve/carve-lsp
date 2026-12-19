@@ -2,7 +2,9 @@ import { DiagnosticSeverity, type Diagnostic } from 'vscode-languageserver-types
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { ownStartLine, tableRows } from './tree.js'
 import { resolvedDocument } from './parse-cache.js'
-import type { Document } from './engine.js'
+import { parse, type Document } from './engine.js'
+import { attributeTokens, openerAttributesStart, openerRunAccepted } from './attribute-tokens.js'
+import { astColumnToCharacter } from './position.js'
 
 /**
  * The draft #1344 table check the engine lint does not run: a positional
@@ -36,24 +38,61 @@ export class TableDiagnosticCollector {
     const rows = tableRows(node)
     const columns = Math.max(0, ...rows.map((row) => row.cells?.length ?? 0))
     // A 0.2 table span starts at the attribute lines it took (C2-A-148), so those lines are its own.
-    for (let attrLine = node.pos.startLine - 1; attrLine < ownStartLine(node.pos, this.lines); attrLine += 1) {
-      for (const attr of positionalAttributes(this.lines[attrLine] ?? '')) {
-        if (attr.values.length > columns) {
-          this.diagnostics.push(diagnostic('table-column-arity', DiagnosticSeverity.Error, attrLine,
-            attr.start, attr.end, `${attr.name} has ${attr.values.length} entries for a ${columns}-column table.`))
-        }
+    // A later line overrides an earlier one, and a fence opener's own block overrides them all.
+    const effective = new Map<string, PositionalAttribute & { line: number }>()
+    const ownLine = ownStartLine(node.pos, this.lines)
+    for (let attrLine = node.pos.startLine - 1; attrLine < ownLine; attrLine += 1) {
+      const text = this.lines[attrLine] ?? ''
+      if (/^\s*(?:>\s*)*%%/.test(text)) continue
+      // On the span's first line, attributes left of the table belong to a container marker.
+      const from = attrLine === node.pos.startLine - 1 ? astColumnToCharacter(text, node.pos.startColumn ?? 1) : 0
+      for (const attr of positionalAttributes(text, from)) merge(effective, { ...attr, line: attrLine })
+    }
+    const column = astColumnToCharacter(this.lines[ownLine] ?? '', node.pos.startColumn ?? 1)
+    for (const attr of openerAttributes(this.lines[ownLine] ?? '', column)) merge(effective, { ...attr, line: ownLine })
+    for (const attr of effective.values()) {
+      // The table reads only the lowercase keys; another spelling is an ordinary attribute. A list
+      // the table ignores as invalid has no entries to count (lint catalog, table-attribute-invalid).
+      if (POSITIONAL.has(attr.name) && attr.values.length > columns && positionalListValid(attr)) {
+        this.diagnostics.push(diagnostic('table-column-arity', DiagnosticSeverity.Error, attr.line,
+          attr.start, attr.end, `${attr.name} has ${attr.values.length} entries for a ${columns}-column table.`))
       }
     }
   }
 }
 
-function positionalAttributes(line: string): Array<{ name: string; values: string[]; start: number; end: number }> {
-  const attrs: Array<{ name: string; values: string[]; start: number; end: number }> = []
-  for (const match of line.matchAll(/\b(aligns|valigns|widths)=(?:"([^"]*)"|'([^']*)'|([^\s}]+))/g)) {
-    const raw = match[2] ?? match[3] ?? match[4] ?? ''
-    attrs.push({ name: match[1]!, values: raw.split(','), start: match.index!, end: match.index! + match[0].length })
-  }
-  return attrs
+interface PositionalAttribute { name: string; values: string[]; start: number; end: number }
+
+const POSITIONAL = new Set(['aligns', 'valigns', 'widths'])
+
+// Keys merge case-insensitively: the last value wins, the first spelling stays.
+function merge(effective: Map<string, PositionalAttribute & { line: number }>, attr: PositionalAttribute & { line: number }): void {
+  const key = attr.name.toLowerCase()
+  effective.set(key, { ...attr, name: effective.get(key)?.name ?? attr.name })
+}
+
+const COLUMN_FIELD: Record<string, 'align' | 'valign' | 'width'> = { aligns: 'align', valigns: 'valign', widths: 'width' }
+
+// Whether the table takes the list: the parser validates the whole list and then sets the first column's field.
+function positionalListValid(attr: PositionalAttribute): boolean {
+  const value = attr.values.join(',').replace(/["\\]/g, '\\$&')
+  const [table] = parse(`{${attr.name}="${value}"}\n| x |\n`).children as AstNode[]
+  const field = COLUMN_FIELD[attr.name]!
+  return ((table?.columns ?? []) as Array<Record<string, unknown>>).some((column) => column[field] !== undefined)
+}
+
+function positionalAttributes(line: string, from = 0): PositionalAttribute[] {
+  return attributeTokens(line, from)
+    // A bare or empty key has no entries (C2-I-029), but it overrides and keeps its spelling like any key.
+    .filter((token) => (token.kind === 'pair' || token.kind === 'word') && POSITIONAL.has(token.key.toLowerCase()))
+    .map((token) => ({ name: token.key, values: token.kind === 'word' || token.value === '' ? [] : token.value.split(','), start: token.start, end: token.end }))
+}
+
+// The trailing attribute blocks of a code fence opener (a CSV or TSV table).
+function openerAttributes(line: string, column: number): PositionalAttribute[] {
+  const from = openerAttributesStart(line, column)
+  // Attributes the parser rejects (a word before them, an invalid block) neither count nor override.
+  return from === -1 || !openerRunAccepted(line, column) ? [] : positionalAttributes(line, from)
 }
 
 function diagnostic(

@@ -76,6 +76,127 @@ test('headings and captions share the document anchor namespace', () => {
   assert.equal(index.definitions('heading', 'plot')[0]?.kind, 'caption')
 })
 
+test('an id on a figure group opener is a declaration, ahead of the lines above it', () => {
+  // Engine 0.2.3 reads a trailing attribute block on an opener (C2-A-148).
+  const index = new WorkspaceIndex()
+  index.update('file:///a.crv', '{#old}\n::: figure {#fig}\n![a](a.png)\n^ (a) A\n:::\n^ Figure #: g\n', 1)
+  index.update('file:///c.crv', 'See </#fig>.\n', 1)
+  assert.deepEqual(index.diagnostics('file:///c.crv').map(({ code }) => code), [])
+  const [figure] = index.definitions('heading', 'fig')
+  assert.deepEqual(figure?.range.start, { line: 1, character: 13 })
+})
+
+test('the declared id is the one the attribute block sets, quoted text aside', () => {
+  const declared = (source: string) => {
+    const index = new WorkspaceIndex()
+    index.update('file:///a.crv', `${source}\nSee </#fig>.\n`, 1)
+    assert.deepEqual(index.diagnostics('file:///a.crv').map(({ code }) => code), [], source)
+    return index.definitions('heading', 'fig').map((definition) => definition.range.start)
+  }
+  const group = '![a](a.png)\n^ (a) A\n:::\n^ Figure #: g\n'
+  assert.deepEqual(declared(`::: figure {title="See #fig here" #fig}\n${group}`), [{ line: 0, character: 35 }])
+  assert.deepEqual(declared(`::: figure {id="fig"}\n${group}`), [{ line: 0, character: 16 }])
+  assert.deepEqual(declared(`- ::: figure {#fig}\n  ${group.replaceAll('\n', '\n  ').trimEnd()}\n`), [{ line: 0, character: 15 }])
+  assert.deepEqual(declared('{width=50% #fig}\n![a](a.png)\n^ Figure #: g\n'), [{ line: 0, character: 12 }])
+  assert.deepEqual(declared('{#fig}\n# Title ::: {#fig}\n'), [{ line: 0, character: 2 }])
+  assert.deepEqual(declared('{#fig}\n%% {id=fig}\n# Heading\n'), [{ line: 0, character: 2 }])
+  assert.deepEqual(declared('{id=other ID=fig}\n# H\n'), [{ line: 0, character: 13 }])
+  assert.deepEqual(declared('{#fig}\n```csv "{id=foo}" {table}\na,b\n```\n^ Table #: t\n'), [{ line: 0, character: 2 }])
+  assert.deepEqual(declared('{#fig}\n```js [example {#fig}] {foo}\nx\n```\n^ Listing #: L\n'), [{ line: 0, character: 2 }])
+  assert.deepEqual(declared("```js [don't] {#fig}\nx\n```\n^ Listing #: L\n"), [{ line: 0, character: 16 }])
+  assert.deepEqual(declared('::: figure [C:\\] {#fig}\n![a](a.png)\n:::\n^ Figure #: g\n'), [{ line: 0, character: 19 }])
+  assert.deepEqual(declared('{.x}\n  ```js {#fig}\n  x\n  ```\n^ Listing #: L\n'), [{ line: 1, character: 10 }])
+  assert.deepEqual(declared('  {.foo}\n::: figure {#fig}\n![a](a.png)\n:::\n^ Figure #: g\n'), [{ line: 1, character: 13 }])
+  // Blocks that are not one glued run ending the opener are no attributes.
+  assert.deepEqual(declared('{#fig}\n::: note extra {#fig}\nbody\n:::\n'), [{ line: 0, character: 2 }])
+  assert.deepEqual(declared('{#fig}\n::: note {#fig}{_x}\nbody\n:::\n'), [{ line: 0, character: 2 }])
+  assert.deepEqual(declared('{#fig}\n::: note {#b} {.x}\nabc\n:::\n'), [{ line: 0, character: 2 }])
+  assert.deepEqual(declared('  {#fig}\n::: note {#inner}{}\nbody\n:::\n'), [{ line: 0, character: 4 }])
+  assert.deepEqual(declared('{#fig}\n::: note {#inner}{title="oops}\nbody\n:::\n'), [{ line: 0, character: 2 }])
+  // A nonbreaking space is value text, not a separator.
+  assert.deepEqual(declared('::: figure {#fig width=50\u00a0%}\n![a](a.png)\n:::\n^ Figure #: g\n'), [{ line: 0, character: 13 }])
+  assert.deepEqual(declared('{#fig title=a\u00a0#other}\n# H\n'), [{ line: 0, character: 2 }])
+  assert.deepEqual(declared('{#fig}\n::: note {#inner}{\u00a0}\nbody\n:::\n'), [{ line: 0, character: 2 }])
+  assert.deepEqual(declared('\uFEFF::: figure {#fig}\n![a](a.png)\n:::\n^ Figure #: g\n'), [{ line: 0, character: 14 }])
+  assert.deepEqual(declared('{#fig title="a {b}"}\n![a](a.png)\n^ Figure #: g\n'), [{ line: 0, character: 2 }])
+  assert.deepEqual(declared("{#fig title='Bob\\'s'}\n![a](a.png)\n^ Figure #: g\n"), [{ line: 0, character: 2 }])
+  assert.deepEqual(declared('{title=a{b}\n::: figure {#fig}\n![a](a.png)\n:::\n^ Figure #: g\n'), [{ line: 1, character: 13 }])
+  assert.deepEqual(declared('{title="Use {x}"}\n::: figure {#fig}\n![a](a.png)\n:::\n^ Figure #: g\n'), [{ line: 1, character: 13 }])
+  assert.deepEqual(declared('\uFEFF{.x}\n```csv {table #fig aligns=left,left}\na,b\n```\n^ Table #: t\n'), [{ line: 1, character: 15 }])
+  // 0.2 has no tilde fence: the escaped text is paragraph content.
+  assert.deepEqual(declared('{#fig}\n~~~ \\{#fig}\n'), [{ line: 0, character: 2 }])
+  // A captioned code block is a numbered listing, whichever line carries its id.
+  assert.deepEqual(declared('```js {#fig}\nx\n```\n^ Listing #: Example\n'), [{ line: 0, character: 8 }])
+  assert.deepEqual(declared('{#fig}\n```js\nx\n```\n^ Listing #: Example\n'), [{ line: 0, character: 2 }])
+})
+
+test('a generated heading id is not read from the heading above', () => {
+  const index = new WorkspaceIndex()
+  index.update('file:///a.crv', '# a \\{id=Fig}\n# Fig\n\nSee </#Fig>.\n', 1)
+  assert.deepEqual(index.definitions('heading', 'Fig').map((definition) => [definition.range.start, definition.generated]),
+    [[{ line: 1, character: 2 }, true]])
+})
+
+test('a comment block is no declaration; an uncaptioned code block is a fragment target', () => {
+  const fragment = new WorkspaceIndex()
+  fragment.update('file:///a.crv', '```js {#lst}\nx\n```\n\n[See example](#lst)\n', 1)
+  assert.deepEqual(fragment.diagnostics('file:///a.crv'), [])
+  for (const source of ['{#hidden}\n%%%\ntext\n%%%\n']) {
+    const index = new WorkspaceIndex()
+    index.update('file:///a.crv', source, 1)
+    assert.deepEqual(index.definitions('heading', 'hidden'), [], source)
+  }
+})
+
+test('a quote keeps its own id when a nested opener has another', () => {
+  const index = new WorkspaceIndex()
+  index.update('file:///a.crv', '{#outer}\n> ::: note {#inner}\n> body\n> :::\n', 1)
+  assert.deepEqual(index.definitions('heading', 'outer').map((definition) => definition.range.start), [{ line: 0, character: 2 }])
+  assert.deepEqual(index.definitions('heading', 'inner').map((definition) => definition.range.start), [{ line: 1, character: 13 }])
+})
+
+test('a quote keeps its id when its first child has attributes', () => {
+  const index = new WorkspaceIndex()
+  index.update('file:///a.crv', '{#outer}\n> {#inner}\n> # Heading\n\n[o](#outer)\n', 1)
+  assert.deepEqual(index.diagnostics('file:///a.crv'), [])
+  assert.deepEqual(index.definitions('heading', 'outer').map((definition) => definition.range.start), [{ line: 0, character: 2 }])
+})
+
+test('a quote does not take an id its first child\'s attribute line spells the same', () => {
+  const index = new WorkspaceIndex()
+  index.update('file:///a.crv', '{#outer}\n> {id=outer}\n> ::: note {#inner}\n> body\n> :::\n\n[o](#outer)\n', 1)
+  assert.deepEqual(index.definitions('heading', 'outer').map((definition) => definition.range.start), [{ line: 0, character: 2 }])
+})
+
+test('a listing caption is markup: its references rename with the declaration', () => {
+  const index = new WorkspaceIndex()
+  const uri = 'file:///a.crv'
+  index.update(uri, '```js {#one}\nx\n```\n^ Listing #: First\n\n```js {#two}\ny\n```\n^ Listing #: Compare </#one>.\n', 1)
+  assert.deepEqual(index.diagnostics(uri), [])
+  const edits = index.rename(uri, { line: 0, character: 8 }, 'uno')?.changes?.[uri]?.map((edit) => edit.range.start)
+  assert.deepEqual(edits, [{ line: 0, character: 8 }, { line: 8, character: 24 }])
+})
+
+test('quote ownership of attribute lines follows quote depth, not indentation', () => {
+  const index = new WorkspaceIndex()
+  index.update('file:///a.crv', '  {#outer}\n> {id=outer}\n> ::: note {#inner}\n> body\n> :::\n\n[o](#outer)\n', 1)
+  assert.deepEqual(index.definitions('heading', 'outer').map((definition) => definition.range.start), [{ line: 0, character: 4 }])
+})
+
+test('a fenced quote keeps the id above it, also inside a quote', () => {
+  for (const source of ['{#outer}\n::: >\nbody\n:::\n\n[o](#outer)\n', '> {#outer}\n> ::: >\n> body\n> :::\n\n[o](#outer)\n']) {
+    const index = new WorkspaceIndex()
+    index.update('file:///a.crv', source, 1)
+    assert.deepEqual(index.diagnostics('file:///a.crv'), [], source)
+  }
+})
+
+test('a fence-like run in an indented paragraph is no opener', () => {
+  const index = new WorkspaceIndex()
+  index.update('file:///a.crv', '{#real}\n  :::> {#real}\n', 1)
+  assert.deepEqual(index.definitions('heading', 'real').map((definition) => definition.range.start), [{ line: 0, character: 2 }])
+})
+
 test('reports workspace-wide dead references and duplicate declarations', () => {
   const index = new WorkspaceIndex()
   index.update('file:///a.crv', '{#same}\n# A\n', 1)

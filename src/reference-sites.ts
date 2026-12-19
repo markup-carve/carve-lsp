@@ -1,8 +1,9 @@
 import { type Position, type Range } from 'vscode-languageserver-types'
 import { parse, type Document } from './engine.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
-import { astOffsetToIndex } from './position.js'
+import { astColumnToCharacter, astOffsetToIndex } from './position.js'
 import { headingId, ownStartLine } from './tree.js'
+import { attributeTokens, lastId, openerAttributesStart, openerFence, type AttributeToken } from './attribute-tokens.js'
 
 export type SiteKind = 'heading' | 'caption' | 'footnote' | 'linkref' | 'snippet'
 
@@ -91,18 +92,24 @@ export function referenceModel(source: string): ReferenceModel {
   })
 
   const sites = model.sites
-  walkNodes(doc, (node, ancestors) => {
+  const visit = (node: AstNode, ancestors: readonly AstNode[]): boolean | void => {
     const at = span(node)
+    const attrId = (node.attrs as { id?: string } | undefined)?.id
+    // Among verbatim blocks only a code block renders its id (a fragment target, or a numbered listing).
+    if (at && attrId && node.type !== 'heading' && (!VERBATIM.has(node.type!) || node.type === 'code_block') &&
+      !ancestors.some((ancestor) => INLINE_HOSTS.has(ancestor.type!))) {
+      const authored = blockIdRange(lines, node, attrId, positionAt(at.start))
+      if (authored) sites.push({ kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored })
+    }
     if (VERBATIM.has(node.type!)) {
-      if (at) model.verbatim.push(at)
+      // A listing's caption is markup: only the code above it is verbatim.
+      const caption = node.type === 'code_block' ? node.caption as AstNode | undefined : undefined
+      const captionAt = caption ? span(caption) : null
+      if (at) model.verbatim.push(captionAt ? { start: at.start, end: captionAt.start } : at)
+      if (caption) walkNodes(caption, visit)
       return false
     }
     if (!at) return
-    const attrId = (node.attrs as { id?: string } | undefined)?.id
-    if (attrId && node.type !== 'heading' && !ancestors.some((ancestor) => INLINE_HOSTS.has(ancestor.type!))) {
-      const authored = authoredId(lines, node.pos ? ownStartLine(node.pos, lines) : positionAt(at.start).line, attrId)
-      if (authored) sites.push({ kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored })
-    }
     switch (node.type) {
       case 'heading': {
         const id = headingId(node as { attrs?: { id?: string }; generatedId?: string })
@@ -112,7 +119,7 @@ export function referenceModel(source: string): ReferenceModel {
         const lineIndex = node.pos ? ownStartLine(node.pos, lines) : positionAt(at.start).line
         const lineText = lines[lineIndex] ?? ''
         const prefix = lineText.slice(0, positionAt(at.start).character)
-        const authored = authoredId(lines, lineIndex, id)
+        const authored = authoredId(lines, firstLine(node, lineIndex), lineIndex, id)
         const textStart = first ? index(first.pos!.startOffset!) : at.end
         sites.push({
           kind: 'heading', key: id, declaration: true, node, prefix,
@@ -199,7 +206,8 @@ export function referenceModel(source: string): ReferenceModel {
         return
       }
     }
-  })
+  }
+  walkNodes(doc, visit)
 
   for (const node of doc.children) {
     if (node.type !== 'footnote' || node.pos === undefined) continue
@@ -242,22 +250,66 @@ function size(range: Range): number {
 
 const INLINE_HOSTS = new Set(['paragraph', 'heading', 'table_cell', 'definition_term', 'line_block'])
 
+// Where a block's authored id is written: its opener or an attribute line of its span.
+function blockIdRange(lines: string[], node: AstNode, id: string, start: Position): Range | null {
+  const blockLine = node.pos ? ownStartLine(node.pos, lines) : start.line
+  // A paragraph or quote has no opener of its own, whatever its first line looks like.
+  const column = node.type === 'paragraph' || node.type === 'block_quote' ? undefined
+    : node.pos?.startColumn ? astColumnToCharacter(lines[blockLine] ?? '', node.pos.startColumn) : start.character
+  // Inside a quote's span, an attribute line behind its own `>` belongs to the quote's first child.
+  // A fenced quote (`::: >`) has no marker of its own, so nothing above it is nested.
+  const fenced = /^[\uFEFF \t>]*:{3,}[ \t]*>/.test(lines[blockLine] ?? '')
+  const ownDepth = node.type === 'block_quote' && !fenced ? quoteDepth(lines[blockLine] ?? '') : 0
+  const nested = (text: string) => ownDepth > 0 && quoteDepth(text) >= ownDepth
+  return authoredId(lines, firstLine(node, blockLine), blockLine, id, column, nested)
+}
+
+// The first line of the block's span, its attribute lines included (C2-A-148).
+function firstLine(node: AstNode, blockLine: number): number {
+  return node.pos?.startLine ? Math.min(blockLine, node.pos.startLine - 1) : blockLine
+}
+
 /**
- * The `#id` an author wrote for a block, on the attribute lines directly above
- * it. Null when the id is the parser's own.
+ * The id an author wrote for a block, on its opener or on the attribute lines
+ * of its span above it. Null when the id is the parser's own.
  */
-function authoredId(lines: string[], blockLine: number, id: string): Range | null {
-  const token = new RegExp(`[{\\s]#(${escapeRegExp(id)})(?=[\\s}])`)
-  for (let line = blockLine - 1; line >= 0; line -= 1) {
+function authoredId(
+  lines: string[], spanStart: number, blockLine: number, id: string, column?: number, nested: (text: string) => boolean = () => false,
+): Range | null {
+  // A fence or div opener's trailing attribute block overrides the lines above it.
+  const from = column === undefined ? -1 : openerAttributesStart(lines[blockLine] ?? '', column)
+  const own = from === -1 ? undefined : lastId(attributeTokens(lines[blockLine]!, from))
+  // The parser decides whether the opener's run is valid; a run it rejects leaves the id to the lines above.
+  if (own && openerId(lines[blockLine]!, column!) === own.value) return own.value === id ? idRange(blockLine, own) : null
+  for (let line = blockLine - 1; line >= spanStart; line -= 1) {
     const text = lines[line]!
-    if (!/\{[^{}]*\}\s*$/.test(text)) return null
-    const match = token.exec(text)
-    if (match) {
-      const start = match.index + match[0].indexOf('#') + 1
-      return { start: { line, character: start }, end: { line, character: start + id.length } }
-    }
+    if (COMMENT_LINE.test(text) || nested(text)) continue
+    // Quoted values may hold braces, so only the line's end and an opening brace are checked.
+    if (!/\}[ \t]*$/.test(text) || !text.includes('{')) return null
+    const found = lastId(attributeTokens(text))
+    // Another id may belong to a nested block's attribute line (a quote's first child), so keep looking.
+    if (found?.value === id) return idRange(line, found)
   }
   return null
+}
+
+// The id the parser reads from an opener line alone, closed right below it.
+function openerId(line: string, column: number): string | undefined {
+  const opener = openerFence(line, column)
+  if (!opener) return undefined
+  const [block] = parse(`${line.slice(opener.start)}\n${opener.fence}\n`).children as AstNode[]
+  return (block?.attrs as { id?: string } | undefined)?.id
+}
+
+// The number of quote marks in a line's container prefix.
+function quoteDepth(text: string): number {
+  return (/^[\uFEFF \t>]*/.exec(text)?.[0].match(/>/g) ?? []).length
+}
+
+const COMMENT_LINE = /^\s*(?:>\s*)*%%/
+
+function idRange(line: number, token: AttributeToken): Range {
+  return { start: { line, character: token.valueStart }, end: { line, character: token.valueEnd } }
 }
 
 function inlineText(nodes: AstNode[]): string {
@@ -267,8 +319,4 @@ function inlineText(nodes: AstNode[]): string {
     if (Array.isArray(node.children)) return inlineText(node.children as AstNode[])
     return ''
   }).join('').trim()
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }

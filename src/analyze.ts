@@ -39,6 +39,7 @@ import {
 } from './includes.js'
 import type { IncludeParseCache } from './include-cache.js'
 import { tableDiagnostics } from './table-diagnostics.js'
+import { LintControls } from './lint-controls.js'
 import { colonFenceStructure } from './colon-fences.js'
 import { astOffsetToIndex, codepointOffsetToIndex, sourceLines, type AppliedByteEdit } from './position.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
@@ -129,7 +130,9 @@ export function analyzeCarve(source: string, options: AnalyzeOptions = {}): Anal
     ? safeParse(source, v2IncludeConfig(options.includes ?? {})!)
     : undefined
   report.engineFindings(lintDiagnostics, includes, included)
-  const tree = doc && prepared ? collectAnalysisTree(source, doc, prepared) : undefined
+  const tree = doc && prepared
+    ? collectAnalysisTree(source, doc, prepared, ruleOptedIn(options.lint?.severities, 'table-column-arity'))
+    : undefined
   report.structure(tree, doc, prepared)
   report.includeWarnings(includes)
 
@@ -196,7 +199,13 @@ class AnalysisDiagnostics {
   }
 
   structure(tree: AnalysisTreeFacts | undefined, doc: Document | null, prepared?: PreparedLint): void {
-    this.diagnostics.push(...(tree?.tables ?? tableDiagnostics(this.source, doc ?? undefined)))
+    // The surplus arity check reports under the engine's `table-column-arity`, which 0.2.3 lint keeps off until opted in.
+    if (ruleOptedIn(this.options.lint?.severities, 'table-column-arity')) {
+      const tables = tree?.tables ?? tableDiagnostics(this.source, doc ?? undefined)
+      // The author's lint control comments cover this rule as they cover the engine's.
+      const controls = doc ? new LintControls(doc.children, sourceLines(this.source)) : undefined
+      this.diagnostics.push(...tables.filter((item) => !controls?.suppressed('table-column-arity', item.range.start.line)))
+    }
     // The AST loses the source intent of a near closer, so this pass supplements lint.
     for (const fence of (tree?.fences ?? colonFenceStructure(this.source, prepared)).diagnostics) {
       const duplicate = this.diagnostics.some((entry) => entry.code === fence.code &&
@@ -657,6 +666,22 @@ function lintRules(severities: NonNullable<AnalyzeOptions['lint']>['severities']
   const known = entries.filter(([id]) => isLintRule(id))
   if (known.length === 0) return undefined
   return Object.fromEntries(known.map(([id, severity]) => [id, severity === 'off' ? 'off' : 'on']))
+}
+
+/** What `fix` needs of the lint settings to rewrite exactly the findings lint reports (C2-T-049). */
+export function fixOptions(settings: AnalyzeOptions['lint']): Omit<LintOptions, 'includes'> {
+  const rules = lintRules(settings?.severities)
+  return {
+    ...(settings?.platforms?.length ? { platforms: settings.platforms } : {}),
+    ...(settings?.extensions?.includes('semantic-span') ? { extensions: semanticSpan().extensions } : {}),
+    ...(rules ? { rules: rules as LintOptions['rules'] } : {}),
+    ...(settings?.upgrade === true ? { upgrade: true } : {}),
+  }
+}
+
+function ruleOptedIn(severities: NonNullable<AnalyzeOptions['lint']>['severities'], id: string): boolean {
+  const severity = severities?.[id]
+  return severity !== undefined && severity !== 'off'
 }
 
 // An engine without the `upgrade` option predates C2-W-156 and runs the migration rules unasked.

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { render, lint, parse } from './engine.js'
+import { render, lint, parse, type LintOptions } from './engine.js'
 import { analyzeCarve } from './analyze.js'
 import { captionTargetById, captionTargets, panelLetter } from './captions.js'
 import { completionAt } from './completion.js'
@@ -306,18 +306,24 @@ const LINT_CASES: Array<[string, string]> = [
   ['figure-group-single-panel', '::: figure\n![a](a.png)\n^ (a) A\n:::\n^ Figure #: g\n'],
 ]
 
+// Style rules 0.2.3 lint keeps off until a configured severity opts in.
+const OPT_IN = new Set(['figure-group-single-panel'])
+
 for (const [code, source] of LINT_CASES) {
   test(`${code} reaches the server's diagnostics`, () => {
+    const optIn = OPT_IN.has(code)
     assert.ok(
-      lint(source).some((entry) => entry.code === code),
+      lint(source, optIn ? { rules: { [code]: 'on' } as LintOptions['rules'] } : undefined).some((entry) => entry.code === code),
       `the pinned engine no longer emits ${code}`,
     )
+    const options = optIn ? { lint: { severities: { [code]: 'warning' as const } } } : undefined
     assert.ok(
-      analyzeCarve(source).diagnostics.some((diagnostic) => diagnostic.code === code),
+      analyzeCarve(source, options).diagnostics.some((diagnostic) => diagnostic.code === code),
       `${code} did not reach the server: ${JSON.stringify(
-        analyzeCarve(source).diagnostics.map((d) => d.code),
+        analyzeCarve(source, options).diagnostics.map((d) => d.code),
       )}`,
     )
+    if (optIn) assert.ok(!analyzeCarve(source).diagnostics.some((diagnostic) => diagnostic.code === code), `${code} is on by default`)
   })
 }
 

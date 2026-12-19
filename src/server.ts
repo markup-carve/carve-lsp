@@ -42,7 +42,7 @@ import {
 } from 'vscode-languageserver/node.js'
 import { TextDocument, type TextDocumentContentChangeEvent } from 'vscode-languageserver-textdocument'
 import { encodeTree, format, parse } from './engine.js'
-import type { Analysis } from './analyze.js'
+import { fixOptions, type Analysis } from './analyze.js'
 import { includesPossible, jobIncludeOptions, newAnalysisCaches, type IncludeGate, type OpenDocument } from './analysis-job.js'
 import { AnalysisRunner, SupersededError } from './analysis-runner.js'
 import { previewHtml, previewMarkdown } from './preview.js'
@@ -617,7 +617,9 @@ connection.onRequest(CodeActionRequest.type, async (params) => {
   return document
     ? [
         ...(upgrade ? [upgrade] : []),
-        ...migrationCodeActions(params.textDocument.uri, document.getText(), params.context.diagnostics),
+        ...migrationCodeActions(params.textDocument.uri, document.getText(), params.context.diagnostics, fixOptions({
+          platforms: carveSettings.platforms, extensions: carveSettings.extensions, upgrade: carveSettings.lintUpgrade, severities: carveSettings.severities,
+        })),
         ...lintCodeActions(params.textDocument.uri, document.getText(), params.context.diagnostics),
         ...(!params.context.only || params.context.only.some(kind => CodeActionKind.RefactorRewrite === kind || CodeActionKind.RefactorRewrite.startsWith(kind + '.'))
           ? [alignTableCodeAction(params.textDocument.uri, document.getText(), params.range.start.line),

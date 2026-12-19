@@ -200,3 +200,10 @@ test('returns null on empty line', () => {
   const locs = referencesAt(URI, 'line one\n\nline three', { line: 1, character: 0 }, noDecl)
   assert.equal(locs, null)
 })
+
+test('the line above a figure whose id sits on its opener declares nothing', () => {
+  // Engine 0.2.3 reads `{#g}` on the opener, so the paragraph above is no attribute line.
+  const source = 'Hello world.\n::: figure {#g}\n![a](a.png)\n:::\n^ Figure #: g\n\nSee </#g>.\n'
+  assert.equal(referencesAt(URI, source, { line: 0, character: 2 }, withDecl), null)
+  assert.equal(referencesAt(URI, source, { line: 1, character: 2 }, withDecl)?.length, 2)
+})
