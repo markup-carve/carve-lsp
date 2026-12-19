@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - References and rename follow the parser in three more shapes: a quote whose first child is a nested quote with its own attribute line, an id on a numbered listing used in the same document, and a fence-like run inside a quoted title (#718, #720, #721).
 - Cross-references follow the engine's targets: a captioned panel of any block type in a numbered group is a target for completion, hover and go to definition, and ids resolve in the main body before footnotes (#723, #725).
 - Cross-references through includes and snippets follow the rendered output: find references, footnote numbers reached only through a snippet, and footnote lookup along an include chain (#726, #729).
+- With includes merged, definition, references, hover and collapsed references all resolve through the merged document, as the render does, instead of jumping to a standalone heading the render never produces (#731, #733).
 - The server's own `table-column-arity` check (a positional `aligns`, `valigns` or `widths` list with more entries than the table has columns) no longer raises an Error on every document. With carve-js 0.2.3 the eight style rules are opt-in, and this check now runs only when `severities` turns `table-column-arity` on. It also follows lint control comments (#717).
 - Fix All passes the lint settings to the engine, so it rewrites a style rule such as `plus-attach` only when the settings turn that rule on, and it respects enabled extensions (#717).
 
