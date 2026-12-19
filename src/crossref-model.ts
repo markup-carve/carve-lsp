@@ -93,8 +93,9 @@ export class CrossrefModel {
     const doc = this.targets
     const heading = this.headingIds().get(id)
     if (heading?.pos) return { kind: 'heading', node: heading, pos: heading.pos }
+    // A crossref links only a numbered host (carve-js `numberedXrefAnchors`); an unnumbered one stays literal text.
     const caption = xref ? crossrefTargetById(doc, id) : captionTargetById(doc, id)
-    if (caption?.pos) return { kind: 'caption', node: caption, pos: caption.pos }
+    if (caption?.pos && !(xref && caption.text === null)) return { kind: 'caption', node: caption, pos: caption.pos }
     const block = xref ? undefined : this.blockIds().get(id)
     return block?.pos ? { kind: 'block', node: block, pos: block.pos as SourcePosition } : null
   }
@@ -190,11 +191,12 @@ export class CrossrefModel {
 
 export const VERBATIM = new Set(['code_block', 'raw_block', 'comment', 'code', 'raw_inline', 'math', 'frontmatter', 'autolink'])
 const INLINE_HOSTS = new Set(['paragraph', 'heading', 'table_cell', 'definition_term', 'line_block'])
+// Directives and definitions render no element, so their attributes anchor nothing.
+const RENDERS_NOTHING = new Set(['include', 'link_reference_definition', 'abbreviation_def', 'citation_definition', 'snippet_definition'])
 
 /** Whether a node with an id renders it as a block anchor: among verbatim blocks only a code block does. */
 export function declaresBlockId(node: AstNode, ancestors: readonly AstNode[]): boolean {
-  // An include directive's attributes render nothing.
-  return node.type !== 'heading' && node.type !== 'include' && (!VERBATIM.has(node.type!) || node.type === 'code_block') &&
+  return node.type !== 'heading' && !RENDERS_NOTHING.has(node.type!) && (!VERBATIM.has(node.type!) || node.type === 'code_block') &&
     !ancestors.some((ancestor) => INLINE_HOSTS.has(ancestor.type!))
 }
 

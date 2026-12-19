@@ -205,3 +205,42 @@ test('an included crossref the render leaves literal is no usage', () => {
   assert.deepEqual(spots(referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, { line: 2, character: 2 }, { includeDeclaration: false }, includes)),
     [[ROOT, usage.line, usage.character]])
 })
+
+test('a crossref authored in an included snippet is a usage where it expands', () => {
+  const includes = includesOf({ '/book/child.crv': '{$msg}: See </#A>.\n' })
+  const source = '{{ child.crv }}\n\n# A\n\nUse {{ $msg }}.\n'
+  assert.match(rendered(source, includes), /Use See <a href="#A">A<\/a>\./)
+  assert.deepEqual(spots(referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, { line: 2, character: 2 }, { includeDeclaration: false }, includes)),
+    [[childUri('child.crv'), 0, 12]])
+})
+
+test('an unbound full reference the render links to a heading is a usage, in the root and in an include', () => {
+  const includes = includesOf({ '/book/child.crv': 'See [text][A].\n' })
+  const source = '{{ child.crv }}\n\n# A\n\nAlso [x][A].\n'
+  const html = rendered(source, includes)
+  assert.match(html, /See <a href="#A">text<\/a>\./)
+  assert.match(html, /Also <a href="#A">x<\/a>\./)
+  const usage = on(source, '[x][A]', 0)
+  assert.deepEqual(spots(referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, { line: 2, character: 2 }, { includeDeclaration: false }, includes)),
+    [[ROOT, usage.line, usage.character], [childUri('child.crv'), 0, 4]])
+  assert.equal(definitionAt(ROOT, source, on(source, '[x][A]'), includes)?.range.start.line, 2)
+})
+
+test('attributes on a link reference definition anchor nothing', () => {
+  const includes = includesOf({ '/book/child.crv': '{#p}\n[foo]: https://example.com\n' })
+  const source = '{{ child.crv }}\n\nSee [Go](#p).\n'
+  assert.doesNotMatch(rendered(source, includes), /id="p"/)
+  assert.equal(definitionRequest(indexOf({ [ROOT]: source }), ROOT, source, on(source, '[Go](#p)', 6), includes), null)
+})
+
+test('a crossref to an unnumbered host is literal text and resolves nowhere', () => {
+  const includes = includesOf({ '/book/child.crv': '{#tab}\n| t |\n' })
+  const source = '{{ child.crv }}\n\nSee </#tab> and [Go](#tab).\n'
+  assert.match(rendered(source, includes), /See &lt;\/#tab&gt; and <a href="#tab">Go<\/a>\./)
+  const index = indexOf({ [ROOT]: source })
+  assert.equal(definitionRequest(index, ROOT, source, on(source, '</#tab>', 4), includes), null)
+  assert.deepEqual(referencesRequest(index, ROOT, source, on(source, '</#tab>', 4), { includeDeclaration: true }, includes), [])
+  assert.equal(definitionRequest(index, ROOT, source, on(source, '[Go](#tab)', 6), includes)?.uri, childUri('child.crv'))
+  const plain = '{#tab}\n| t |\n\nSee </#tab> and [Go](#tab).\n'
+  assert.equal(definitionAt('file:///d.crv', plain, on(plain, '</#tab>', 4)), null)
+})

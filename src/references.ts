@@ -296,7 +296,7 @@ function collectRefs(
     if (site.implicit && declaration.kind !== 'heading') continue
     locs.push({ uri, range: site.range })
   }
-  if (model.crossref?.merged) locs.push(...includedUsages(model.crossref, id, declaration, reachesHere))
+  if (model.crossref?.merged) for (const usage of includedUsages(model.crossref, id, declaration, reachesHere)) locs.push(usage)
 
   return dedup(locs)
 }
@@ -307,9 +307,11 @@ function includedUsages(crossref: CrossrefModel, id: string, declaration: Declar
   const labels = labelsByFile(crossref.targets)
   walkNodes(crossref.targets, (node, ancestors) => {
     const pos = node.pos as SourcePosition | undefined
-    if (pos === undefined || fileOf(node) === undefined || !usesId(crossref, node, id, declaration)) return
-    if (!reachesHere(node.type === 'xref')) return
-    if (node.namespace === 'link' && (node.refForm !== 'collapsed' || bound(labels, node, ancestors))) return
+    if (pos === undefined || fileOf(node) === undefined) return
+    // A snippet body is resolved where it expands, and an expanded copy has no position: its authored id decides, as in the root.
+    const authored = ancestors.some((ancestor) => ancestor.type === 'snippet_definition')
+    if (!usesId(crossref, node, id, declaration, authored) || !reachesHere(node.type === 'xref')) return
+    if (node.namespace === 'link' && bound(labels, node, ancestors)) return
     const at = crossref.span(pos)
     if (at) locs.push(at)
   })
@@ -317,11 +319,12 @@ function includedUsages(crossref: CrossrefModel, id: string, declaration: Declar
 }
 
 /** A crossref counts when the render links it to this id; a link when its resolved href names it. */
-function usesId(crossref: CrossrefModel, node: AstNode, id: string, declaration: Declaration): boolean {
+function usesId(crossref: CrossrefModel, node: AstNode, id: string, declaration: Declaration, authored: boolean): boolean {
   if (node.type !== 'xref' && node.type !== 'link' && node.type !== 'image') return false
   if (node.type === 'xref' && node.namespace !== 'heading') return false
-  if (resolvedNode(crossref.targets, node).href !== `#${id}`) return false
-  // A collapsed reference reaches a heading only (PART 9R R1).
+  const href = authored ? (node.type === 'xref' ? `#${String(node.key)}` : node.href) : resolvedNode(crossref.targets, node).href
+  if (href !== `#${id}`) return false
+  // An unbound reference-style link reaches a heading only (PART 9R R1).
   return node.namespace !== 'link' || declaration.kind === 'heading'
 }
 
