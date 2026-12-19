@@ -53,6 +53,10 @@ const NUMBER = /^([+-]?)(\d*)(?:\.(\d*))?$/
 const MARK_KEY: Record<Alignment, string> = { left: '<', center: '~', right: '>' }
 /** Building every edit formats the table once per action; clients that resolve lazily have no such bound. */
 const MAX_EAGER_CELLS = 400
+/** The aligned table pads every cell to its column's widest one; this bounds that size, in characters. */
+const MAX_EAGER_SIZE = 16_000
+/** Nodes whose shown text depends on the rest of the document; a column holding one is not sorted. */
+const UNKNOWN_TEXT = new Set(['xref', 'snippet_use', 'symbol'])
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
 /** `|=` is the header mark where a space, a tab, `{`, an alignment mark or the cell end follows it (C2-B-171). */
@@ -205,8 +209,8 @@ function matches(actual: Shape, expected: Expected): boolean {
 const asExpected = (shape: Shape): Expected => ({ rows: shape.rows.map(row => ({ group: row.group, cells: [...row.cells] })), aligns: shape.aligns })
 
 /** The text each cell of the resolved table shows, comments left out: the sort key. */
-function cellTexts(table: AstNode, rows: number, width: number): string[][] | null {
-  const texts: string[][] = []
+function cellTexts(table: AstNode, rows: number, width: number): (string | null)[][] | null {
+  const texts: (string | null)[][] = []
   for (const group of (table.children ?? []) as AstNode[]) {
     for (const row of (group.children ?? []) as AstNode[]) {
       if (row.type === 'table_row') texts.push(((row.children ?? []) as AstNode[]).map(shownText))
@@ -215,8 +219,15 @@ function cellTexts(table: AstNode, rows: number, width: number): string[][] | nu
   return texts.length === rows && texts.every(row => row.length === width) ? texts : null
 }
 
-function shownText(cell: AstNode): string {
-  return citationPlainText(cell as unknown as CitationTextNode).trim()
+function shownText(cell: AstNode): string | null {
+  let known = true
+  walkNodes(cell, node => { if (UNKNOWN_TEXT.has(node.type ?? '')) known = false })
+  return known ? citationPlainText(cell as unknown as CitationTextNode).trim() : null
+}
+
+function alignedSize(rows: readonly RawRow[]): number {
+  const widths = rows[0]!.cells.map((_, column) => Math.max(...rows.map(row => row.cells[column]!.length)))
+  return rows.length * widths.reduce((total, width) => total + width + 1, 1)
 }
 
 /** Numbers compare by value and before text; text compares with the locale's collation. */
@@ -448,6 +459,7 @@ class TableEditor {
     const texts = cellTexts(this.table.node, rows.length, rows[0]!.cells.length)
     if (!texts) return []
     const keys = texts.map(cells => cells[this.column]!)
+    if (keys.slice(headCount).some(key => key === null)) return []
     const edits: Edit[] = []
     for (const [direction, label] of [[1, 'ascending'], [-1, 'descending']] as const) {
       const indexes = rows.map((_, index) => index)
@@ -491,7 +503,9 @@ function editorAt(uri: string, source: string, position: { line: number; charact
 export function tableEditingCodeActions(uri: string, source: string, position: { line: number; character: number }, lazy = false): CodeAction[] {
   try {
     const editor = editorAt(uri, source, position)
-    if (!editor || !lazy && editor.table.rows.length * editor.table.rows[0]!.cells.length > MAX_EAGER_CELLS) return []
+    if (!editor) return []
+    const { rows } = editor.table
+    if (!lazy && (rows.length * rows[0]!.cells.length > MAX_EAGER_CELLS || alignedSize(rows) > MAX_EAGER_SIZE)) return []
     const edits = editor.edits()
     if (!lazy) return edits.map(edit => editor.action(edit)).filter(action => action !== null)
     const { fingerprint } = editor.table

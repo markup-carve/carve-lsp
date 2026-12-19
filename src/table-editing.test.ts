@@ -231,3 +231,11 @@ test('sorts by shown text, ignores footnote numbering, unrelated attributes and 
     assert.ok(tableEditingCodeActions(uri, `${line}\n|= a |\n| b |\n`, { line: 1, character: 2 }).length > 0, line)
   assert.equal(tableEditingCodeActions(uri, 'para\r| X | Q |\n| a | b |\n', { line: 1, character: 2 }).length, 0)
 })
+
+test('skips sorting by cross-references and eager edits of tables that align large', () => {
+  const xref = '# Zebra\n\n|= r |\n| </#Zebra> |\n| Apple |\n'
+  assert.ok(![...actions(xref, 3, 2).keys()].some(title => title.startsWith('Sort')))
+  const wide = '|= a |\n| ' + 'x'.repeat(10_000) + ' |\n' + Array.from({ length: 20 }, () => '| y |').join('\n') + '\n'
+  assert.equal(tableEditingCodeActions(uri, wide, { line: 1, character: 2 }).length, 0)
+  assert.ok(tableEditingCodeActions(uri, wide, { line: 1, character: 2 }, true).length > 0)
+})
