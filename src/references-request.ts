@@ -1,11 +1,13 @@
 import { type Location, type Position, type ReferenceContext } from 'vscode-languageserver-types'
-import { referencesAt, usageReferencesAt } from './references.js'
+import { documentReferences, referencesAt } from './references.js'
+import { collapsedReferenceAt, referenceModel } from './reference-sites.js'
 import { type WorkspaceIndex } from './workspace-index.js'
 import { type IncludeOptions } from './includes.js'
 
 /**
  * `textDocument/references`: the workspace index groups an id across files, and inside the open document that
  * document's own resolution decides, since a crossref and a fragment link spelling one id can reach different hosts.
+ * With includes merged, the merged document decides across files too.
  */
 export function referencesRequest(
   index: WorkspaceIndex,
@@ -17,13 +19,24 @@ export function referencesRequest(
 ): Location[] | null {
   const token = index.tokenAt(uri, position)
   if (!token) return referencesAt(uri, source, position, context, includes)
-  const workspace = index.references(token.kind, token.key, context.includeDeclaration, uri)
-  if (token.kind !== 'heading' && token.kind !== 'caption') return workspace
+  const crossrefToken = token.kind === 'heading' || token.kind === 'caption'
+  // The standalone index reads a collapsed reference only a merge resolves as a link reference.
+  const collapsed = token.kind === 'linkref' && includes?.resolver !== undefined &&
+    collapsedReferenceAt(referenceModel(source), position)
+  if (!crossrefToken && !collapsed) return index.references(token.kind, token.key, context.includeDeclaration, uri)
   // A usage is looked up as a usage, so a heading line around it does not take over. A usage that resolves in this
-  // document always reaches itself; none reaching it means the id is declared elsewhere.
-  const local = token.declaration
-    ? referencesAt(uri, source, position, context, includes)
-    : usageReferencesAt(uri, source, position, context, includes)
-  if (local === null || (!token.declaration && local.length === 0)) return workspace
-  return [...local, ...workspace.filter((location) => location.uri !== uri)]
+  // document always reaches itself; none reaching it means the id is declared elsewhere - unless a merge ran, whose
+  // answer, a miss or a declaration another host shadows included, is the render's: no file is matched by spelling.
+  const local = documentReferences(uri, source, position, context, includes, !token.declaration)
+  if (local.merged && (crossrefToken || local.usage !== undefined)) return local.locations ?? []
+  if (!crossrefToken) return index.references(token.kind, token.key, context.includeDeclaration, uri)
+  // A usage inside a heading groups other files by its own id, not by the heading the index found around it.
+  const inner = token.declaration && local.usage !== undefined
+  const workspace = inner
+    ? index.references('heading', local.usage!, context.includeDeclaration, uri)
+    : index.references(token.kind, token.key, context.includeDeclaration, uri)
+  const declaration = token.declaration && !inner
+  if (local.locations === null || (!declaration && local.locations.length === 0)) return workspace
+  return [...local.locations, ...workspace.filter((location) => location.uri !== uri)]
 }
+

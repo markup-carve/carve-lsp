@@ -17,6 +17,11 @@ export function crossrefScopeNodes(doc: Document): readonly AstNode[] {
   return scopeOf(doc).nodes
 }
 
+/** Whether the render places any footnote: a note reached from rendered content. */
+export function rendersNotes(doc: Document): boolean {
+  return scopeOf(doc).notes
+}
+
 /** Whether the engine anchors anything on this node at all: an unreferenced footnote does not render. */
 export function inCrossrefScope(doc: Document, node: unknown): boolean {
   const scope = scopeOf(doc)
@@ -34,9 +39,18 @@ export function resolvedNode<T>(doc: Document, node: T): T {
   return (scopeOf(doc).resolved.get(node as AstNode) as T | undefined) ?? node
 }
 
-type Scope = { nodes: AstNode[], resolved: Map<AstNode, AstNode>, members?: Set<unknown> }
+type Scope = { nodes: AstNode[], resolved: Map<AstNode, AstNode>, notes: boolean, members?: Set<unknown> }
 
 const scopeByDoc = new WeakMap<Document, Scope>()
+const completeDocs = new WeakSet<Document>()
+
+/**
+ * Marks a merged document, which holds every file a render sees: its scope keeps only the snippet bodies the render
+ * expands. A standalone file keeps every winning body, since a file that includes it may expand one.
+ */
+export function markComplete(doc: Document): void {
+  completeDocs.add(doc)
+}
 
 function scopeOf(doc: Document): Scope {
   let scope = scopeByDoc.get(doc)
@@ -48,26 +62,28 @@ function scopeOf(doc: Document): Scope {
 }
 
 function collectScope(doc: Document): Scope {
-  const own = new ScopeWalk(doc as unknown as AstNode)
+  const complete = completeDocs.has(doc)
+  const own = new ScopeWalk(doc as unknown as AstNode, complete)
   // Snippet expansion is the one step `parse` skips and a render runs; without a use the two trees resolve alike.
-  if (!own.sawSnippetUse) return { nodes: own.nodes, resolved: new Map() }
+  if (!own.sawSnippetUse) return { nodes: own.nodes, resolved: new Map(), notes: own.notes }
   let view: AstNode
   try {
     view = renderView(doc) as unknown as AstNode
   } catch {
     // A tree the resolve stage refuses keeps the parse tree: snippet uses then count as unexpanded.
-    return { nodes: own.nodes, resolved: new Map() }
+    return { nodes: own.nodes, resolved: new Map(), notes: own.notes }
   }
   const twins = twinsOf(view, doc as unknown as AstNode)
+  const walk = new ScopeWalk(view, complete, doc as unknown as AstNode)
   const nodes: AstNode[] = []
   const resolved = new Map<AstNode, AstNode>()
-  for (const copy of new ScopeWalk(view).nodes) {
+  for (const copy of walk.nodes) {
     const twin = twins.get(copy)
     if (twin === undefined || resolved.has(twin)) continue
     resolved.set(twin, copy)
     nodes.push(twin)
   }
-  return { nodes, resolved }
+  return { nodes, resolved, notes: walk.notes }
 }
 
 /**
@@ -152,7 +168,16 @@ class NoteScope {
   }
 }
 
-type Item = { value: unknown, scope: NoteScope }
+function usesSnippetOutsideCaption(doc: AstNode): boolean {
+  let found = false
+  forEachNode(doc, (node) => {
+    if (found || node.type === 'caption') return false
+    if (node.type === 'snippet_use' || (node.origin as { kind?: unknown } | undefined)?.kind === 'snippet') found = true
+  })
+  return found
+}
+
+type Item = { value: unknown, scope: NoteScope, caption?: boolean }
 
 // Leaves of the snippet registry walk (carve-js `HOLDS_NO_INCLUDE`).
 const HOLDS_NO_DEFINITION = new Set([
@@ -165,6 +190,8 @@ class ScopeWalk {
   readonly nodes: AstNode[] = []
   private readonly seen = new Set<AstNode>()
   private readonly pending: Array<{ note: AstNode, scope: NoteScope }> = []
+  // Whether a note was reached before the fallbacks that keep notes in scope without rendering them.
+  notes = false
   private readonly root: NoteScope
   private readonly fileScopes = new Map<AstNode, NoteScope>()
   // The winning definition of each snippet name, and the file scope it was written in.
@@ -172,17 +199,29 @@ class ScopeWalk {
   private unresolvedInclude = false
   sawSnippetUse = false
   private drained = 0
+  // The snippets whose expanded copies the walk reached.
+  private readonly expanded = new Set<string>()
+  // The render keeps a snippet copy inside a caption only when the document uses a snippet outside any caption too
+  // (carve-js 6674).
+  private readonly captionSnippets: boolean
 
-  constructor(doc: AstNode) {
+  constructor(doc: AstNode, private readonly complete = false, gate: AstNode = doc) {
     this.root = new NoteScope(null, doc)
+    // The gate reads the parse tree: the resolved view turns an undefined snippet's use into plain text.
+    this.captionSnippets = usesSnippetOutsideCaption(gate)
     this.collectSnippets(doc, this.root)
     this.walkBody(doc.children, this.root)
     this.drain()
-    // An unresolved include may reference any root footnote, so with one present none is ruled out.
-    if (this.unresolvedInclude) for (const note of this.root.notes.values()) this.queue(note, this.root)
+    this.notes = this.pending.length > 0
+    // An unresolved include may reference any root footnote, so with one present none is ruled out - in a standalone
+    // file; a complete document's unresolved include renders nothing.
+    if (this.unresolvedInclude && !complete) for (const note of this.root.notes.values()) this.queue(note, this.root)
     this.drain()
-    // Another file may use a snippet defined here: what its body references stays in scope, after the local uses.
-    for (const { node, scope } of this.snippets.values()) this.walkBody(node.children ?? [], scope)
+    // Another file may use a snippet defined here: what its body references stays in scope, after the local uses. A
+    // complete document has no other file: only the bodies the render expanded count.
+    for (const [name, { node, scope }] of this.snippets) {
+      if (!complete || this.expanded.has(name)) this.walkBody(node.children ?? [], scope)
+    }
     this.drain()
   }
 
@@ -236,19 +275,21 @@ class ScopeWalk {
     for (let item = stack.pop(); item !== undefined; item = stack.pop()) {
       const { value } = item
       if (Array.isArray(value)) {
-        for (let at = value.length - 1; at >= 0; at--) stack.push({ value: value[at], scope: item.scope })
+        for (let at = value.length - 1; at >= 0; at--) stack.push({ value: value[at], scope: item.scope, caption: item.caption })
         continue
       }
       if (!value || typeof value !== 'object') continue
       const node = value as AstNode
       let inner = item.scope
+      const caption = item.caption === true || node.type === 'caption'
+      if (caption && node.origin !== undefined && !this.captionSnippets) continue
       if (typeof node.type === 'string') {
         inner = this.copyScope(node) ?? inner
         if (!this.visit(node, inner)) continue
         // A resolved include is a file scope of its own; its labels shadow the including file's.
         if (node.type === 'include' && Array.isArray(node.children)) inner = this.fileScope(node, inner)
       }
-      pushChildren(node, (child) => stack.push({ value: child, scope: inner }))
+      pushChildren(node, (child) => stack.push({ value: child, scope: inner, caption }))
     }
   }
 
@@ -256,11 +297,22 @@ class ScopeWalk {
   private copyScope(node: AstNode): NoteScope | undefined {
     const origin = node.origin as { kind?: unknown, name?: unknown } | undefined
     if (origin?.kind !== 'snippet' || typeof origin.name !== 'string') return undefined
+    this.expanded.add(origin.name)
     return this.snippets.get(origin.name)?.scope ?? this.root
   }
 
   /** Records one node; false skips its subtree. */
   private visit(node: AstNode, scope: NoteScope): boolean {
+    // In a complete document, a code include that produced no code block renders its caption as plain text; its
+    // footnote references still number their notes.
+    if (this.complete && node.type === 'include' && !Array.isArray(node.children) && (node.options as { code?: unknown } | undefined)?.code !== undefined) {
+      forEachNode(node.caption, (inner) => {
+        if (inner.type === 'inline_footnote') this.queue(inner, scope)
+        const note = inner.type === 'footnote_ref' && typeof inner.key === 'string' ? scope.lookUp(inner.key) : undefined
+        if (note) this.queue(note, this.scopeOfNote(note, scope))
+      })
+      return false
+    }
     // A definition is no content where it is written; a snippet's body counts where the engine expanded it.
     if (node.type === 'footnote' || node.type === 'snippet_definition') return false
     if (node.type === 'inline_footnote') {

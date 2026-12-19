@@ -35,7 +35,7 @@ export interface CaptionTarget {
   /** The authored id, as written. */
   id: string
   /** What the host is, for a completion label and a hover heading. */
-  kind: 'figure' | 'table' | 'composite figure' | 'panel' | 'listing'
+  kind: 'figure' | 'table' | 'composite figure' | 'panel' | 'listing' | 'quote' | 'equation'
   /**
    * The text a `</#id>` resolves to - "Figure 2", "Figure 2a", "Table 1" - or
    * null when the host drew no number. §4c: an unnumbered group's panels are
@@ -106,6 +106,14 @@ function collectTargets(doc: Document): CaptionTarget[] {
       // Only a numbered listing: an unnumbered one would shadow a numbered host that reuses its id.
       const text = captionRefText(captionInlines((numbered as typeof block).caption))
       if (text !== null) pushTarget(targets, block, 'listing', text)
+    } else if (block.type === 'block_quote') {
+      // A captioned quote renders as a figure; like a listing, only a numbered one is a crossref target here.
+      const text = captionRefText(captionInlines((numbered as { caption?: CaptionNode }).caption))
+      if (text !== null) pushTarget(targets, block, 'quote', text)
+    } else if (block.type === 'paragraph' && (block as { role?: string }).role === 'math') {
+      // A captioned display-math paragraph renders as a figure too.
+      const text = captionRefText(captionInlines((numbered as { caption?: CaptionNode }).caption))
+      if (text !== null) pushTarget(targets, block, 'equation', text)
     }
   }
   return targets
