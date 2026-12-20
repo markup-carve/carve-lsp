@@ -42,3 +42,8 @@ test('the renamed reference still binds (#767)', () => {
   assert.equal(lines.join('\n'), '[x][z]{title=][foo]{x}\n\n[z]: /u')
   assert.match(render(lines.join('\n')), /<a href="\/u" title="\]\[foo\]\{x">x<\/a>/)
 })
+
+test('an image label is found after the alt text, whatever the alt spells (#767)', () => {
+  assert.deepEqual(usageEdits('![`][foo]{`][foo]{.c}\n\n[foo]: /u'), ['0:13-0:16'])
+  assert.deepEqual(usageEdits('![x\\]][foo]{title=][foo]{x}\n\n[foo]: /u'), ['0:7-0:10'])
+})

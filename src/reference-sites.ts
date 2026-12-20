@@ -527,12 +527,24 @@ function referenceLabel(
   return null
 }
 
-// Where the parser's last text child ends; an image or an empty text starts at the text start.
+// Where the parser's link text ends: after its last child, or after the source an image's alt text reads from.
 function textEnd(text: string, node: AstNode, from: number, end: number): number {
   const children = Array.isArray(node.children) ? node.children as AstNode[] : []
   const last = children.at(-1)?.pos?.endOffset
-  const at = last === undefined ? from : astOffsetToIndex(text, last)
+  const at = last !== undefined ? astOffsetToIndex(text, last) : typeof node.alt === 'string' ? spelledEnd(text, from, node.alt) : from
   return at >= from && at < end ? at : from
+}
+
+// Where `value` ends when the source from `from` spells it, an escaping backslash aside; `from` when it does not.
+function spelledEnd(text: string, from: number, value: string): number {
+  let at = from
+  for (let index = 0; index < value.length; index += 1) {
+    const char = value[index]
+    if (text[at] !== char && text[at] === '\\') at += 1
+    if (text[at] !== char) return from
+    at += 1
+  }
+  return at
 }
 
 const MAX_RUN_CHECKS = 64

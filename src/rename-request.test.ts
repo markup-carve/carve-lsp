@@ -58,3 +58,28 @@ test('a construct inside an include-resolved reference still renames on its own 
   assert.equal(server.prepare(2, 4)?.placeholder, 'n')
   assert.equal(server.rename(2, 4)?.changes?.[ROOT]?.length, 2)
 })
+
+test('a label no heading resolves still renames when an include is present (#772)', () => {
+  const source = '{{ child.crv }}\n\nSee [go][Missing].\n'
+  const server = served(source, { '/book/child.crv': '# A\n' })
+  assert.equal(server.prepare(2, 10)?.placeholder, 'Missing')
+  assert.equal(server.rename(2, 10)?.changes?.[ROOT]?.length, 1)
+})
+
+test('a legacy citation inside an include-resolved reference still renames (#772)', () => {
+  const source = '{{ child.crv }}\n\n[go [@doe]][A]\n\n[@doe]: Entry.\n'
+  const server = served(source, { '/book/child.crv': '# A\n' })
+  assert.equal(server.rename(2, 7)?.changes?.[ROOT]?.length, 2)
+})
+
+test('rename away from a reference does not merge the includes (#772)', () => {
+  let calls = 0
+  const includes = includesOf({ '/book/child.crv': '# A\n' })
+  const counting = { ...includes, resolver: (path: string) => { calls += 1; return includes.resolver(path, {} as never) } }
+  const source = '{{ child.crv }}\n\nSee[^n] and [x][b].\n\n[^n]: note\n\n[b]: /u\n'
+  const index = new WorkspaceIndex()
+  index.update(ROOT, source, 1)
+  assert.ok(prepareRenameRequest(index, ROOT, source, { line: 2, character: 5 }, counting))
+  assert.ok(renameRequest(index, ROOT, source, { line: 2, character: 16 }, 'B', counting))
+  assert.equal(calls, 0)
+})
