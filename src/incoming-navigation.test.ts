@@ -238,3 +238,33 @@ test('graph keeps code dependencies without reading the listed files', () => {
   assert.equal(graph().edges[0]?.key, 'example.ts')
   assert.equal(reads.length, 0)
 })
+
+test('a child label resolved by its parent is excluded from citation edits and graph edges', () => {
+  const parent = '{{ child.crv }}\n\n# see:@doe\n\n[@doe]: Entry.'
+  const { index } = workspace(parent)
+  const source = '[see:@doe][]'
+  index.update(child, source, 2)
+  const id = '/book/child.crv'
+  const includesFor = (): IncludeOptions => ({
+    sourcePath: '/book/root.crv', includeRoot: '/book',
+    resolver: () => ({ ok: true, source, id, watch: id, bytes: source.length }),
+  })
+  const edges = workspaceGraph(index, { includesFor }).edges.filter(edge => edge.from === child)
+  assert.deepEqual(edges.map(edge => [edge.kind, edge.to]), [['reference', root]])
+  const edits = renameRequest(index, root, parent, { line: 4, character: 2 }, 'smith', includesFor(), includesFor)
+  assert.deepEqual(Object.keys(edits?.changes ?? {}), [root])
+})
+
+test('a heading changed by an included snippet can release a legacy citation', () => {
+  const source = '{{ child.crv }}\n\n{$s}: see:@doe\n\n# {{ $s }}\n\n[see:@doe][]\n\n[@doe]: Entry.'
+  const { index } = workspace(source)
+  const snippet = '{$s}: First'
+  index.update(child, snippet, 2)
+  const id = '/book/child.crv'
+  const includes: IncludeOptions = {
+    sourcePath: '/book/root.crv', includeRoot: '/book',
+    resolver: () => ({ ok: true, id, watch: id, source: snippet, bytes: snippet.length }),
+  }
+  const edits = renameRequest(index, root, source, { line: 8, character: 2 }, 'smith', includes)
+  assert.deepEqual(edits?.changes?.[root]?.map(edit => edit.range.start.line), [6, 8])
+})

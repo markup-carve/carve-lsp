@@ -28,6 +28,10 @@ export class MergedAnchors {
   readonly #reached = new Set<IndexedToken>()
   readonly #external = new Map<string, IndexedToken>()
   readonly #hosts = new Map<string, IndexedToken | null>()
+  readonly #implicit = new Set<IndexedToken>()
+  readonly #labels = new Map<string, IndexedToken>()
+  readonly #bound = new Set<string>()
+  readonly #lines = new Map<string, string[]>()
   readonly #usages = new Map<string, IndexedToken>()
   readonly #answers = new Map<IndexedToken, Set<IndexedToken | null>>()
   #active?: ActiveFiles
@@ -87,6 +91,22 @@ export class MergedAnchors {
     const file = this.file(uri)
     for (const [root, reads] of this.#reads) if (root !== file && reads.has(file)) return true
     return false
+  }
+
+  headingLabel(token: IndexedToken): boolean {
+    return token.kind === 'citation' && !!this.implicitUsage(token)
+  }
+
+  implicitUsage(token: IndexedToken): IndexedToken | undefined {
+    if (token.declaration || token.citeStart !== undefined) return undefined
+    if (token.kind !== 'citation' && !(token.kind === 'linkref' && token.usageStart)) return undefined
+    if (!this.#built) this.build()
+    const file = this.file(token.uri)
+    const start = token.range.start
+    const text = this.#lines.get(file)?.[start.line]
+    if (!text) return undefined
+    const label = this.#labels.get(place(file, { line: start.line, character: text.lastIndexOf('[', start.character) + 1 }))
+    return label && this.#implicit.has(label) ? label : undefined
   }
 
   reached(token: IndexedToken): boolean {
@@ -171,7 +191,12 @@ export class MergedAnchors {
 
   private add(token: IndexedToken): void {
     const uri = this.file(token.uri)
+    if (token.kind === 'linkref' && token.declaration) this.#bound.add(uri + '\0' + token.key)
     if (token.usageStart) this.#usages.set(place(uri, token.usageStart), token)
+    if (token.kind === 'linkref' && token.usageStart) {
+      this.#labels.set(place(uri, token.range.start), token)
+      if (!this.#lines.has(uri)) this.#lines.set(uri, this.index.source(token.uri)!.split(/\r\n?|\n/))
+    }
     if (token.hostLine === undefined) return
     const line = `${uri}\0${token.hostLine}`
     const key = `${line}\0${token.hostShape ?? token.kind}\0${token.key}`
@@ -225,6 +250,12 @@ export class MergedAnchors {
       const bom = start.line === 0 && this.#active!.chosen.get(child)?.source.startsWith('\uFEFF')
       const usage = this.#usages.get(place(child, bom ? { line: 0, character: start.character + 1 } : start))
       if (!usage) return
+      if (usage.kind === 'linkref') {
+        if (this.#bound.has(child + '\0' + usage.key) || !tree.rendered(node)) return
+        const destination = tree.resolvedTarget(node).href
+        if (typeof destination !== 'string' || !destination.startsWith('#')) return
+        this.#implicit.add(usage)
+      }
       this.#children.add(usage)
       if (!tree.rendered(node)) return
       const href = tree.resolvedTarget(node).href
@@ -236,7 +267,7 @@ export class MergedAnchors {
 
   private record(usage: IndexedToken, tree: CrossrefModel, uri: string, source: string, id?: string): IndexedToken | null {
     const key = id && usage.crossref ? tree.xrefId(id) ?? id : id
-    const host = key ? tree.target(key, !!usage.crossref) : null
+    const host = key ? tree.target(key, !!usage.crossref, usage.kind === 'linkref') : null
     const at = host && tree.locate(uri, host.pos, source)
     if (!at || this.#stale.has(this.file(at.uri))) return this.answer(usage, null)
     const line = `${this.file(at.uri)}\0${at.range.start.line}`

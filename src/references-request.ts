@@ -24,7 +24,16 @@ export function referencesRequest(
   // One model serves the lookup and the document's own answer.
   let model: ReferenceModel | undefined
   const built = (): ReferenceModel => model ??= referenceModel(source, includes)
+  const merged = new MergedAnchors(index, incoming?.includesFor ?? sameResolver(includes), incoming?.canonical, false, undefined, incoming?.buffer)
   const cursor = index.tokenAt(uri, position)
+  const implicit = cursor && incoming && merged.implicitUsage(cursor)
+  if (implicit) {
+    const host = merged.target(implicit)
+    if (!host) return []
+    const group = index.references(host.kind, host.key, context.includeDeclaration, host.uri, host, merged)
+    return [...group, ...index.tokens().filter(item => item.kind === 'linkref' && merged.target(item) === host)
+      .map(item => ({ uri: item.uri, range: item.range }))]
+  }
   const indexed = cursor?.kind === 'citation' && !cursor.declaration && cursor.citeStart === undefined &&
     includes?.resolver && source.includes('{{') && headingLabels(built())(cursor) ? null : cursor
   // A citation answers its own group from anywhere on it, inside a link or a heading line too (#776).
@@ -36,7 +45,7 @@ export function referencesRequest(
   const key = indexed === null || indexed.kind === 'heading' || indexed.kind === 'caption' || nests ? citationKeyAt(built(), position) : undefined
   if (key === null) return []
   if (key !== undefined || indexed?.kind === 'citation' && !nests) {
-    return citationLocations(index, key ?? indexed!.key, context.includeDeclaration, uri, built, incoming?.includesFor ?? sameResolver(includes))
+    return citationLocations(index, key ?? indexed!.key, context.includeDeclaration, uri, built, incoming?.includesFor ?? sameResolver(includes), incoming && merged)
   }
   // A usage inside a citation's text answers its own id, not the citation around it.
   const token = (nests && indexed?.kind === 'citation' ? null : indexed) ?? usageToken(index, uri, built(), position)
@@ -66,7 +75,6 @@ export function referencesRequest(
         incoming?.buffer ?? (() => undefined))
     return [...local.locations, ...including]
   }
-  const merged = new MergedAnchors(index, incoming?.includesFor ?? sameResolver(includes), incoming?.canonical, false, undefined, incoming?.buffer)
   // Unmerged, an id this document's render drops, or one an earlier host takes, has no usages here; files that include
   // it (only part of it, say) may still reach it.
   if (token.localDrop || (token.declaration && local.unanchored)) {
@@ -193,11 +201,12 @@ function sameResolver(includes: IncludeOptions | undefined): (uri: string) => In
 }
 
 function citationLocations(index: WorkspaceIndex, key: string, declarations: boolean, uri: string,
-  current: () => ReferenceModel, includesFor: IncomingOptions['includesFor']): Location[] {
+  current: () => ReferenceModel, includesFor: IncomingOptions['includesFor'], merged?: MergedAnchors): Location[] {
   const labels = new Map<string, (token: IndexedToken) => boolean>()
   const locations: Location[] = []
   for (const token of index.tokens()) {
     if (token.kind !== 'citation' || token.key !== key || (token.declaration && !declarations)) continue
+    if (merged?.headingLabel(token)) continue
     const source = index.source(token.uri)
     if (!token.declaration && token.citeStart === undefined && source?.includes('{{')) {
       if (!labels.has(token.uri)) {

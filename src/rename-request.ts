@@ -145,7 +145,9 @@ export function renameRequest(
   const fallback = renamer === 'any' && !index.tokenAt(uri, position)
   const contexts = new Map([[uri, context]])
   const editable = (token: IndexedToken): boolean => {
+    if (includesFor && token.kind === 'linkref' && token.usageStart && merged.target(token) !== undefined) return false
     if (token.kind !== 'citation') return true
+    if (merged.headingLabel(token)) return false
     if (!contexts.has(token.uri) && includesFor) {
       const file = index.source(token.uri)
       contexts.set(token.uri, file?.includes('{{') ? RenameContext.of(file, includesFor(token.uri)) : null)

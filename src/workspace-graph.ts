@@ -67,7 +67,7 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
       ? resolved.get(file) ?? usageLookups(cache, document, hasBraces ? includesFor(document.uri) : undefined)
       : new Map<string, DefinitionLookup>()
     for (const token of usages) {
-      if (excluded.has(token)) continue
+      if (excluded.has(token) || merged?.headingLabel(token)) continue
       const local = lookups.get(positionKey(token.range.start)) ?? { location: null, final: false }
       const definition = workspaceDefinition(index, document.uri, local, () => token, active, merged)
       edges.push({
@@ -77,7 +77,7 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
         key: token.crossref && local.usage ? local.usage.key : token.key,
       })
     }
-    for (const dependency of scanFileDependencies(index, document.uri, document.source, false, bases.get(file))) {
+    for (const dependency of dependencies(index, document, bases.get(file), known, indexedUri)) {
       const target = dependency.to && indexedUri(dependency.to)
       edges.push({ ...dependency, to: target && known.has(target) ? target : null })
     }
@@ -227,22 +227,38 @@ function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: Gr
   const merged = options.includesFor && index.sources().some(doc => doc.source.includes('{{'))
     ? new MergedAnchors(index, includesFor, canonical, false, options.openUris) : undefined
   const resolved = new Map<string, Map<string, DefinitionLookup>>()
-  const bases = new Map<string, string>()
+  const bases = new Map<string, Set<string>>()
   const excluded = new Set<IndexedToken>()
-  const scores = new Map<string, number>()
   merged?.collect((uri, source, model, config) => {
     const file = canonical?.(uri) ?? uri
-    const score = model?.crossref?.mergedUris().length ?? 0
-    if ((scores.get(file) ?? -1) >= score) return
-    scores.set(file, score)
-    if (config.sourcePath) bases.set(file, (config.paths ?? portableIncludePaths).toUri(config.sourcePath))
+    if (config.sourcePath) {
+      const base = (config.paths ?? portableIncludePaths).toUri(config.sourcePath)
+      bases.set(file, (bases.get(file) ?? new Set()).add(base))
+    }
     if (!model) return
     const skip = headingLabels(model)
     for (const token of index.tokens(active?.chosen.get(file)?.uri ?? uri)) {
       if (skip(token)) excluded.add(token)
-      else excluded.delete(token)
     }
-    resolved.set(file, lookupsByPosition(modelDefinitions(uri, source, model).usages))
+    const lookups = resolved.get(file) ?? new Map<string, DefinitionLookup>()
+    for (const { position, lookup } of modelDefinitions(uri, source, model).usages) {
+      const key = positionKey(position)
+      if (!lookups.get(key)?.location) lookups.set(key, lookup)
+    }
+    resolved.set(file, lookups)
   })
   return { merged, resolved, bases, excluded, includesFor }
+}
+
+function dependencies(index: WorkspaceIndex, doc: { uri: string, source: string }, bases: Set<string> | undefined,
+  known: Set<string>, indexedUri: (uri: string) => string): WorkspaceGraphEdge[] {
+  const edges = new Map<string, WorkspaceGraphEdge>()
+  for (const base of bases ?? [doc.uri]) {
+    for (const edge of scanFileDependencies(index, doc.uri, doc.source, false, base)) {
+      const key = edge.kind + '\0' + edge.key
+      const previous = edges.get(key)
+      if (!previous?.to || !known.has(indexedUri(previous.to))) edges.set(key, edge)
+    }
+  }
+  return [...edges.values()]
 }

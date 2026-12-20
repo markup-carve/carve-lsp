@@ -42,7 +42,8 @@ export class AnchorEdits {
       if (merged !== undefined) {
         if (this.merged.own(usage)) continue
         if (!changed) {
-          if (typeof after !== 'string' && after.uri === usage.uri && merged && after !== (this.#after.get(merged) ?? merged)) return false
+          if (typeof after !== 'string' && after.uri === usage.uri && (!merged || after !== (this.#after.get(merged) ?? merged)) &&
+            (!before || typeof before === 'string' || (this.#after.get(before) ?? before) !== after)) return false
           if (before && typeof before !== 'string' && before.uri === usage.uri && (this.#after.get(before) ?? before) !== after) return false
           continue
         }

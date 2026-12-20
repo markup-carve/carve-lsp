@@ -339,6 +339,7 @@ function scanTokens(uri: string, source: string, model = referenceModel(source),
     const range = site.keyRange ?? (site.generated ? site.range : null)
     if (!range || (position && !contains(range, position))) continue
     const token: IndexedToken = { kind: site.kind, key: site.key, uri, declaration: site.declaration, range }
+    if (site.kind === 'linkref' && !site.declaration && site.node?.type === 'link' && site.node.refForm !== 'shortcut') token.usageStart = site.range.start
     if (site.kind === 'heading' && !site.declaration) {
       token.usageStart = site.range.start
       if (!position && site.node && model.crossref && !model.crossref.anchored(site.node)) token.locallyHidden = true
@@ -360,14 +361,14 @@ function scanTokens(uri: string, source: string, model = referenceModel(source),
     tokens.push(token)
   }
   // A loop, not a spread: one `:cite[...]` can hold more keys than a call takes arguments.
-  for (const token of citationTokens(uri, model)) tokens.push(token)
+  for (const token of citationTokens(uri, model, !model.crossref?.merged && model.text.includes('{{'))) tokens.push(token)
   if (position) return tokens
   tokens.sort((a, b) => a.range.start.line - b.range.start.line || a.range.start.character - b.range.start.character)
   return dedupe(tokens)
 }
 
 /** The citation tokens of a document: the `:cite[...]` extension, its definition lists and the older bracketed forms. */
-export function citationTokens(uri: string, model: ReturnType<typeof referenceModel>): IndexedToken[] {
+export function citationTokens(uri: string, model: ReturnType<typeof referenceModel>, retainLabels = false): IndexedToken[] {
   const tokens: IndexedToken[] = []
   // The legacy forms all require an @. Skip their metadata and bracket walks otherwise.
   if (!model.text.includes('@')) {
@@ -399,7 +400,7 @@ export function citationTokens(uri: string, model: ReturnType<typeof referenceMo
     for (const group of legacyCitationGroups(lineText)) {
       if (citationDef && group.index === lineText.indexOf(`[@${citationDef[1]}]`)) continue
       const groupStart = lineStart + group.index
-      if (implicitLabels.has(groupStart + 1)) continue
+      if (!retainLabels && implicitLabels.has(groupStart + 1)) continue
       while (extensionSpans[spanAt] && extensionSpans[spanAt]!.end <= groupStart) spanAt += 1
       if (extensionSpans[spanAt] && extensionSpans[spanAt]!.start <= groupStart) continue
       // A key's `@`, or the `+` or `-` signing it, follows no letter or digit: `[a@b.com](#x)` and

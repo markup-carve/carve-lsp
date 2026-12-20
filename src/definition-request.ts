@@ -41,8 +41,8 @@ export function workspaceDefinition(index: WorkspaceIndex, uri: string, local: D
   // A usage is looked up by its own id, not as the heading whose line holds it, and only in other files: the open
   // document's resolution already found nothing here that it reaches. A citation or footnote written inside the link
   // text is its own token. A crossref reaches a heading or the numbered host, a fragment link the host the render gives the id first.
-  if (token?.usageStart && merged) {
-    const host = merged.target(token)
+  if (token && merged && (token.usageStart || token.kind === 'citation' && merged.headingLabel(token))) {
+    const host = merged.target(merged.implicitUsage(token) ?? token)
     if (host !== undefined) return host && { uri: host.uri, range: host.range }
   }
   const usage = local.usage
