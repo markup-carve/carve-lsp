@@ -605,7 +605,7 @@ export function citationKeyAt(model: ReferenceModel, position: Position): string
   const opener = model.text.lastIndexOf(':cite[', offset)
   const span = opener >= 0 && opener > paragraph ? citeSpanAt(model, offset) : null
   // A references entry's `::` term may sit in a container (`> :: key`).
-  if (!span && !line.includes('::') && !LEGACY_GROUP.test(line)) return undefined
+  if (!span && !line.includes('::') && !inLegacyGroup(line, position.character)) return undefined
   // A usage written inside the citation's text navigates on its own; a heading the citation makes up does not.
   if (span && siteAt(model, position, (site) => !site.declaration && within(model, site.range, span))) return undefined
   // One citation can sit in another's text: inside a `:cite[...]`, only the keys it owns answer, not a nested one's.
@@ -627,7 +627,16 @@ function within(model: ReferenceModel, range: Range, span: { start: number, end:
   return model.offsetAt(range.start) >= span.start && model.offsetAt(range.end) <= span.end
 }
 
-const LEGACY_GROUP = /\[[^[\]]*@[^[\]]*\]/
+const LEGACY_GROUP = /\[[^[\]]*@[^[\]]*\]/g
+
+// Whether the character sits in a bracketed `[...@...]` group: only there does the document's citation scan pay off.
+function inLegacyGroup(line: string, character: number): boolean {
+  for (const group of line.matchAll(LEGACY_GROUP)) {
+    if (group.index > character) return false
+    if (character < group.index + group[0].length) return true
+  }
+  return false
+}
 
 // The spans of the last document text asked about: requests repeat on one version, each with a fresh model.
 let citeSpans: { text: string, spans: Array<{ start: number, end: number }> } | undefined
