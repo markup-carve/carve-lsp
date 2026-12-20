@@ -71,3 +71,7 @@ test('a table cell label with an escaped pipe and a literal > on a continuation 
   assert.deepEqual(renamed('| [text][a\\|b] |\n\n[a|b]: /u', 2, 2, 'z'), ['0:9-0:13=z', '2:1-2:4=z'])
   assert.deepEqual(renamed('[x][foo\n> bar]\n\n[foo > bar]: /u', 3, 2, 'baz'), ['0:4-1:5=baz', '3:1-3:10=baz'])
 })
+
+test('a > after the quote markers of a continuation line is label text', () => {
+  assert.deepEqual(renamed('> [x][foo\n> > bar]\n\n[foo > bar]: /u', 3, 2, 'baz'), ['0:6-1:7=baz', '3:1-3:10=baz'])
+})

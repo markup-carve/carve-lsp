@@ -391,17 +391,17 @@ function quoteMarkers(prefix: string): number {
   return count
 }
 
-// The index of the group's closing character, past escapes and quoted values; the end when unclosed.
-function skipGroup(text: string, open: number, close: string): number {
+// The index of the group's closing character, past escapes and quoted values; `limit` when unclosed before it.
+function skipGroup(text: string, open: number, close: string, limit = text.length): number {
   let quote = ''
-  for (let at = open + 1; at < text.length; at += 1) {
+  for (let at = open + 1; at < limit; at += 1) {
     const char = text[at]
     if (char === '\\') at += 1
     else if (quote !== '') { if (char === quote) quote = '' }
     else if (close === '}' && (char === '"' || char === "'")) quote = char
     else if (char === close) return at
   }
-  return text.length
+  return limit
 }
 
 const COMMENT_LINE = /^\s*(?:>\s*)*%%/
@@ -417,7 +417,11 @@ function idRange(line: number, token: AttributeToken): Range {
 function referenceLabel(text: string, node: AstNode, start: number, end: number): { start: number; end: number } | null {
   const key = normalizeLabel(String(node.key))
   const from = start + (text[start] === '!' ? 2 : 1)
-  if (node.refForm === 'shortcut') return spells(text, from, end - 1, key)
+  // A continuation line repeats the quote markers in front of the reference; any further `>` is label text.
+  const lineStart = text.lastIndexOf('\n', start - 1) + 1
+  const depth = quoteDepth(text.slice(lineStart, start))
+  const spells = (spanStart: number, spanEnd: number) => spelledAs(text, spanStart, spanEnd, key, depth)
+  if (node.refForm === 'shortcut') return spells(from, end - 1)
   // The label closes the reference proper: at the node's end, or right before the attribute run that ends the node.
   // Walking back from the end, every `]` passed lies inside that run, so a long run of them is refused, not rescanned.
   let checks = 0
@@ -426,8 +430,8 @@ function referenceLabel(text: string, node: AstNode, start: number, end: number)
     checks += 1
     if (!attributeRunTo(text, close + 1, end)) continue
     return node.refForm === 'collapsed'
-      ? text.startsWith('][]', close - 2) ? spells(text, from, close - 2, key) : null
-      : fullLabel(text, from, close, key)
+      ? text.startsWith('][]', close - 2) ? spells(from, close - 2) : null
+      : fullLabel(text, from, close, spells)
   }
   return null
 }
@@ -435,11 +439,13 @@ function referenceLabel(text: string, node: AstNode, start: number, end: number)
 const MAX_RUN_CHECKS = 64
 
 // The `[label]` closing at `close` of `[text][label]`: a label holds no unescaped bracket.
-function fullLabel(text: string, from: number, close: number, key: string): { start: number; end: number } | null {
+function fullLabel(
+  text: string, from: number, close: number, spells: (start: number, end: number) => { start: number; end: number } | null,
+): { start: number; end: number } | null {
   for (let at = close - 1; at > from; at -= 1) {
     const char = text[at]
     if ((char !== '[' && char !== ']') || escaped(text, at)) continue
-    return char === '[' && text[at - 1] === ']' ? spells(text, at + 1, close, key) : null
+    return char === '[' && text[at - 1] === ']' ? spells(at + 1, close) : null
   }
   return null
 }
@@ -447,16 +453,17 @@ function fullLabel(text: string, from: number, close: number, key: string): { st
 // Whether `[from, end)` is empty or a run of attribute blocks.
 function attributeRunTo(text: string, from: number, end: number): boolean {
   let at = from
-  while (at < end && text[at] === '{') at = skipGroup(text, at, '}') + 1
+  while (at < end && text[at] === '{') at = skipGroup(text, at, '}', end) + 1
   return at === end
 }
 
 // The span when its text reads as `key`: as written, with a table cell's `\|` unescaped, or without the container
-// prefix of a continuation line.
-function spells(text: string, start: number, end: number, key: string): { start: number; end: number } | null {
+// prefix (`depth` quote markers and indentation) of a continuation line.
+function spelledAs(text: string, start: number, end: number, key: string, depth: number): { start: number; end: number } | null {
   if (start > end) return null
   const raw = text.slice(start, end)
-  const readings = [raw, raw.replaceAll('\\|', '|'), raw.replace(/\n[ \t>]*/g, '\n')]
+  const prefix = new RegExp(`\\n(?:[ \\t]*>){0,${depth}}[ \\t]*`, 'g')
+  const readings = [raw, raw.replaceAll('\\|', '|'), raw.replace(prefix, '\n')]
   return readings.some((reading) => normalizeLabel(reading) === key) ? { start, end } : null
 }
 
