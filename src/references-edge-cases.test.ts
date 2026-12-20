@@ -533,3 +533,11 @@ test('a snapshot merged with a symlinked workspace root reports under that alias
       ['/ws/sub/top.crv 2:7'], order.join(' then '))
   }
 })
+
+test('two links to one outside file: a link whose root cannot resolve the include does not hide the other (#778)', () => {
+  const links = { '/book/z.crv': '/external/top.crv', '/book/other/a.crv': '/external/top.crv' }
+  const run = outsideLinks(links, (file) => file.startsWith('/book/other/') ? '/book/other' : file.startsWith('/book/') ? '/book' : null)
+  for (const order of [['/book/z.crv', '/book/other/a.crv'], ['/book/other/a.crv', '/book/z.crv']]) {
+    assert.deepEqual(run(order), ['z.crv 2:7'], order.join(' then '))
+  }
+})

@@ -146,9 +146,18 @@ function includingReferences(index: WorkspaceIndex, uri: string, host: DeclaredH
   const readers = new Map<string, Location[]>()
   for (const [file, document] of files) {
     if (!document.source.includes('{{') || answered.has(file)) continue
-    const { uri: reader, includes } = document.disk ? diskIncludes(file, aliases.get(file)!, includesFor)
-      : { uri: document.uri, includes: includesFor(document.uri) }
-    const found = includes?.resolver ? referencesFromIncluder(reader, document.source, includes, target, host, canonical) : null
+    const candidates = document.disk ? diskIncludes(file, aliases.get(file)!, includesFor)
+      : [{ uri: document.uri, includes: includesFor(document.uri) }]
+    // The first merge that reaches the target answers: a link whose root cannot resolve the include hides no other.
+    let found: Location[] | null = null
+    for (const { uri: reader, includes } of candidates) {
+      const reached = includes?.resolver ? referencesFromIncluder(reader, document.source, includes, target, host, canonical) : null
+      found ??= reached
+      if (reached && reached.length > 0) {
+        found = reached
+        break
+      }
+    }
     if (found) readers.set(file, found)
   }
   const seen = new Set<string>()
@@ -170,15 +179,16 @@ function includingReferences(index: WorkspaceIndex, uri: string, host: DeclaredH
 // A disk snapshot resolves relative includes from its real path, whichever alias the index read first (#778), inside
 // the real path's own root. Only a real path no workspace root holds takes the widest root an alias gets that holds
 // it: a workspace opened through a symlink takes its root from the link. A real path outside every declared root
-// merges as the first indexed alias with a declared root does, the way its open buffer would, and reports under it.
+// merges as an indexed alias with a declared root does, the way its open buffer would, and reports under it: each
+// such alias in uri order until one merge reaches the target.
 function diskIncludes(file: string, indexed: Set<string>, includesFor: (uri: string) => IncludeOptions | undefined):
-  { uri: string, includes: IncludeOptions | undefined } {
+  Array<{ uri: string, includes: IncludeOptions | undefined }> {
   const named = indexed.has(file) ? file : [...indexed].sort()[0]!
   const real = file.startsWith('file:') ? fileURLToPath(file) : undefined
-  if (real === undefined) return { uri: named, includes: includesFor(named) }
+  if (real === undefined) return [{ uri: named, includes: includesFor(named) }]
   const own = includesFor(file)
   const covers = (options: IncludeOptions): boolean => options.includeRoot === undefined || holds(options.includeRoot, real)
-  if (own && !own.rootFromDirectory && covers(own)) return { uri: named, includes: own }
+  if (own && !own.rootFromDirectory && covers(own)) return [{ uri: named, includes: own }]
   // Every root holding the real path is one of its ancestors, so the shortest is the widest.
   const span = (options: IncludeOptions): number => options.includeRoot?.length ?? Infinity
   const declared = [...indexed].sort().map((uri) => ({ uri, options: includesFor(uri) }))
@@ -188,9 +198,9 @@ function diskIncludes(file: string, indexed: Set<string>, includesFor: (uri: str
     if (covers(alias.options) && (!widest || span(alias.options) < span(widest.options))) widest = alias
   }
   // Reported under the alias whose root the merge used, not one sorted before it.
-  if (widest) return { uri: widest.uri, includes: { ...widest.options, sourcePath: real } }
-  if (declared[0]) return { uri: declared[0].uri, includes: declared[0].options }
-  return { uri: named, includes: own && { ...own, sourcePath: real } }
+  if (widest) return [{ uri: widest.uri, includes: { ...widest.options, sourcePath: real } }]
+  if (declared.length > 0) return declared.map(({ uri, options }) => ({ uri, includes: options }))
+  return [{ uri: named, includes: own && { ...own, sourcePath: real } }]
 }
 
 function holds(root: string, file: string): boolean {
