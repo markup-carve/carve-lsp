@@ -278,12 +278,15 @@ const INLINE_HOSTS = new Set(['paragraph', 'heading', 'table_cell', 'definition_
 // Directives and definitions render no element, so their attributes anchor nothing.
 const RENDERS_NOTHING = new Set(['link_reference_definition', 'abbreviation_def', 'citation_definition', 'snippet_definition'])
 
-/** Whether a node with an id renders it as a block anchor: among verbatim blocks only a code block does. */
+/**
+ * Whether a node with an id renders it as a block anchor: among verbatim blocks a code block does, and an `=html` raw
+ * block, which the default render escapes into `<pre id>`; any other raw format is dropped.
+ */
 export function declaresBlockId(node: AstNode, ancestors: readonly AstNode[]): boolean {
   // A snippet body renders only where it expands, as a copy whose ids are its own.
   // A code include hands its attributes to the code block it becomes; any other include's attributes do nothing.
   if (node.type === 'include') return (node.options as { code?: unknown } | undefined)?.code !== undefined
-  return node.type !== 'heading' && !RENDERS_NOTHING.has(node.type!) && (!VERBATIM.has(node.type!) || node.type === 'code_block') &&
+  return node.type !== 'heading' && !RENDERS_NOTHING.has(node.type!) && (!VERBATIM.has(node.type!) || node.type === 'code_block' || (node.type === 'raw_block' && node.format === 'html')) &&
     !ancestors.some((ancestor) => INLINE_HOSTS.has(ancestor.type!) || ancestor.type === 'snippet_definition')
 }
 
