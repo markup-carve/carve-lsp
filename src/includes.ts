@@ -122,6 +122,8 @@ export interface IncludeOptions {
    * relative to the root instead of as an absolute path (§19 I7).
    */
   includeRoot?: string
+  /** The root is the document's own directory: no override or workspace root holds the document. */
+  rootFromDirectory?: boolean
   /** Maximum transitive include depth. Default 16. */
   maxDepth?: number
   /** Total byte budget across the walk. Default max(1 MiB, 8 x root bytes). */

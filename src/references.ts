@@ -1,14 +1,17 @@
-import { type Location, type Position, type ReferenceContext } from 'vscode-languageserver-types'
+import { type Location, type Position, type Range, type ReferenceContext } from 'vscode-languageserver-types'
 import { type Document, type InlineNode, type Position as SourcePosition } from './engine.js'
 import { ownStartLine } from './tree.js'
-import { astColumnToCharacter } from './position.js'
 import { smartPunctuationText } from './inline-text.js'
 import { captionTargets } from './captions.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { crossrefScopeNodes } from './crossref-scope.js'
 import { type CrossrefModel, type CrossrefTarget } from './crossref-model.js'
 import { type IncludeOptions } from './includes.js'
-import { contains, crossrefUsageAt, inVerbatim, normalizeLabel, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
+import {
+  citationInUsage, contains, crossrefUsageAt, inVerbatim, normalizeLabel, referenceModel, siteAt, type ReferenceModel, type ReferenceSite,
+} from './reference-sites.js'
+import { citationNodes, citationTokens, type CitationNode, type IndexedToken } from './workspace-index.js'
+import { astColumnToCharacter } from './position.js'
 
 /**
  * Find-references for Carve constructs (same-document scope).
@@ -35,6 +38,11 @@ export function referencesAt(
   return groupAt(uri, lookup(source, includes), position, context)
 }
 
+/** `referencesAt` on a model already built for the document. */
+export function referencesIn(uri: string, model: ReferenceModel, position: Position, context: ReferenceContext): Location[] | null {
+  return groupAt(uri, model, position, context)
+}
+
 /**
  * The references the open document answers, and whether a merge decided them: a merge that ran is the render's
  * answer for a crossref, so no other file is matched by spelling. `usage` looks the cursor up as a usage only;
@@ -47,12 +55,12 @@ export function documentReferences(
   context: ReferenceContext,
   includes: IncludeOptions | undefined,
   usage: boolean,
+  model: ReferenceModel = lookup(source, includes),
 ): DocumentReferences {
-  const model = lookup(source, includes)
   const locations = usage ? usageGroup(uri, model, position, context) : groupAt(uri, model, position, context)
   // The id of a crossref usage under the cursor: the index may read it as a link reference (a collapsed reference
   // only the merge resolves) or not at all (a reference inside a heading, whose line the index gives the heading).
-  const site = crossrefUsageAt(model, position)
+  const site = fragmentUsageAt(model, position)
   return {
     locations,
     merged: model.crossref?.merged ?? false,
@@ -201,6 +209,10 @@ function usedIds(model: ReferenceModel, crossref: CrossrefModel): Set<string> {
 function groupAt(uri: string, model: Lookup, position: Position, context: ReferenceContext): Location[] | null {
   const lines = model.lines
   const line = lines[position.line] ?? ''
+  // 1. Citation: one written inside a link or a heading line renders as its own element (#776); its key may be code.
+  const citationResult = resolveCitationGroup(uri, model, position, context)
+  if (citationResult) return citationResult
+
   if (inVerbatim(model, model.offsetAt(position))) {
     // A listing's id declares inside its verbatim span; other verbatim text answers nothing.
     const listing = listingDeclaredAt(model, position.line)
@@ -212,17 +224,13 @@ function groupAt(uri: string, model: Lookup, position: Position, context: Refere
 
   // Detect what construct the cursor sits on, then gather all locations.
 
-  // 1. Heading id - cursor on the heading line itself or on a crossref usage
+  // 2. Heading id - cursor on the heading line itself or on a crossref usage
   const headingResult = resolveHeadingGroup(uri, model, position, context)
   if (headingResult) return headingResult
 
-  // 2. Footnote
+  // 3. Footnote
   const footnoteResult = resolveFootnoteGroup(uri, model, position, context)
   if (footnoteResult) return footnoteResult
-
-  // 3. Citation
-  const citationResult = resolveCitationGroup(uri, model, line, position, context)
-  if (citationResult) return citationResult
 
   // 4. Link reference
   const linkrefResult = resolveLinkrefGroup(uri, model, position, context)
@@ -272,8 +280,19 @@ function lookup(source: string, includes: IncludeOptions | undefined): Lookup {
   return referenceModel(source, includes)
 }
 
-function usageGroup(uri: string, model: Lookup, position: Position, context: ReferenceContext): Location[] | null {
+// A citation inside the link text renders as its own element, so it is no part of the usage (#776).
+function fragmentUsageAt(model: Lookup, position: Position): ReferenceSite | null {
   const usage = crossrefUsageAt(model, position)
+  return usage && !activeCitationInUsage(model, usage, position) ? usage : null
+}
+
+/** Whether the cursor is on a rendered `:cite[...]` in the usage's text; one in a references directive renders none. */
+export function activeCitationInUsage(model: ReferenceModel, usage: ReferenceSite, position: Position): boolean {
+  return citationInUsage(model, usage, position) && citationNodeAt(model, model.offsetAt(position))?.role === 'use'
+}
+
+function usageGroup(uri: string, model: Lookup, position: Position, context: ReferenceContext): Location[] | null {
+  const usage = fragmentUsageAt(model, position)
   if (!usage) return null
   // A usage in a shadowed snippet body or an unreferenced footnote renders nothing and reaches nothing.
   if (model.crossref && usage.node && !model.crossref.anchored(usage.node)) return []
@@ -554,73 +573,98 @@ function resolveFootnoteGroup(
 function resolveCitationGroup(
   uri: string,
   model: ReferenceModel,
-  line: string,
   position: Position,
   context: ReferenceContext,
 ): Location[] | null {
-  // Cursor on a citation definition line [@key]:
-  const citDefRe = /^\[@([\p{L}\p{N}_.:+-]+)\]:/u
-  const defMatch = citDefRe.exec(line)
-  if (defMatch) {
-    const keyStart = 2 // after '[@'
-    const keyEnd = keyStart + defMatch[1]!.length
-    if (position.character >= keyStart && position.character <= keyEnd) {
-      return collectCitationRefs(uri, model, defMatch[1]!, context)
-    }
-  }
-
-  // Cursor on a citation usage [@key] inside [...]
-  const citGroupRe = /\[([^\]]*@[^\]]*)\]/g
-  for (const m of line.matchAll(citGroupRe)) {
-    const start = m.index!
-    const end = start + m[0].length
-    if (position.character < start || position.character >= end) continue
-    const inner = m[1]!
-    const keyRe = /-?@([\p{L}\p{N}_.:+-]+)/gu
-    for (const km of inner.matchAll(keyRe)) {
-      const keyAbsStart = start + 1 + km.index! + (km[0]!.startsWith('-') ? 2 : 1)
-      const keyAbsEnd = keyAbsStart + km[1]!.length
-      if (position.character < start + 1 + km.index! || position.character > keyAbsEnd) continue
-      return collectCitationRefs(uri, model, km[1]!, context)
-    }
-  }
-
-  return null
+  // Every citation form, as the workspace index reads it: the definition, the `:cite[...]` extension, `[@key]`.
+  const key = citationKeyAt(model, position)
+  if (key === undefined) return null
+  // Inside a `:cite[...]`, between the keys of a group, no key is under the cursor.
+  if (key === null) return []
+  return dedup(documentCitations(model).filter((token) => token.key === key && (context.includeDeclaration || !token.declaration))
+    .map((token) => ({ uri, range: token.range })))
 }
 
-function collectCitationRefs(
-  uri: string,
-  model: ReferenceModel,
-  key: string,
-  context: ReferenceContext,
-): Location[] {
-  const locs: Location[] = []
-  const lines = model.lines
-  let offset = 0
-  const defRe = new RegExp(`^\\[@${escapeRegExp(key)}\\]:`)
-  const usageRe = new RegExp(`-?@${escapeRegExp(key)}(?=[\\];, ])`, 'g')
+const citationsByModel = new WeakMap<ReferenceModel, IndexedToken[]>()
 
-  for (let i = 0; i < lines.length; i++) {
-    const l = lines[i]!
-    const lineStart = offset
-    offset += l.length + 1
-    const isDef = defRe.test(l) && !inVerbatim(model, lineStart)
-
-    if (isDef && context.includeDeclaration) {
-      // Emit the whole definition line
-      locs.push(lineLocation(uri, i, 0, l.length))
-      continue
-    }
-
-    if (!isDef) {
-      for (const m of l.matchAll(usageRe)) {
-        if (inVerbatim(model, lineStart + m.index!)) continue
-        locs.push(lineLocation(uri, i, m.index!, m.index! + m[0].length))
-      }
-    }
+// Ranges only: the uri is the caller's.
+function documentCitations(model: ReferenceModel): IndexedToken[] {
+  let tokens = citationsByModel.get(model)
+  if (!tokens) {
+    tokens = citationTokens('', model).filter((token) => token.kind === 'citation')
+      .sort((a, b) => a.range.start.line - b.range.start.line || a.range.start.character - b.range.start.character)
+    citationsByModel.set(model, tokens)
   }
+  return tokens
+}
 
-  return locs
+/** The citation key under the cursor: undefined off any citation, null inside a `:cite[...]` but between its keys. */
+export function citationKeyAt(model: ReferenceModel, position: Position): string | null | undefined {
+  const line = model.lines[position.line] ?? ''
+  const offset = model.offsetAt(position)
+  // A footnote reference navigates on its own, even one whose label holds an `@` or sits in a citation's text.
+  // Half-open: the character after a footnote belongs to what follows it.
+  if (siteAt(model, position, (site) => site.kind === 'footnote' && !endsAt(site.range, position))) return undefined
+  // The parsed citation holding the cursor; the legacy bracketed form has no node of its own and is read by line.
+  const node = citationNodeAt(model, offset)
+  const legacy = inLegacyGroup(line, position.character)
+  if (!node && !legacy) return undefined
+  const tokens = documentCitations(model)
+  // A legacy key, or the `@`, `-@` or `+@` before it, answers its group, inside a references term's text too.
+  if (legacy) {
+    const key = smallest(model, tokens.filter((token) => token.citeStart === undefined && contains(token.range, position)))?.key ??
+      tokens.find((token) => token.citeStart === undefined && token.range.start.line === position.line &&
+        ['@', '-@', '+@'].includes(line.slice(position.character, token.range.start.character)))?.key
+    if (key !== undefined || !node) return key
+  }
+  if (!node) return undefined
+  // A usage written inside the citation's text navigates on its own; a heading the citation makes up does not.
+  if (siteAt(model, position, (site) => !site.declaration && within(model, site.range, node) && !endsAt(site.range, position))) return undefined
+  // A comment or other silent text shows no key.
+  if (node.quiet.some((quiet) => offset >= quiet.start && offset < quiet.end)) return undefined
+  // One citation can sit in another's text: inside a citation node, only the keys it owns answer, not a nested one's.
+  const owned = (token: IndexedToken): boolean => token.citeStart === node.start
+  const under = smallest(model, tokens.filter((token) => contains(token.range, position) && owned(token)))
+  if (under) return under.key
+  // A references term answers only on its key text.
+  if (node.role !== 'use') return undefined
+  const inside = tokens.filter((token) => !token.declaration && within(model, token.range, node) && owned(token))
+  return inside.length === 1 ? inside[0]!.key : null
+}
+
+function smallest(model: ReferenceModel, tokens: IndexedToken[]): IndexedToken | undefined {
+  const size = (token: IndexedToken): number => model.offsetAt(token.range.end) - model.offsetAt(token.range.start)
+  return tokens.reduce<IndexedToken | undefined>((best, token) => !best || size(token) < size(best) ? token : best, undefined)
+}
+
+// The innermost parsed citation holding the offset.
+function citationNodeAt(model: ReferenceModel, offset: number): CitationNode | null {
+  let best: CitationNode | null = null
+  for (const node of citationNodes(model)) {
+    if (node.start > offset) break
+    if (offset < node.end && (!best || node.end - node.start < best.end - best.start)) best = node
+  }
+  return best
+}
+
+function endsAt(range: Range, position: Position): boolean {
+  return range.end.line === position.line && range.end.character === position.character
+}
+
+function within(model: ReferenceModel, range: Range, span: { start: number, end: number }): boolean {
+  return model.offsetAt(range.start) >= span.start && model.offsetAt(range.end) <= span.end
+}
+
+// The first run stops at the first `@`, so an unclosed group of many `@` does not backtrack.
+const LEGACY_GROUP = /\[[^[\]@]*@[^[\]]*\]/g
+
+// Whether the character sits in a bracketed `[...@...]` group: only there does the document's citation scan pay off.
+function inLegacyGroup(line: string, character: number): boolean {
+  for (const group of line.matchAll(LEGACY_GROUP)) {
+    if (group.index > character) return false
+    if (character < group.index + group[0].length) return true
+  }
+  return false
 }
 
 // ---------------------------------------------------------------------------
@@ -728,10 +772,6 @@ function lineLocation(uri: string, line: number, startChar: number, endChar: num
       end: { line, character: endChar },
     },
   }
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
 function dedup(locs: Location[]): Location[] {

@@ -27,6 +27,10 @@ export interface IndexedToken {
   /** Text before a generated heading's `#`, i.e. its container prefix. */
   prefix?: string
   label?: string
+  /** The start offset of the citation node (`:cite[...]` or references term) whose key this is. */
+  citeStart?: number
+  /** Inline markup wraps or crosses this citation key: only the parsed document tells what the cursor sits on. */
+  marked?: boolean
   /** Source decorations inside this key cannot be preserved by one replacement edit. */
   unsafeRename?: boolean
   /** A declaration its own document's render drops: only a merged document can tell whether it renders. */
@@ -357,16 +361,34 @@ function scanTokens(uri: string, source: string): IndexedToken[] {
     if (site.kind === 'snippet' && site.declaration) token.label = `$${site.key}`
     tokens.push(token)
   }
+  // A loop, not a spread: one `:cite[...]` can hold more keys than a call takes arguments.
+  for (const token of citationTokens(uri, model)) tokens.push(token)
+  tokens.sort((a, b) => a.range.start.line - b.range.start.line || a.range.start.character - b.range.start.character)
+  return dedupe(tokens)
+}
+
+/** The citation tokens of a document: the `:cite[...]` extension, its definition lists and the older bracketed forms. */
+export function citationTokens(uri: string, model: ReturnType<typeof referenceModel>): IndexedToken[] {
+  const tokens: IndexedToken[] = []
   // Keep the older bracketed citation forms available for existing documents.
   const { lines } = model
-  const extensionSpans = citationExtensionSpans(model)
+  // A bracket the parser reads as a `:cite[...]` or a references term's key is that citation's, not a legacy group.
+  const extensionSpans = [...citationExtensionSpans(model), ...definitionSpans(model)]
+    .sort((a, b) => a.start - b.start)
+  const metadata = linkMetadataSpans(model)
   let spanAt = 0
+  let metadataAt = 0
   let offset = 0
   for (let line = 0; line < lines.length; line += 1) {
     const lineText = lines[line]!
     const lineStart = offset
     offset += lineText.length + 1
-    const skip = (character: number): boolean => inVerbatim(model, lineStart + character)
+    // Keys come in source order, so one forward pointer walks the link metadata.
+    const inMetadata = (at: number): boolean => {
+      while (metadata[metadataAt] && metadata[metadataAt]!.end <= at) metadataAt += 1
+      return metadata[metadataAt] !== undefined && metadata[metadataAt]!.start <= at
+    }
+    const skip = (character: number): boolean => inVerbatim(model, lineStart + character) || inMetadata(lineStart + character)
     const citationDef = /^(?: {0,3})\[@([^\]]+)\]:/.exec(lineText)
     if (citationDef && !skip(lineText.indexOf('[@'))) push(tokens, uri, 'citation', citationDef[1]!, line, lineText.indexOf(citationDef[1]!), true)
     for (const group of lineText.matchAll(/\[([^[\]]*@[^^[\]]+)\]/g)) {
@@ -374,17 +396,41 @@ function scanTokens(uri: string, source: string): IndexedToken[] {
       const groupStart = lineStart + group.index!
       while (extensionSpans[spanAt] && extensionSpans[spanAt]!.end <= groupStart) spanAt += 1
       if (extensionSpans[spanAt] && extensionSpans[spanAt]!.start <= groupStart) continue
-      for (const cite of group[1]!.matchAll(/@([\p{L}\p{N}_:.+-]+)/gu)) {
-        const character = group.index! + 1 + cite.index! + 1
+      // A key's `@`, or the `+` or `-` signing it, follows no letter or digit: `[a@b.com](#x)` and
+      // `[team-@example.org](#x)` are addresses, `[see:@doe]` cites `doe`. An odd run of backslashes escapes it.
+      for (const cite of group[1]!.matchAll(/(?<![\p{L}\p{N}_])(?<![\p{L}\p{N}_][+-])(?<!(?:^|[^\\])\\(?:\\\\)*)[+-]?@([\p{L}\p{N}_:.+-]+)/gu)) {
+        const character = group.index! + 1 + cite.index! + cite[0].indexOf('@') + 1
         if (!skip(character)) push(tokens, uri, 'citation', cite[1]!, line, character, false)
       }
     }
   }
   scanExtensionCitations(tokens, uri, model)
-  tokens.sort((a, b) => a.range.start.line - b.range.start.line || a.range.start.character - b.range.start.character)
-  return dedupe(tokens)
+  return tokens
 }
 
+// A link's destination and title, an image's source and title, an autolink: text the render shows no citation in.
+function linkMetadataSpans(model: ReturnType<typeof referenceModel>): Array<{ start: number; end: number }> {
+  const spans: Array<{ start: number; end: number }> = []
+  if (!model.doc) return spans
+  walkNodes(model.doc, (node) => {
+    if ((node.type !== 'link' && node.type !== 'image' && node.type !== 'autolink')
+      || node.pos?.startOffset === undefined || node.pos.endOffset === undefined) return
+    const start = astOffsetToIndex(model.text, node.pos.startOffset)
+    const end = astOffsetToIndex(model.text, node.pos.endOffset)
+    const children = Array.isArray(node.children) ? node.children as AstNode[] : []
+    const last = children.at(-1)?.pos?.endOffset
+    const alt = typeof node.alt === 'string' ? node.alt : ''
+    // The text ends at the last child, or at the `]` closing an image's alt text; a reference link shows none.
+    const textEnd = node.type === 'autolink' ? start
+      : last !== undefined ? astOffsetToIndex(model.text, last)
+        : node.type === 'image' && model.text[start + 2 + alt.length] === ']' ? start + 2 + alt.length : start + 1
+    if (model.text[textEnd] === ']' && model.text[textEnd + 1] !== '(') return
+    if (textEnd < end) spans.push({ start: textEnd, end })
+  })
+  return spans.sort((a, b) => a.start - b.start)
+}
+
+// Every `:cite[...]`, one inside a references or bibliography directive too: none is read as a legacy group.
 function citationExtensionSpans(model: ReturnType<typeof referenceModel>): Array<{ start: number; end: number }> {
   const spans: Array<{ start: number; end: number }> = []
   if (!model.doc) return spans
@@ -396,16 +442,81 @@ function citationExtensionSpans(model: ReturnType<typeof referenceModel>): Array
   return spans.sort((a, b) => a.start - b.start)
 }
 
-/** Index the parsed 0.2 extension and its named definition lists by authored key spans. */
-function scanExtensionCitations(tokens: IndexedToken[], uri: string, model: ReturnType<typeof referenceModel>): void {
-  if (!model.doc) return
-  walkNodes(model.doc, (node, ancestors) => {
-    const role = citationRole(node, ancestors)
-    if (role) addCitationTokens(tokens, uri, model, node, role)
-  })
+// The references terms that define keys, without the silent-text spans only a request needs.
+function definitionSpans(model: ReturnType<typeof referenceModel>): Array<{ start: number; end: number }> {
+  const spans: Array<{ start: number; end: number }> = []
+  for (const { node, role } of parsedCitations(model)) {
+    if (role !== 'definition' || node.pos?.startOffset === undefined || node.pos.endOffset === undefined) continue
+    spans.push({ start: astOffsetToIndex(model.text, node.pos.startOffset), end: astOffsetToIndex(model.text, node.pos.endOffset) })
+  }
+  return spans
 }
 
-function citationRole(node: AstNode, ancestors: readonly AstNode[]): 'use' | 'definition' | null {
+/** A parsed citation: a `:cite[...]` use or a references term, with the descendants that show no key text. */
+export interface CitationNode {
+  start: number
+  end: number
+  role: 'use' | 'definition'
+  /** Comments and other silent inline nodes it owns, nested citations excluded. */
+  quiet: Array<{ start: number; end: number }>
+}
+
+interface ParsedCitation { node: AstNode, role: 'use' | 'definition' }
+
+let citationCache: { text: string, doc: unknown, parsed: ParsedCitation[], nodes?: CitationNode[] } | undefined
+
+// One AST walk per document text: the index and every request on that text share it.
+function parsedCitations(model: ReturnType<typeof referenceModel>): ParsedCitation[] {
+  if (!model.doc) return []
+  if (citationCache?.doc === model.doc || citationCache?.text === model.text) return citationCache.parsed
+  const parsed: ParsedCitation[] = []
+  const eligible = new WeakMap<readonly AstNode[], Set<AstNode>>()
+  walkNodes(model.doc, (node, ancestors) => {
+    const role = citationRole(node, ancestors, eligible)
+    if (role) parsed.push({ node, role })
+  })
+  citationCache = { text: model.text, doc: model.doc, parsed }
+  return parsed
+}
+
+/** Every citation node of the document in source order. Requests repeat on one text, each with a fresh model. */
+export function citationNodes(model: ReturnType<typeof referenceModel>): CitationNode[] {
+  const parsed = parsedCitations(model)
+  if (citationCache?.nodes && citationCache.parsed === parsed) return citationCache.nodes
+  const nodes: CitationNode[] = []
+  const span = (node: AstNode): { start: number; end: number } | null =>
+    node.pos?.startOffset === undefined || node.pos.endOffset === undefined ? null
+      : { start: astOffsetToIndex(model.text, node.pos.startOffset), end: astOffsetToIndex(model.text, node.pos.endOffset) }
+  for (const { node, role } of parsed) {
+    const at = span(node)
+    if (!at) continue
+    const quiet: Array<{ start: number; end: number }> = []
+    const visit = (children: unknown): void => {
+      if (!Array.isArray(children)) return
+      for (const child of children as AstNode[]) {
+        if (child.type === 'inline_extension' && child.name === 'cite') continue
+        const own = citationPlainText(child as CitationTextNode) === '' ? span(child) : null
+        if (own) quiet.push(own)
+        else visit(child.children)
+      }
+    }
+    visit(node.children)
+    nodes.push({ ...at, role, quiet })
+  }
+  nodes.sort((a, b) => a.start - b.start)
+  if (citationCache?.parsed === parsed) citationCache.nodes = nodes
+  return nodes
+}
+
+/** Index the parsed 0.2 extension and its named definition lists by authored key spans. */
+function scanExtensionCitations(tokens: IndexedToken[], uri: string, model: ReturnType<typeof referenceModel>): void {
+  for (const { node, role } of parsedCitations(model)) addCitationTokens(tokens, uri, model, node, role)
+}
+
+// A references term defines a key when a description follows it in its list; each list is read once, back to front.
+function citationRole(
+  node: AstNode, ancestors: readonly AstNode[], eligible: WeakMap<readonly AstNode[], Set<AstNode>>,
+): 'use' | 'definition' | null {
   const insideReferences = ancestors.some((parent) => parent.type === 'directive'
     && (parent.kind === 'references' || parent.kind === 'bibliography'))
   if (node.type === 'inline_extension' && node.name === 'cite') return insideReferences ? null : 'use'
@@ -413,8 +524,19 @@ function citationRole(node: AstNode, ancestors: readonly AstNode[]): 'use' | 'de
   if (node.type !== 'definition_term' || ancestors.at(-1)?.type !== 'definition_list'
     || directive?.type !== 'directive' || (directive.kind !== 'references' && directive.kind !== 'bibliography')) return null
   const siblings = ancestors.at(-1)?.children
-  return Array.isArray(siblings) && siblings.slice(siblings.indexOf(node) + 1).some((item) => item.type === 'definition_description')
-    ? 'definition' : null
+  if (!Array.isArray(siblings)) return null
+  let terms = eligible.get(siblings)
+  if (!terms) {
+    terms = new Set()
+    let described = false
+    for (let at = siblings.length - 1; at >= 0; at -= 1) {
+      const item = siblings[at] as AstNode
+      if (item.type === 'definition_description') described = true
+      else if (described) terms.add(item)
+    }
+    eligible.set(siblings, terms)
+  }
+  return terms.has(node) ? 'definition' : null
 }
 
 function addCitationTokens(
@@ -442,7 +564,11 @@ function addCitationTokens(
     const sourceRange = citationCodeRange(at, authoredEnd, content, model)
     const range = { start: model.positionAt(sourceRange.start), end: model.positionAt(sourceRange.end) }
     const unsafeRename = citationKeyUnsafe(content, from, authoredEnd, model)
-    tokens.push({ kind: 'citation', key, uri, range, declaration: role === 'definition', ...(unsafeRename ? { unsafeRename: true } : {}) })
+    const token: IndexedToken = { kind: 'citation', key, uri, range, declaration: role === 'definition' }
+    if (unsafeRename) token.unsafeRename = true
+    if (citationKeyMarked(children, at, authoredEnd, model)) token.marked = true
+    if (node.pos?.startOffset !== undefined) token.citeStart = astOffsetToIndex(model.text, node.pos.startOffset)
+    tokens.push(token)
   }
 }
 
@@ -454,6 +580,18 @@ function citationContent(children: CitationTextNode[]): CitationTextNode[] {
     content = inner
   }
   return content
+}
+
+// Whether inline markup (a link, a nested citation, emphasis) wraps or crosses the key: it may navigate on its own.
+function citationKeyMarked(
+  nodes: CitationTextNode[], start: number, end: number, model: ReturnType<typeof referenceModel>,
+): boolean {
+  for (const node of nodes) {
+    const from = node.pos?.startOffset === undefined ? -1 : astOffsetToIndex(model.text, node.pos.startOffset)
+    const to = node.pos?.endOffset === undefined ? -1 : astOffsetToIndex(model.text, node.pos.endOffset)
+    if (from < end && to > start && node.type !== 'text') return true
+  }
+  return false
 }
 
 function citationKeyUnsafe(

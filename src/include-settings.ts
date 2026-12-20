@@ -193,8 +193,8 @@ export function includeOptionsFor(input: IncludeGateInput): IncludeOptions | und
       ? undefined
       : usableIncludeRoot(input.settings.includeRoot).root
 
-  const configured =
-    override ?? workspaceRootFor(documentPath, input.workspaceRoots) ?? dirname(documentPath)
+  const declared = override ?? workspaceRootFor(documentPath, input.workspaceRoots)
+  const configured = declared ?? dirname(documentPath)
 
   // Canonicalize the root here as well as inside the resolver, so that the
   // root a caller sees on `includeRoot` is in the same coordinate system as
@@ -222,6 +222,7 @@ export function includeOptionsFor(input: IncludeGateInput): IncludeOptions | und
   }
 
   const options: IncludeOptions = { resolver, sourcePath: documentPath, includeRoot: root, paths: nodeIncludePaths }
+  if (declared === undefined) options.rootFromDirectory = true
   if (input.settings.maxDepth !== undefined) options.maxDepth = input.settings.maxDepth
   if (input.settings.maxBytes !== undefined) options.maxBytes = input.settings.maxBytes
   if (input.settings.maxResolverCalls !== undefined) {
