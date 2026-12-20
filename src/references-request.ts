@@ -44,11 +44,15 @@ export function referencesRequest(
     return context.includeDeclaration ? [{ uri, range: token.range }, ...elsewhere] : elsewhere
   }
   if (!crossrefToken) return index.references(token.kind, token.key, context.includeDeclaration, uri)
+  // A declaration an earlier host shadows has no usages, here or in a file whose merge puts the earlier host first.
+  if (token.declaration && local.unanchored) return []
   // A usage inside a heading groups other files by its own id, not by the heading the index found around it.
   const inner = token.declaration && local.usage !== undefined
-  const workspace = inner
+  // Grouped by spelling, but in this document only usages the render writes.
+  const workspace = (inner
     ? index.references('heading', local.usage!, context.includeDeclaration, uri)
-    : index.references(token.kind, token.key, context.includeDeclaration, uri)
+    : index.references(token.kind, token.key, context.includeDeclaration, uri))
+    .filter((found) => found.uri !== uri || !local.unrendered.has(`${found.range.start.line}:${found.range.start.character}`))
   const declaration = token.declaration && !inner
   if (local.locations === null || (!declaration && local.locations.length === 0)) return workspace
   return [...local.locations, ...workspace.filter((location) => location.uri !== uri)]

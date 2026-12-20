@@ -34,14 +34,15 @@ export function definitionAt(
 
 /**
  * The definition, and whether it is final: a crossref resolved through a merge that ran is the render's answer, a
- * miss included, so no other source (the workspace index) may answer it instead.
+ * miss included, so no other source (the workspace index) may answer it instead. `usage` is the id of the crossref or
+ * fragment link under the cursor.
  */
 export function definitionLookup(
   uri: string,
   source: string,
   position: Position,
   includes?: IncludeOptions,
-): { location: Location | null, final: boolean } {
+): { location: Location | null, final: boolean, usage?: string } {
   const model = modelAt(source, position, includes)
   const crossref = crossrefUsageAt(model, position)
   // The directive's path opens the included file; a reference in a code include's caption is still a reference.
@@ -58,7 +59,8 @@ export function definitionLookup(
   // 2. Cross-reference </#id>, fragment link [text](#id), or a collapsed
   //    [Heading][] with no matching definition
   if (crossref) {
-    return { location: crossrefDefinition(uri, source, model, crossref), final: model.crossref?.merged ?? false }
+    const location = crossrefDefinition(uri, source, model, crossref)
+    return { location, final: model.crossref?.merged ?? false, ...(crossref.implicit ? {} : { usage: crossref.key }) }
   }
 
   return { location: otherDefinition(uri, source, model, line, position, includes), final: false }
