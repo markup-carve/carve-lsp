@@ -167,3 +167,20 @@ test('a graph edge to an included file names it by the uri the index holds (#779
   const edges = graph.edges.filter((edge) => edge.kind === 'reference').map(({ from, to }) => `${from} -> ${to}`)
   assert.deepEqual(edges, [`${top} -> ${child}`])
 })
+
+test('a figure group panel wins its id over a code include in the group body, as the group registers its panels first (#777)', () => {
+  const other = '{#g}\n::: figure\n{#x}\n{{ example.js @code:js }}\n^ Listing #: L\n\n{#x}\n|t|\n^ (b) T\n:::\n^ Figure #: G\n\n{{ child.crv }}\n'
+  const usage = 'See </#x>.\n'
+  const index = indexOf({ [A]: other, [B]: usage })
+  assert.equal(definitionRequest(index, B, usage, { line: 0, character: 7 })?.range.start.line, 6)
+  assert.deepEqual(index.tokens(A).filter((token) => token.xref).map((token) => token.range.start.line), [0, 6])
+})
+
+test('a graph edge keeps an indexed target uri when another alias of the file is indexed too (#779)', () => {
+  const real = 'file:///real/a.crv'
+  const link = 'file:///link/a.crv'
+  const index = indexOf({ [real]: '# Intro\n\nSee </#Intro>.\n', [link]: '# Other\n' })
+  const graph = workspaceGraph(index, { canonical: (uri) => uri.replace('file:///link/', 'file:///real/') })
+  const edges = graph.edges.filter((edge) => edge.kind === 'reference').map(({ from, to }) => `${from} -> ${to}`)
+  assert.deepEqual(edges, [`${real} -> ${real}`])
+})

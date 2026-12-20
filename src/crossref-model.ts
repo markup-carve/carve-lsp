@@ -1,7 +1,7 @@
 import { type Location } from 'vscode-languageserver-types'
 import { type Document, type Position as SourcePosition } from './engine.js'
 import { type AstNode, walkNodes } from './ast-walk.js'
-import { captionTargets, crossrefTargetById, type CaptionTarget } from './captions.js'
+import { captionTargets, crossrefTargetById, isPanel, type CaptionTarget } from './captions.js'
 import { anchorHeadingId, crossrefScopeNodes, inCrossrefScope, markComplete, reachedCount, rendersNotes, resolvedNode } from './crossref-scope.js'
 import { ResolverRecord, SnippetGate, withResolver } from './snippet-gate.js'
 import { resolveIncludes, type IncludeOptions, type IncludeResolution } from './includes.js'
@@ -267,6 +267,14 @@ export class CrossrefModel {
         const block = node.type === 'include' && Array.isArray(node.children) ? (node.children as AstNode[])[0] : undefined
         const at = block?.pos ? order.get(block.pos as object) : undefined
         if (at !== undefined && node.pos && !order.has(node.pos as object)) order.set(node.pos as object, at)
+      })
+      // A group registers its panels with its own caption, before any listing in its body (carve-js `panelAnchors`).
+      walkNodes(this.targets, (node) => {
+        const at = node.type === 'figure_group' && node.pos ? order.get(node.pos as object) : undefined
+        if (at === undefined) return
+        for (const child of (node.children ?? []) as AstNode[]) {
+          if (child.type !== 'include' && child.pos && isPanel(child as Parameters<typeof isPanel>[0])) order.set(child.pos as object, at)
+        }
       })
       this.scopeOrder = order
     }

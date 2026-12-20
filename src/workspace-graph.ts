@@ -44,8 +44,10 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
   const documents = index.documents()
   const known = new Set(documents.map(({ uri }) => uri))
   const canonical = options.canonical
-  const indexed = new Map(canonical ? documents.map(({ uri }) => [canonical(uri), uri]) : [])
-  const indexedUri = (uri: string): string => (canonical ? indexed.get(canonical(uri)) : undefined) ?? uri
+  // An indexed uri stays as it is; another names the same file's first indexed alias in uri order.
+  const indexed = new Map<string, string>()
+  if (canonical) for (const uri of [...known].sort()) if (!indexed.has(canonical(uri))) indexed.set(canonical(uri), uri)
+  const indexedUri = (uri: string): string => known.has(uri) || !canonical ? uri : indexed.get(canonical(uri)) ?? uri
   const edges: WorkspaceGraphEdge[] = []
 
   for (const document of documents) {
