@@ -167,10 +167,13 @@ function includingReferences(index: WorkspaceIndex, uri: string, host: DeclaredH
 }
 
 // A disk snapshot resolves relative includes from its real path, whichever alias the index read first (#778), inside
-// the widest root an alias gets that holds that path: a workspace opened through a symlink takes its root from the link.
+// the real path's own root. Only a real path no workspace root holds takes the widest root an alias gets that holds
+// it: a workspace opened through a symlink takes its root from the link.
 function diskIncludes(file: string, aliases: Set<string>, includesFor: (uri: string) => IncludeOptions | undefined): IncludeOptions | undefined {
   const real = file.startsWith('file:') ? fileURLToPath(file) : undefined
   if (real === undefined) return includesFor(file)
+  const own = includesFor(file)
+  if (own && !own.rootFromDirectory) return own
   // Every root holding the real path is one of its ancestors, so the shortest is the widest.
   const span = (options: IncludeOptions): number => options.includeRoot?.length ?? Infinity
   let widest: IncludeOptions | undefined
@@ -179,7 +182,7 @@ function diskIncludes(file: string, aliases: Set<string>, includesFor: (uri: str
     if (!options || (options.includeRoot !== undefined && !holds(options.includeRoot, real))) continue
     if (!widest || span(options) < span(widest)) widest = options
   }
-  widest ??= includesFor(file)
+  widest ??= own
   return widest && { ...widest, sourcePath: real }
 }
 

@@ -233,6 +233,7 @@ test('incoming references through a symlinked workspace root keep the workspace 
   const canonical = (at: string): string => uri(real(new URL(at).pathname))
   const includesFor = (at: string): IncludeOptions => {
     const file = new URL(at).pathname
+    // `/real` is outside every workspace root, so a path there takes its own directory as the root.
     const root = file.startsWith('/ws/') ? '/real' : path.posix.dirname(file)
     const resolver: IncludeResolver = (written, context): IncludeResolved => {
       const from = context.stack.at(-1) ?? context.sourcePath ?? file
@@ -241,7 +242,7 @@ test('incoming references through a symlinked workspace root keep the workspace 
       const source = book[id]
       return source === undefined ? { ok: false, id, denial: 'not-found' } : { ok: true, id, watch: id, source, bytes: Buffer.byteLength(source, 'utf8') }
     }
-    return { resolver, sourcePath: file, includeRoot: root }
+    return { resolver, sourcePath: file, includeRoot: root, ...(file.startsWith('/ws/') ? {} : { rootFromDirectory: true }) }
   }
   for (const order of [['/ws/sub/top.crv', '/real/sub/top.crv'], ['/real/sub/top.crv', '/ws/sub/top.crv']]) {
     const index = new WorkspaceIndex()
@@ -350,4 +351,43 @@ test('a signed @ inside an address is no legacy citation key (#776)', () => {
   for (let character = 4; character <= 25; character += 1) assert.deepEqual(both(source, { line: 4, character }), { at: heading, request: heading }, `link at ${character}`)
   const signed = '[@doe]: D.\n\nSee [+@doe; -@doe].\n'
   assert.deepEqual(both(signed, { line: 2, character: 14 }).request, ['0:2', '2:7', '2:14'])
+})
+
+test('a bracketed references term with attributes is the parsed key, not a legacy citation', () => {
+  const source = ':cite[@doe] x\n\n::: references\n:: [@doe]{author="Doe"}\n: Entry\n:::\n'
+  const group = ['0:6', '3:4']
+  for (let character = 4; character <= 8; character += 1) assert.deepEqual(both(source, { line: 3, character }), { at: group, request: group }, `term at ${character}`)
+})
+
+test('incoming references through a symlink keep the real file\'s nested workspace root (#778)', () => {
+  const book: Record<string, string> = {
+    '/book/sub/top.crv': '{{ ../middle.crv }}\n\nSee </#A>.\n',
+    '/book/middle.crv': '{{ b.crv }}\n\n# A\n',
+    '/book/b.crv': 'b\n',
+  }
+  const real = (file: string): string => file === '/book/alias.crv' ? '/book/sub/top.crv' : file
+  const uri = (file: string): string => pathToFileURL(file).toString()
+  const canonical = (at: string): string => uri(real(new URL(at).pathname))
+  // Workspace roots `/book` and `/book/sub`: the deepest root holding a path is its containment root.
+  const includesFor = (at: string): IncludeOptions => {
+    const file = new URL(at).pathname
+    const root = file.startsWith('/book/sub/') ? '/book/sub' : '/book'
+    const resolver: IncludeResolver = (written, context): IncludeResolved => {
+      const from = context.stack.at(-1) ?? context.sourcePath ?? file
+      const id = real(path.posix.join(path.posix.dirname(from), written))
+      if (!id.startsWith(`${root}/`)) return { ok: false, id: written, denial: 'outside-root' }
+      const source = book[id]
+      return source === undefined ? { ok: false, id, denial: 'not-found' } : { ok: true, id, watch: id, source, bytes: Buffer.byteLength(source, 'utf8') }
+    }
+    return { resolver, sourcePath: file, includeRoot: root }
+  }
+  for (const order of [['/book/alias.crv', '/book/sub/top.crv'], ['/book/sub/top.crv', '/book/alias.crv']]) {
+    const index = new WorkspaceIndex()
+    for (const file of order) index.update(uri(file), book['/book/sub/top.crv']!, 'disk:1')
+    index.update(uri('/book/middle.crv'), book['/book/middle.crv']!, 'disk:1')
+    const found = referencesRequest(index, uri('/book/middle.crv'), book['/book/middle.crv']!, { line: 2, character: 2 }, { includeDeclaration: false },
+      includesFor(uri('/book/middle.crv')), { includesFor, canonical })
+    assert.deepEqual((found ?? []).map((location) => `${location.uri.split('/').at(-1)} ${location.range.start.line}:${location.range.start.character}`),
+      [], order.join(' then '))
+  }
 })

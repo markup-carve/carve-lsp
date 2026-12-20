@@ -372,7 +372,9 @@ export function citationTokens(uri: string, model: ReturnType<typeof referenceMo
   const tokens: IndexedToken[] = []
   // Keep the older bracketed citation forms available for existing documents.
   const { lines } = model
-  const extensionSpans = citationExtensionSpans(model)
+  // A bracket the parser reads as a `:cite[...]` or a references term's key is that citation's, not a legacy group.
+  const extensionSpans = [...citationExtensionSpans(model), ...citationNodes(model).filter((node) => node.role === 'definition')]
+    .sort((a, b) => a.start - b.start)
   let spanAt = 0
   let offset = 0
   for (let line = 0; line < lines.length; line += 1) {
