@@ -57,8 +57,7 @@ const QUOTED = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g
 const ATTRIBUTE_LINE = /^\{.*\}[ \t]*$/
 const ATTRIBUTE_BLOCKS = /^(?:\{(?:[^}"']|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*\})+/
 const SEPARATOR_CELL = /^\s*:?-+:?\s*$/
-/** A trailing comment: blanks, then `%%`. */
-const TRAILING_COMMENT = /[ \t]+%%/
+
 const NUMBER = /^([+-]?)(\d*)(?:\.(\d*))?$/
 const MARK_KEY: Record<Alignment, string> = { left: '<', center: '~', right: '>' }
 /** Building every edit formats the table once per action; clients that resolve lazily have no such bound. */
@@ -83,13 +82,24 @@ function isSpanMark(raw: string): boolean {
   return content === '<' || content === '^'
 }
 
+/** Where the trailing comment starts, its blanks included: the first `%%` after a blank outside a quoted value; -1 for none. */
+function trailingComment(tail: string): number {
+  // Quoted attribute values may hold `%%`; blanking them keeps the offsets.
+  const masked = tail.replace(QUOTED, quoted => '"'.repeat(quoted.length))
+  for (let at = masked.indexOf('%%'); at !== -1; at = masked.indexOf('%%', at + 1)) {
+    let start = at
+    while (start > 0 && (masked[start - 1] === ' ' || masked[start - 1] === '\t')) start--
+    if (start < at) return start
+  }
+  return -1
+}
+
 function readRows(texts: readonly string[]): RawRow[] | null {
   const rows: RawRow[] = []
   for (const text of texts) {
     const row = splitRow(text)
     if (!row || row.marker !== '|') return null
-    // Quoted attribute values may hold `%%`; blanking them keeps the offsets.
-    const at = row.attrs.replace(QUOTED, quoted => ' '.repeat(quoted.length)).search(TRAILING_COMMENT)
+    const at = trailingComment(row.attrs)
     const tail = at === -1 ? row.attrs : row.attrs.slice(0, at)
     rows.push({ cells: row.cells, tail, comment: row.attrs.slice(tail.length) })
   }

@@ -3,6 +3,8 @@ import test from 'node:test'
 import { completionAt } from './completion.js'
 import { render } from './engine.js'
 import { scanDocument } from './workspace-index.js'
+import { v2IncludeConfig } from './includes.js'
+import type { IncludeResolved, IncludeResolver } from './include-path.js'
 
 // #755: the server passes the open document's own index tokens as workspace tokens, so a bare block id reached `</#`.
 const offered = (source: string): string[] => {
@@ -33,4 +35,23 @@ test('another document offers only its numbered hosts', () => {
   const other = scanDocument('file:///b.crv', '```js {#sample}\nx\n```\n\n{#t}\n| a |\n^ Table #: T\n')
   const items = completionAt('See </#\n', { line: 0, character: 7 }, { workspaceTokens: other })
   assert.deepEqual(items.map((item) => item.label), ['t'])
+})
+
+test('a listing only an included code include numbers is still offered', () => {
+  const files: Record<string, string> = {
+    'child.crv': '{#x}\n{{ example.js @code:js }}\n^ Listing #: test\n',
+    'example.js': 'console.log(1)\n',
+  }
+  const resolver: IncludeResolver = (includePath): IncludeResolved => {
+    const id = `/book/${includePath}`
+    const source = files[includePath]
+    return source === undefined
+      ? { ok: false, id, denial: 'not-found' }
+      : { ok: true, id, watch: id, source, bytes: Buffer.byteLength(source, 'utf8') }
+  }
+  const includes = { resolver, sourcePath: '/book/main.crv', includeRoot: '/book' }
+  const main = '{{ child.crv }}\n\nSee </#\n'
+  assert.match(render(main.replace('</#\n', '</#x>\n'), { includes: v2IncludeConfig(includes)! }), /<a href="#x">Listing 1<\/a>/)
+  const workspaceTokens = scanDocument('file:///book/child.crv', files['child.crv']!)
+  assert.deepEqual(completionAt(main, { line: 2, character: 7 }, { workspaceTokens, includes }).map((item) => item.label), ['x'])
 })

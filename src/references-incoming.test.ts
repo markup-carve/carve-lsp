@@ -38,3 +38,21 @@ test('references on a heading in an included document reach the including file (
 test('without the declaration the including file still answers', () => {
   assert.deepEqual(request(false), [['bottom.crv', 2], ['top.crv', 4]])
 })
+
+test('a collapsed reference inside a heading does not take the heading id across files', () => {
+  const book: Record<string, string> = {
+    'top.crv': '{{ middle.crv }}\n\nSee </#See-A>.\n',
+    'middle.crv': '# A\n\n# See [A][]\n\n{{ bottom.crv }}\n',
+    'bottom.crv': 'b\n',
+  }
+  const read: IncludeResolver = (includePath): IncludeResolved => {
+    const id = `/book/${includePath}`
+    const source = book[includePath]!
+    return { ok: true, id, watch: id, source, bytes: Buffer.byteLength(source, 'utf8') }
+  }
+  const index = new WorkspaceIndex()
+  for (const [name, source] of Object.entries(book)) index.update(uri(name), source, 1)
+  const includes = { resolver: read, sourcePath: '/book/middle.crv', includeRoot: '/book' }
+  const found = referencesRequest(index, uri('middle.crv'), book['middle.crv']!, { line: 2, character: 8 }, { includeDeclaration: false }, includes)
+  assert.deepEqual((found ?? []).map((location) => location.uri.split('/').at(-1)), ['middle.crv'])
+})

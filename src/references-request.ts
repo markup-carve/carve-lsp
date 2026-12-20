@@ -29,7 +29,9 @@ export function referencesRequest(
   // answer, a miss or a declaration another host shadows included, is the render's: no file is matched by spelling.
   const local = documentReferences(uri, source, position, context, includes, !token.declaration)
   if (local.merged && (crossrefToken || local.usage !== undefined)) {
-    if (!crossrefToken || !token.declaration || token.localDrop || local.locations === null) return local.locations ?? []
+    // A usage inside a heading line is no declaration of the heading's id.
+    const declaration = crossrefToken && token.declaration && local.usage === undefined
+    if (!declaration || token.localDrop || local.locations === null) return local.locations ?? []
     // The merge answers for this file and what it includes; a file that includes this one may still reach the
     // declaration, and only the index sees that file (#757).
     const answered = new Set([uri, ...local.mergedUris])

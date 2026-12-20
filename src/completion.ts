@@ -278,9 +278,8 @@ function resolvableCaptionIds(source: string, includes: IncludeOptions | undefin
     const root = resolvedDocument(source)
     const targets = captionTargets(root)
     const ids = captionedIds(root, targets)
-    // Only a root that declares a caption id pays for the merge.
-    const model = ids.size === 0 ? null : CrossrefModel.of(root, source, includes)
-    if (!model?.merged) return { items: labelled(targets), decided: new Set() }
+    const model = CrossrefModel.of(root, source, includes)
+    if (!model.merged) return { items: labelled(targets), decided: new Set() }
     // Each root id labelled as hover and the render resolve it in the merged document (#745): an included host or
     // heading may win the id, and includes may number a host, unnumbered standalone, or change its caption text.
     const items: Array<{ id: string; detail: string }> = []
@@ -289,7 +288,16 @@ function resolvableCaptionIds(source: string, includes: IncludeOptions | undefin
       if (target?.kind === 'caption') items.push({ id, detail: `${target.node.text} (${target.node.kind})` })
       else if (target?.kind === 'heading') items.push({ id, detail: 'Heading id' })
     }
-    return { items, decided: ids }
+    // A host only an include numbers, a code include's listing among them, exists in the merged tree alone.
+    const decided = new Set(ids)
+    for (const host of captionTargets(model.targets)) {
+      if (host.text === null || decided.has(host.id)) continue
+      decided.add(host.id)
+      const target = model.target(host.id, true)
+      if (target?.kind === 'caption') items.push({ id: host.id, detail: `${target.node.text} (${target.node.kind})` })
+      else if (target?.kind === 'heading') items.push({ id: host.id, detail: 'Heading id' })
+    }
+    return { items, decided }
   } catch {
     // Parsing may fail mid-edit; offer no ids rather than throwing.
     return { items: [], decided: new Set() }
