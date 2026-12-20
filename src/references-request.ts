@@ -201,7 +201,8 @@ function diskIncludes(file: string, indexed: Set<string>, includesFor: (uri: str
   // Reported under the alias whose root the merge used, not one sorted before it.
   if (widest) return [{ uri: widest.uri, includes: { ...widest.options, sourcePath: real } }]
   if (declared.length > 0) return declared.map(({ uri, options }) => ({ uri, includes: options }))
-  return [{ uri: named, includes: own && { ...own, sourcePath: real } }]
+  // A directory root resolves from the real path, so reported under it.
+  return own ? [{ uri: file, includes: { ...own, sourcePath: real } }] : [{ uri: named, includes: undefined }]
 }
 
 function holds(root: string, file: string): boolean {

@@ -587,3 +587,35 @@ test('a disk snapshot read only through a link reports under the real path whose
   assert.deepEqual((found ?? []).map((location) => `${new URL(location.uri).pathname} ${location.range.start.line}:${location.range.start.character}`),
     ['/book/top.txt 2:7'])
 })
+
+test('a link-only snapshot with no declared root reports under the real path whose directory it resolved from (#778)', () => {
+  const book: Record<string, string> = {
+    '/book/top.txt': '{{ middle.crv }}\n\nSee </#A>.\n',
+    '/book/middle.crv': '{{ b.crv }}\n\n# A\n',
+    '/book/sub/middle.crv': '{{ b.crv }}\n\n# A\n',
+    '/book/b.crv': 'b\n',
+    '/book/sub/b.crv': 'b\n',
+  }
+  const real = (file: string): string => file === '/book/sub/alias.crv' ? '/book/top.txt' : file
+  const uri = (file: string): string => pathToFileURL(file).toString()
+  const canonical = (at: string): string => uri(real(new URL(at).pathname))
+  const includesFor = (at: string): IncludeOptions => {
+    const file = new URL(at).pathname
+    const root = path.posix.dirname(file)
+    const resolver: IncludeResolver = (written, context): IncludeResolved => {
+      const from = context.stack.at(-1) ?? context.sourcePath ?? file
+      const id = real(path.posix.join(path.posix.dirname(from), written))
+      if (!id.startsWith(`${root}/`)) return { ok: false, id: written, denial: 'outside-root' }
+      const source = book[id]
+      return source === undefined ? { ok: false, id, denial: 'not-found' } : { ok: true, id, watch: id, source, bytes: Buffer.byteLength(source, 'utf8') }
+    }
+    return { resolver, sourcePath: file, includeRoot: root, rootFromDirectory: true }
+  }
+  const index = new WorkspaceIndex()
+  index.update(uri('/book/sub/alias.crv'), book['/book/top.txt']!, 'disk:1')
+  index.update(uri('/book/middle.crv'), book['/book/middle.crv']!, 'disk:1')
+  const found = referencesRequest(index, uri('/book/middle.crv'), book['/book/middle.crv']!, { line: 2, character: 2 }, { includeDeclaration: false },
+    includesFor(uri('/book/middle.crv')), { includesFor, canonical })
+  assert.deepEqual((found ?? []).map((location) => `${new URL(location.uri).pathname} ${location.range.start.line}:${location.range.start.character}`),
+    ['/book/top.txt 2:7'])
+})
