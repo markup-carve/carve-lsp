@@ -98,12 +98,13 @@ function unrenderedUsages(model: ReferenceModel): Set<string> {
 }
 
 /**
- * A host by its own first line and its span: two hosts can start on one line (a quote opening with a listing) or even
- * at one column (a list whose item carries its own id), and only the span tells them apart.
+ * A host by its own first line and where its span starts: two hosts can start on one line (a quote opening with a
+ * listing), and a list whose item carries its own id starts its span on the list's attribute line. The end is left
+ * out, since a line selection can cut a block short without dropping its id.
  */
 export interface DeclaredHost { line: number, span: HostSpan | undefined }
 
-type HostSpan = { startLine?: number, startColumn?: number, endLine?: number, endColumn?: number }
+type HostSpan = { startLine?: number, startColumn?: number }
 
 function declaredHostAt(model: ReferenceModel, position: Position): DeclaredHost | undefined {
   const heading = model.sites.find((site) =>
@@ -118,13 +119,14 @@ function declaredHostAt(model: ReferenceModel, position: Position): DeclaredHost
 /**
  * The usages that `includer`'s own merged resolution sends to `host` in `target`, a file its merge reads:
  * the root's usages under their authored id range, and those in its other included files. A usage counts by where it
- * resolves, whatever id the merge gave the host (§19 I5) and whatever other file spells that id too.
+ * resolves, whatever id the merge gave the host (§19 I5) and whatever other file spells that id too. Null when its merge
+ * does not read `target`.
  */
 export function referencesFromIncluder(includer: string, source: string, includes: IncludeOptions, target: string, host: DeclaredHost,
-  canonical: (uri: string) => string): Location[] {
+  canonical: (uri: string) => string): Location[] | null {
   const model = referenceModel(source, includes)
   const crossref = model.crossref
-  if (!crossref?.merged || !crossref.mergedUris().some((merged) => canonical(merged) === target)) return []
+  if (!crossref?.merged || !crossref.mergedUris().some((merged) => canonical(merged) === target)) return null
   const isHost = (pos: SourcePosition): boolean => {
     const file = crossref.fileOf(pos)
     return file != null && canonical(file.uri) === target && ownStartLine(pos, file.lines) === host.line &&
@@ -144,7 +146,7 @@ export function referencesFromIncluder(includer: string, source: string, include
 }
 
 function sameSpan(a: HostSpan, b: HostSpan): boolean {
-  return a.startLine === b.startLine && a.startColumn === b.startColumn && a.endLine === b.endLine && a.endColumn === b.endColumn
+  return a.startLine === b.startLine && a.startColumn === b.startColumn
 }
 
 // Every id a usage of the merged document names: the root's sites and the crossrefs and links of its included files.

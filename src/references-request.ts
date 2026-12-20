@@ -1,4 +1,4 @@
-import { type Location, type Position, type Range, type ReferenceContext } from 'vscode-languageserver-types'
+import { type Location, type Position, type ReferenceContext } from 'vscode-languageserver-types'
 import { documentReferences, referencesAt, referencesFromIncluder, type DeclaredHost } from './references.js'
 import { collapsedReferenceAt, referenceModel } from './reference-sites.js'
 import { type WorkspaceIndex } from './workspace-index.js'
@@ -70,55 +70,33 @@ export interface IncomingOptions {
 }
 
 // Each file that writes an include directive merges once; one whose merge reads this file resolves its own usages.
+// A usage in a file that itself reads this one counts by that file's own merge, not by the merge of a file including
+// it (which can renumber its ids); a usage in any other file counts by each merge that reads it.
 function includingReferences(index: WorkspaceIndex, uri: string, host: DeclaredHost, answered: Set<string>,
   canonical: (uri: string) => string, includesFor: (uri: string) => IncludeOptions | undefined): Location[] {
   const target = canonical(uri)
-  const found: Location[] = []
+  const readers = new Map<string, Location[]>()
   for (const document of index.sources()) {
-    if (!document.source.includes('{{') || answered.has(canonical(document.uri))) continue
+    const file = canonical(document.uri)
+    if (!document.source.includes('{{') || answered.has(file)) continue
     const includes = includesFor(document.uri)
-    if (includes?.resolver) found.push(...referencesFromIncluder(document.uri, document.source, includes, target, host, canonical))
+    const found = includes?.resolver ? referencesFromIncluder(document.uri, document.source, includes, target, host, canonical) : null
+    if (found) readers.set(file, found)
   }
-  // The merge of this file already answered for it and the files it includes.
-  return distinct(found.filter((location) => !answered.has(canonical(location.uri))), canonical)
-}
-
-// One location per usage: two including files can both reach a usage, one under its id range and one under the whole
-// link, or under another path to the same file. Distinct usages never overlap.
-function distinct(locations: Location[], canonical: (uri: string) => string): Location[] {
+  const seen = new Set<string>()
   const kept: Location[] = []
-  // Keyed by file and start line: a usage spans one line, and a declaration starts its own.
-  const seen = new Map<string, Range[]>()
-  for (const location of locations) {
-    const key = `${canonical(location.uri)}\u0000${location.range.start.line}`
-    const ranges = seen.get(key) ?? []
-    // Kept ranges never overlap, so sorted by start they are sorted by end: only the neighbors can overlap a new one.
-    const at = insertionPoint(ranges, location.range)
-    if ((at > 0 && overlaps(ranges[at - 1]!, location.range)) || (at < ranges.length && overlaps(ranges[at]!, location.range))) continue
-    ranges.splice(at, 0, location.range)
-    seen.set(key, ranges)
-    kept.push(location)
+  for (const [reader, found] of readers) {
+    for (const location of found) {
+      const file = canonical(location.uri)
+      // The merge of this file already answered for it and the files it includes.
+      if (answered.has(file) || (file !== reader && readers.has(file))) continue
+      const key = `${file}\u0000${location.range.start.line}:${location.range.start.character}:${location.range.end.line}:${location.range.end.character}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      kept.push(location)
+    }
   }
   return kept
-}
-
-function insertionPoint(ranges: readonly Range[], range: Range): number {
-  let low = 0
-  let high = ranges.length
-  while (low < high) {
-    const mid = (low + high) >> 1
-    if (before(ranges[mid]!.start, range.start)) low = mid + 1
-    else high = mid
-  }
-  return low
-}
-
-function before(x: Range['start'], y: Range['start']): boolean {
-  return x.line < y.line || (x.line === y.line && x.character < y.character)
-}
-
-function overlaps(a: Range, b: Range): boolean {
-  return before(a.start, b.end) && before(b.start, a.end)
 }
 
 // Without a host's per-file options, the open document's resolver serves every file, each merged as its own root.

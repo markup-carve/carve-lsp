@@ -74,11 +74,35 @@ test('a file opened through a symlink is the same file as its real path', () => 
 })
 
 test('a file including this one under another name, or through a file the index does not hold, counts', () => {
-  const middle = '= Middle\n\nm\n'
-  assert.deepEqual(references({ 'middle.crv': middle, 'top.crv': '{{ alias.crv }}\n\nSee </#Middle>.\n' }, { line: 0, character: 3 },
-    undefined, {}, { 'alias.crv': 'middle.crv' }), ['middle.crv 0:0-0:8', 'top.crv 2:7-2:13'])
-  assert.deepEqual(references({ 'middle.crv': middle, 'part.txt': '{{ middle.crv }}\n', 'top.crv': '{{ part.txt }}\n\nSee </#Middle>.\n' },
-    { line: 0, character: 3 }, undefined, {}, {}, ['part.txt']), ['middle.crv 0:0-0:8', 'top.crv 2:7-2:13'])
+  // Only the parent's merge resolves the collapsed reference, so no spelling match can find it.
+  const middle = '= Middle\n\nm\n\n{{ bottom.crv }}\n'
+  assert.deepEqual(references({ 'bottom.crv': 'b\n', 'middle.crv': middle, 'top.crv': '{{ alias.crv }}\n\nSee [Middle][].\n' }, { line: 0, character: 3 },
+    undefined, {}, { 'alias.crv': 'middle.crv' }), ['middle.crv 0:0-0:8', 'top.crv 2:4-2:14'])
+  assert.deepEqual(references({ 'bottom.crv': 'b\n', 'middle.crv': middle, 'part.txt': '{{ middle.crv }}\n', 'top.crv': '{{ part.txt }}\n\nSee [Middle][].\n' },
+    { line: 0, character: 3 }, undefined, {}, {}, ['part.txt']), ['middle.crv 0:0-0:8', 'top.crv 2:4-2:14'])
+})
+
+test('a file that includes this one answers for its own usages, not the file including it', () => {
+  const book = {
+    'filler.crv': 'f\n',
+    'middle.crv': '{{ filler.crv }}\n\n# A\n',
+    'top.crv': '{{ middle.crv }}\n\n# A\n\nSee </#A-2>.\n',
+    'grand.crv': '# A\n\n{{ top.crv }}\n',
+  }
+  assert.deepEqual(references(book, { line: 2, character: 2 }), ['middle.crv 2:0-2:3'])
+})
+
+test('a line selection that cuts the block short keeps its id\'s usages', () => {
+  const book = { 'b.crv': 'b\n', 'middle.crv': '{{ b.crv }}\n\n{#x}\nline1\nline2\n', 'top.crv': '{{ middle.crv @lines:3-4 }}\n\n[go](#x)\n' }
+  assert.deepEqual(references(book, { line: 2, character: 2 }).filter((found) => found.startsWith('top')), ['top.crv 2:6-2:7'])
+})
+
+test('a link over two lines counts once, and a crossref inside a link counts beside it', () => {
+  const middle = '= Middle\n\n{{ b.crv }}\n'
+  const twoLines = { 'b.crv': 'b\n', 'middle.crv': middle, 'top.crv': '{{ middle.crv }}\n\n[foo\nbar](#Middle)\n', 'grand.crv': '{{ top.crv }}\n' }
+  assert.deepEqual(references(twoLines, { line: 0, character: 3 }), ['middle.crv 0:0-0:8', 'top.crv 3:6-3:12'])
+  const nested = { 'b.crv': 'b\n', 'middle.crv': middle, 'sib.crv': '[foo </#Middle>](#Middle)\n', 'top.crv': '{{ middle.crv }}\n\n{{ sib.crv }}\n' }
+  assert.equal(references(nested, { line: 0, character: 3 }).filter((found) => found.startsWith('sib')).length, 2)
 })
 
 test('two hosts starting on one line keep their own usages across files', () => {

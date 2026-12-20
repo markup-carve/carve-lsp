@@ -768,8 +768,10 @@ connection.onRequest(DefinitionRequest.type, (params) => {
 connection.onRequest(ReferencesRequest.type, (params) => {
   const document = documents.get(params.textDocument.uri)
   if (!document) return null
+  // One snapshot of the open buffers serves every file the request merges.
+  const gate = includeGate()
   return referencesRequest(workspaceIndex, document.uri, document.getText(), params.position, params.context, includeOptions(document), {
-    includesFor: (uri) => jobIncludeOptions(uri, includeGate(), mainCaches, false),
+    includesFor: (uri) => jobIncludeOptions(uri, gate, mainCaches, false),
     canonical: canonicalUri,
   })
 })
