@@ -142,7 +142,11 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
       const numbered = spellsNumber && host ? { host } as { host: SourcePosition, site?: ReferenceSite } : undefined
       // A crossref matches by NFC form, so hosts compete by it.
       const form = attrId.normalize('NFC')
-      if (numbered) numberedHosts.set(form, [...numberedHosts.get(form) ?? [], numbered])
+      if (numbered) {
+        const hosts = numberedHosts.get(form)
+        if (hosts) hosts.push(numbered)
+        else numberedHosts.set(form, [numbered])
+      }
       if (claimed) claimedIds.add(form)
       if (authored) {
         const site: ReferenceSite = {

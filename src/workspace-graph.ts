@@ -28,28 +28,39 @@ export interface NavigationEntry {
   line: number
 }
 
+/** How the graph reads each document as go to definition does. */
+export interface GraphOptions {
+  /** The include options a document merges with. */
+  includesFor?: (uri: string) => IncludeOptions | undefined
+  /** A file's identity: a merge reports the real path, the index the uri the file was opened under. */
+  canonical?: (uri: string) => string
+}
+
 /**
- * Semantic and file dependencies used by navigation, audits, and rebuild tooling. `includesFor` gives the include
- * options a document merges with, so an edge goes where go to definition goes in that document.
+ * Semantic and file dependencies used by navigation, audits, and rebuild tooling. An edge goes where go to definition
+ * goes in that document, named by the uri the index holds the target under.
  */
-export function workspaceGraph(index: WorkspaceIndex, includesFor?: (uri: string) => IncludeOptions | undefined): WorkspaceGraphSnapshot {
+export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}): WorkspaceGraphSnapshot {
   const documents = index.documents()
   const known = new Set(documents.map(({ uri }) => uri))
+  const canonical = options.canonical
+  const indexed = new Map(canonical ? documents.map(({ uri }) => [canonical(uri), uri]) : [])
+  const indexedUri = (uri: string): string => (canonical ? indexed.get(canonical(uri)) : undefined) ?? uri
   const edges: WorkspaceGraphEdge[] = []
 
   for (const document of documents) {
     const usages = document.tokens.filter((item) => !item.declaration)
     // A crossref or fragment link resolves in its own document first, as go to definition does.
     const lookups = usages.some((token) => token.kind === 'heading')
-      ? lookupsByPosition(usageDefinitions(document.uri, document.source, includesFor?.(document.uri)))
+      ? lookupsByPosition(usageDefinitions(document.uri, document.source, options.includesFor?.(document.uri)))
       : new Map<string, DefinitionLookup>()
     for (const token of usages) {
       const local = lookups.get(positionKey(token.range.start)) ?? { location: null, final: false }
-      const definition = workspaceDefinition(index, document.uri, local, token)
+      const definition = workspaceDefinition(index, document.uri, local, () => token)
       edges.push({
         kind: token.kind === 'citation' ? 'citation' : 'reference',
         from: document.uri,
-        to: definition?.uri ?? null,
+        to: definition ? indexedUri(definition.uri) : null,
         key: token.key,
       })
     }
@@ -65,13 +76,13 @@ export function workspaceGraph(index: WorkspaceIndex, includesFor?: (uri: string
   }
 }
 
-export function backlinks(index: WorkspaceIndex, uri: string, includesFor?: (uri: string) => IncludeOptions | undefined): WorkspaceGraphEdge[] {
-  return workspaceGraph(index, includesFor).edges.filter((edge) => edge.to === uri)
+export function backlinks(index: WorkspaceIndex, uri: string, options: GraphOptions = {}): WorkspaceGraphEdge[] {
+  return workspaceGraph(index, options).edges.filter((edge) => edge.to === uri)
 }
 
 /** Documents which must be reconsidered when `uri` changes, transitively. */
-export function rebuildImpact(index: WorkspaceIndex, uri: string, includesFor?: (uri: string) => IncludeOptions | undefined): string[] {
-  const edges = workspaceGraph(index, includesFor).edges
+export function rebuildImpact(index: WorkspaceIndex, uri: string, options: GraphOptions = {}): string[] {
+  const edges = workspaceGraph(index, options).edges
   const affected = new Set<string>()
   const pending = [uri]
   while (pending.length > 0) {

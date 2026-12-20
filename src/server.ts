@@ -87,7 +87,7 @@ import { bareListMarkerHints, editedLine } from './list-marker-hints.js'
 import { selectionRanges } from './selection.js'
 import { WorkspaceIndex } from './workspace-index.js'
 import { fileRenameEdits } from './file-rename-links.js'
-import { backlinks, generatedNavigation, rebuildImpact, workspaceGraph } from './workspace-graph.js'
+import { backlinks, generatedNavigation, rebuildImpact, workspaceGraph, type GraphOptions } from './workspace-graph.js'
 import { indexWorkspace } from './workspace-loader.js'
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
@@ -558,10 +558,10 @@ connection.onRequest(ExecuteCommandRequest.type, async (params) => {
     }
   }
   if (params.command === UPGRADE_COMMAND) return upgradeCommand(uri, params.arguments?.[1])
-  if (params.command === 'carve.workspaceGraph') return workspaceGraph(workspaceIndex, graphIncludes())
-  if (params.command === 'carve.backlinks') return uri ? backlinks(workspaceIndex, uri, graphIncludes()) : []
+  if (params.command === 'carve.workspaceGraph') return workspaceGraph(workspaceIndex, graphOptions())
+  if (params.command === 'carve.backlinks') return uri ? backlinks(workspaceIndex, uri, graphOptions()) : []
   if (params.command === 'carve.generatedNavigation') return generatedNavigation(workspaceIndex, uri)
-  if (params.command === 'carve.rebuildImpact') return uri ? rebuildImpact(workspaceIndex, uri, graphIncludes()) : []
+  if (params.command === 'carve.rebuildImpact') return uri ? rebuildImpact(workspaceIndex, uri, graphOptions()) : []
   const document = uri ? documents.get(uri) : undefined
   if (!document) return null
   if (params.command === 'carve.previewHtml') return previewHtml(document.getText(), previewIncludeOptions(document), carveSettings.headingShift)
@@ -939,9 +939,9 @@ function openDocumentsByPath(): OpenDocument[] {
 }
 
 // One include gate serves every file a graph request merges, as in a references request.
-function graphIncludes(): (uri: string) => ReturnType<typeof jobIncludeOptions> {
+function graphOptions(): GraphOptions {
   const gate = includeGate()
-  return (uri) => jobIncludeOptions(uri, gate, mainCaches, false)
+  return { includesFor: (uri) => jobIncludeOptions(uri, gate, mainCaches, false), canonical: canonicalUri }
 }
 
 function includeOptions(document: TextDocument) {

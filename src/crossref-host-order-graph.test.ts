@@ -7,6 +7,7 @@ import { referencesRequest } from './references-request.js'
 import { completionAt } from './completion.js'
 import { WorkspaceIndex } from './workspace-index.js'
 import { workspaceGraph } from './workspace-graph.js'
+import type { IncludeResolved, IncludeResolver } from './include-path.js'
 
 const A = 'file:///ws/a.crv'
 const B = 'file:///ws/b.crv'
@@ -126,4 +127,43 @@ test('the workspace graph stays linear in distinct crossref targets (#779)', () 
   const large = timed(1200)
   // Four times the targets: linear work grows about 4x, a source split per target about 16x.
   assert.ok(large < small * 8, `300 targets ${small.toFixed(0)} ms, 1200 targets ${large.toFixed(0)} ms`)
+})
+
+test('a rendered numbered host wins its id over a heading in an unreferenced note, as the engine links', () => {
+  const source = '{#x}\n| t |\n^ Table #: T\n\n[^n]: {#x}\n    # Hidden\n\n{{ child.crv }}\n\nOut </#x>.\n'
+  const index = indexOf({ [A]: source })
+  assert.equal(definitionRequest(index, A, source, { line: 9, character: 7 })?.range.start.line, 1)
+})
+
+test('a crossref in a snippet body keeps the rendered winner of its NFC form', () => {
+  const source = '{id="Cafe\u0301"}\n| t |\n^ Table #: T\n\n[^n]: {id="Cafe\u0301"}\n    # Hidden\n\n{{ child.crv }}\n\n{$m}: See </#Café>.\n\n{{ $m }}\n'
+  const index = indexOf({ [A]: source })
+  assert.equal(definitionRequest(index, A, source, { line: 9, character: 13 })?.range.start.line, 1)
+})
+
+test('a locally resolved definition does not read the workspace token', () => {
+  const source = '# Intro\n\nSee </#Intro>.\n'
+  const index = indexOf({ [A]: source })
+  index.tokenAt = () => { throw new Error('the workspace token was read') }
+  assert.equal(definitionRequest(index, A, source, { line: 2, character: 8 })?.range.start.line, 0)
+})
+
+test('a graph edge to an included file names it by the uri the index holds (#779)', () => {
+  const files: Record<string, string> = { 'top.crv': '{{ child.crv }}\n\nSee </#Child>.\n', 'child.crv': '# Child\n' }
+  // The workspace is opened through /link, the resolver reports the real path under /real.
+  const resolver: IncludeResolver = (includePath): IncludeResolved => {
+    const source = files[includePath]
+    const id = `/real/${includePath}`
+    return source === undefined ? { ok: false, id, denial: 'not-found' }
+      : { ok: true, id, watch: id, source, bytes: Buffer.byteLength(source, 'utf8') }
+  }
+  const top = 'file:///link/top.crv'
+  const child = 'file:///link/child.crv'
+  const index = indexOf({ [top]: files['top.crv']!, [child]: files['child.crv']! })
+  const graph = workspaceGraph(index, {
+    includesFor: (uri) => uri === top ? { resolver, sourcePath: '/real/top.crv', includeRoot: '/real' } : undefined,
+    canonical: (uri) => uri.replace('file:///link/', 'file:///real/'),
+  })
+  const edges = graph.edges.filter((edge) => edge.kind === 'reference').map(({ from, to }) => `${from} -> ${to}`)
+  assert.deepEqual(edges, [`${top} -> ${child}`])
 })

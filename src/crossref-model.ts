@@ -17,6 +17,9 @@ export type CrossrefTarget =
   | { kind: 'caption', node: CaptionTarget, pos: SourcePosition }
   | { kind: 'block', node: AstNode, pos: SourcePosition }
 
+// The anchor a crossref links, kept with its node so a lookup does not elect another host of the same spelling.
+type XrefWinner = { id: string, kind: 'heading', node: Heading } | { id: string, kind: 'caption', node: CaptionTarget }
+
 /**
  * The one tree every crossref feature resolves against (#731). When a resolver is configured and the document
  * includes anything, that is the merged document the render uses, so a miss there is final; otherwise it is the
@@ -111,7 +114,11 @@ export class CrossrefModel {
    */
   target(id: string, xref: boolean, collapsed = false): CrossrefTarget | null {
     const doc = this.targets
-    if (xref && !collapsed) id = this.xrefId(id) ?? id
+    if (xref && !collapsed) {
+      const winner = this.xrefWinner(id)
+      if (winner?.kind === 'heading' && winner.node.pos) return { kind: 'heading', node: winner.node, pos: winner.node.pos }
+      if (winner?.kind === 'caption' && winner.node.pos) return { kind: 'caption', node: winner.node, pos: this.authoredAt(winner.node.pos) }
+    }
     const heading = this.headingIds().get(id)
     if (collapsed) return heading?.pos ? { kind: 'heading', node: heading, pos: heading.pos } : null
     if (xref) {
@@ -124,24 +131,29 @@ export class CrossrefModel {
     return first && first.kind !== 'heading' ? { ...first, pos: this.authoredAt(first.pos) } : first ?? null
   }
 
-  private normalized: Map<string, string> | undefined
+  private normalized: Map<string, XrefWinner> | undefined
+
+  /** The anchor id a `</#id>` links (carve-js `resolveXrefs`); null when none. */
+  xrefId(id: string): string | null {
+    const winner = this.xrefWinner(id)
+    return winner ? winner.id : null
+  }
 
   /**
-   * The anchor id a `</#id>` links: the first heading id, then the first numbered host id, of the same NFC form
-   * (carve-js `resolveXrefs`); null when none.
+   * The anchor a `</#id>` links: the first heading id, then the first numbered host id, of the same NFC form, the
+   * rendered anchors before a fallback kept only for a file that may include this one.
    */
-  xrefId(id: string): string | null {
+  private xrefWinner(id: string): XrefWinner | null {
     if (!this.normalized) {
-      const normalized = new Map<string, string>()
-      const add = (anchor: string): void => {
-        const form = anchor.normalize('NFC')
-        if (!normalized.has(form)) normalized.set(form, anchor)
+      const normalized = new Map<string, XrefWinner>()
+      const add = (winner: XrefWinner): void => {
+        const form = winner.id.normalize('NFC')
+        if (!normalized.has(form)) normalized.set(form, winner)
       }
       const numbered = captionTargets(this.targets).filter((caption) => caption.text !== null)
-      // The rendered anchors first; a fallback kept only for a file that may include this one comes after them.
       for (const reached of [true, false]) {
-        for (const [anchor, heading] of this.headingIds()) if (this.reachesPos(heading.pos) === reached) add(anchor)
-        for (const caption of numbered) if (this.reachesPos(caption.pos) === reached) add(caption.id)
+        for (const [anchor, heading] of this.headingIds()) if (this.reachesPos(heading.pos) === reached) add({ id: anchor, kind: 'heading', node: heading })
+        for (const caption of numbered) if (this.reachesPos(caption.pos) === reached) add({ id: caption.id, kind: 'caption', node: caption })
       }
       this.normalized = normalized
     }
