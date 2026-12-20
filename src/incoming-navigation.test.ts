@@ -136,3 +136,31 @@ test('a selection without the explicit id is navigable but not editable', () => 
   assert.equal(definitionRequest(index, child, contents, pos, undefined, undefined, undefined, includesFor)?.uri, mid)
   assert.equal(renameRequest(index, child, contents, pos, 'Z', undefined, includesFor), null)
 })
+
+test('a citation declaration and the graph omit merged heading labels', () => {
+  const source = '{{ child.crv }}\n\n[see:@doe][]\n\n[@doe]: Entry.'
+  const { index } = workspace(source)
+  const title = '# see:@doe'
+  index.update(child, title, 2)
+  const id = '/book/child.crv'
+  const includes: IncludeOptions = {
+    sourcePath: '/book/root.crv', includeRoot: '/book',
+    resolver: () => ({ ok: true, id, watch: id, source: title, bytes: title.length }),
+  }
+  assert.deepEqual(referencesRequest(index, root, source, { line: 4, character: 2 }, { includeDeclaration: false }, includes), [])
+  assert.deepEqual(workspaceGraph(index, { includesFor: () => includes }).edges.filter(edge => edge.kind === 'citation'), [])
+})
+
+test('a disk alias resolves a selected listing from its physical directory', () => {
+  const index = new WorkspaceIndex()
+  const alias = 'file:///alias/root.crv'
+  index.update(alias, '{{ child.crv @lines:1-1 @code }}', 'disk:1')
+  index.update(child, '# X', 1)
+  const canonical = (uri: string) => uri === alias ? root : uri
+  const includesFor = (uri: string): IncludeOptions => ({
+    sourcePath: new URL(uri).pathname, includeRoot: '/book',
+    resolver: () => ({ ok: true, id: '/book/child.crv', watch: '/book/child.crv', source: '# X', bytes: 3 }),
+  })
+  assert.equal(workspaceGraph(index, { canonical, includesFor }).edges.find(edge => edge.kind === 'include')?.to, child)
+  assert.equal(renameRequest(index, child, '# X', { line: 0, character: 2 }, 'Z', undefined, includesFor, canonical), null)
+})

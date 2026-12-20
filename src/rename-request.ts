@@ -1,3 +1,4 @@
+import { headingLabels } from './heading-labels.js'
 import { MergedAnchors } from './merged-anchors.js'
 import { type Position, type Range, type WorkspaceEdit } from 'vscode-languageserver-types'
 import { prepareRename, renameEdits } from './rename.js'
@@ -15,7 +16,7 @@ class RenameContext {
   #plain: ReferenceModel | undefined
   #merged: ReferenceModel | null | undefined
   #bound: Set<string> | undefined
-  #labels?: Set<number>
+  #labels?: (token: IndexedToken) => boolean
   #headingSpans: Set<string> | undefined
 
   private constructor(private readonly source: string, private readonly includes: IncludeOptions) {}
@@ -61,10 +62,9 @@ class RenameContext {
   /** Only the bracket group itself can be heading text. A nested citation owns its own brackets. */
   headingLabel(token: IndexedToken): boolean {
     if (token.kind !== 'citation' || token.declaration || token.citeStart !== undefined) return false
-    this.#labels ??= new Set((this.merged?.sites ?? []).flatMap(site =>
-      site.implicit && site.key && site.labelStart ? [this.plain.offsetAt(site.labelStart)] : []))
-    const offset = this.plain.offsetAt(token.range.start)
-    return this.#labels.has(this.plain.text.lastIndexOf('[', offset) + 1)
+    if (!this.merged) return false
+    this.#labels ??= headingLabels(this.merged)
+    return this.#labels(token)
   }
 
   /** The link references holding the position, innermost first; one that ends there leaves the next character to its host. */

@@ -1,3 +1,4 @@
+import { headingLabels } from './heading-labels.js'
 import { portableIncludePaths } from './include-paths.js'
 import { MergedAnchors } from './merged-anchors.js'
 import { ActiveFiles } from './active-files.js'
@@ -6,7 +7,7 @@ import { type Position } from 'vscode-languageserver-types'
 import { modelDefinitions, usageDefinitions, type DefinitionLookup } from './definition.js'
 import { workspaceDefinition } from './definition-request.js'
 import { type IncludeOptions } from './includes.js'
-import { type WorkspaceIndex } from './workspace-index.js'
+import { type IndexedToken, type WorkspaceIndex } from './workspace-index.js'
 
 export type WorkspaceEdgeKind = 'reference' | 'citation' | 'asset' | 'document-link' | 'include'
 
@@ -49,22 +50,9 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
   const canonical = cachedCanonical(options.canonical)
   const indexedUri = indexedAlias(known, canonical)
   let files: ActiveFiles | undefined
-  const active = canonical && (options.openUris || index.sources().some(doc => doc.disk))
+  const active = canonical && (options.openUris || options.includesFor && documents.some(doc => doc.source.includes('{{')) || index.sources().some(doc => doc.disk))
     ? () => files ??= new ActiveFiles(index, canonical, options.openUris) : undefined
-  const configs = new Map<string, IncludeOptions | undefined>()
-  const includesFor = (uri: string) => {
-    if (!configs.has(uri)) configs.set(uri, options.includesFor?.(uri))
-    return configs.get(uri)
-  }
-  const merged = options.includesFor && documents.some(doc => doc.source.includes('{{'))
-    ? new MergedAnchors(index, includesFor, canonical, false, options.openUris) : undefined
-  const resolved = new Map<string, Map<string, DefinitionLookup>>()
-  const bases = new Map<string, string>()
-  merged?.collect((uri, source, model, config) => {
-    const file = canonical?.(uri) ?? uri
-    resolved.set(file, lookupsByPosition(modelDefinitions(uri, source, model).usages))
-    if (config.sourcePath) bases.set(file, (config.paths ?? portableIncludePaths).toUri(config.sourcePath))
-  })
+  const { merged, resolved, bases, excluded, includesFor } = graphMerges(index, options, canonical, active?.())
   const cache = lookupCache(index, known)
   const edges: WorkspaceGraphEdge[] = []
 
@@ -79,6 +67,7 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
       ? resolved.get(file) ?? usageLookups(cache, document, hasBraces ? includesFor(document.uri) : undefined)
       : new Map<string, DefinitionLookup>()
     for (const token of usages) {
+      if (excluded.has(token)) continue
       const local = lookups.get(positionKey(token.range.start)) ?? { location: null, final: false }
       const definition = workspaceDefinition(index, document.uri, local, () => token, active, merged)
       edges.push({
@@ -227,4 +216,25 @@ function cachedCanonical(resolve?: (uri: string) => string): typeof resolve {
     if (!identities.has(uri)) identities.set(uri, resolve(uri))
     return identities.get(uri)!
   })
+}
+
+function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: GraphOptions['canonical'], active?: ActiveFiles) {
+  const configs = new Map<string, IncludeOptions | undefined>()
+  const includesFor = (uri: string) => {
+    if (!configs.has(uri)) configs.set(uri, options.includesFor?.(uri))
+    return configs.get(uri)
+  }
+  const merged = options.includesFor && index.sources().some(doc => doc.source.includes('{{'))
+    ? new MergedAnchors(index, includesFor, canonical, false, options.openUris) : undefined
+  const resolved = new Map<string, Map<string, DefinitionLookup>>()
+  const bases = new Map<string, string>()
+  const excluded = new Set<IndexedToken>()
+  merged?.collect((uri, source, model, config) => {
+    const file = canonical?.(uri) ?? uri
+    const skip = headingLabels(model)
+    for (const token of index.tokens(active?.chosen.get(file)?.uri ?? uri)) if (skip(token)) excluded.add(token)
+    resolved.set(file, lookupsByPosition(modelDefinitions(uri, source, model).usages))
+    if (config.sourcePath) bases.set(file, (config.paths ?? portableIncludePaths).toUri(config.sourcePath))
+  })
+  return { merged, resolved, bases, excluded, includesFor }
 }

@@ -124,12 +124,22 @@ export class MergedAnchors {
       if (!source.includes('{{') || (candidates && !candidates.has(file))) continue
       const includes = directives(this.index, source).filter(item => !item.dependencyOnly)
       if (!includes.length) continue
-      if (includes.every(item => item.code) && !this.index.tokens(uri).some(t => t.usageStart || t.hostLine !== undefined) &&
-        !(this.editing && scanFileDependencies(this.index, uri, source).some(edge => edge.kind === 'include' && edge.to && chosen.has(this.file(edge.to))))) continue
       const roots = disk ? diskIncludes(file, aliases.get(file)!, options) : [{ uri, includes: options(uri) }]
-      for (const root of roots) if (root.includes?.resolver) this.read(root.uri, source, root.includes, visit)
+      const listings = includes.every(item => item.code) && !this.index.tokens(uri).some(t => t.usageStart || t.hostLine !== undefined)
+      for (const root of roots) {
+        if (!root.includes?.resolver) continue
+        if (listings && !visit && !this.editsListing(root.uri, source, root.includes)) continue
+        this.read(root.uri, source, root.includes, visit)
+      }
     }
     this.finish()
+  }
+
+  private editsListing(uri: string, source: string, config: IncludeOptions): boolean {
+    if (!this.editing) return false
+    const base = config.sourcePath && (config.paths ?? portableIncludePaths).toUri(config.sourcePath)
+    return scanFileDependencies(this.index, uri, source, false, base).some(edge =>
+      edge.kind === 'include' && edge.to && this.#active!.chosen.has(this.file(edge.to)))
   }
 
   private finish(): void {

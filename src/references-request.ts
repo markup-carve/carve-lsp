@@ -1,3 +1,4 @@
+import { headingLabels } from './heading-labels.js'
 import { MergedAnchors } from './merged-anchors.js'
 import { type Location, type Position, type Range, type ReferenceContext } from 'vscode-languageserver-types'
 import { activeCitationInUsage, citationKeyAt, documentReferences, referencesFromIncluder, referencesIn, type DeclaredHost } from './references.js'
@@ -25,7 +26,7 @@ export function referencesRequest(
   const built = (): ReferenceModel => model ??= referenceModel(source, includes)
   const cursor = index.tokenAt(uri, position)
   const indexed = cursor?.kind === 'citation' && !cursor.declaration && cursor.citeStart === undefined &&
-    includes?.resolver && source.includes('{{') && headingLabelAt(built(), cursor) ? null : cursor
+    includes?.resolver && source.includes('{{') && headingLabels(built())(cursor) ? null : cursor
   // A citation answers its own group from anywhere on it, inside a link or a heading line too (#776).
   // Only where the document's model is built anyway, or inline markup wraps or crosses a citation key (a nested
   // `:cite[`, a link in a references term): a footnote, a plain link reference or a plain key answers by itself.
@@ -34,7 +35,9 @@ export function referencesRequest(
   const nests = (indexed?.kind === 'citation' && indexed.marked === true) || (indexed?.kind === 'linkref' && /:cite\[|@/.test(text))
   const key = indexed === null || indexed.kind === 'heading' || indexed.kind === 'caption' || nests ? citationKeyAt(built(), position) : undefined
   if (key === null) return []
-  if (key !== undefined) return index.references('citation', key, context.includeDeclaration, uri)
+  if (key !== undefined || indexed?.kind === 'citation' && !nests) {
+    return citationLocations(index, key ?? indexed!.key, context.includeDeclaration, uri, built, incoming?.includesFor ?? sameResolver(includes))
+  }
   // A usage inside a citation's text answers its own id, not the citation around it.
   const token = (nests && indexed?.kind === 'citation' ? null : indexed) ?? usageToken(index, uri, built(), position)
   if (!token) return referencesIn(uri, built(), position, context)
@@ -189,7 +192,21 @@ function sameResolver(includes: IncludeOptions | undefined): (uri: string) => In
   }
 }
 
-function headingLabelAt(model: ReferenceModel, token: IndexedToken): boolean {
-  const start = model.text.lastIndexOf('[', model.offsetAt(token.range.start)) + 1
-  return model.sites.some(site => site.implicit && site.key && site.labelStart && model.offsetAt(site.labelStart) === start)
+function citationLocations(index: WorkspaceIndex, key: string, declarations: boolean, uri: string,
+  current: () => ReferenceModel, includesFor: IncomingOptions['includesFor']): Location[] {
+  const labels = new Map<string, (token: IndexedToken) => boolean>()
+  const locations: Location[] = []
+  for (const token of index.tokens()) {
+    if (token.kind !== 'citation' || token.key !== key || (token.declaration && !declarations)) continue
+    const source = index.source(token.uri)
+    if (!token.declaration && token.citeStart === undefined && source?.includes('{{')) {
+      if (!labels.has(token.uri)) {
+        const model = token.uri === uri ? current() : referenceModel(source, includesFor(token.uri))
+        labels.set(token.uri, headingLabels(model))
+      }
+      if (labels.get(token.uri)!(token)) continue
+    }
+    locations.push({ uri: token.uri, range: token.range })
+  }
+  return locations
 }
