@@ -95,3 +95,8 @@ test('a usage on the declaration\'s own line is kept beside the declaration', ()
   const book = { 'bottom.crv': 'b\n', 'middle.crv': '{{ bottom.crv }}\n\n{#x}\nSee [go](#x).\n' }
   assert.deepEqual(references(book, { line: 2, character: 2 }), ['middle.crv 3:0-3:13', 'middle.crv 3:4-3:12'])
 })
+
+test('a list and its item carrying their own ids keep their own usages across files', () => {
+  const book = { 'b.crv': 'b\n', 'middle.crv': '{{ b.crv }}\n\n{#outer}\n-{#inner} List\n', 'top.crv': '{{ middle.crv }}\n\nSee [o](#outer) and [i](#inner).\n' }
+  assert.deepEqual(references(book, { line: 2, character: 3 }).filter((found) => found.startsWith('top')), ['top.crv 2:9-2:14'])
+})

@@ -97,17 +97,22 @@ function unrenderedUsages(model: ReferenceModel): Set<string> {
   return unrendered
 }
 
-/** Two hosts can start on one line (a quote opening with a listing): the column tells them apart. */
-export interface DeclaredHost { line: number, column: number | undefined }
+/**
+ * A host by its own first line and its span: two hosts can start on one line (a quote opening with a listing) or even
+ * at one column (a list whose item carries its own id), and only the span tells them apart.
+ */
+export interface DeclaredHost { line: number, span: HostSpan | undefined }
+
+type HostSpan = { startLine?: number, startColumn?: number, endLine?: number, endColumn?: number }
 
 function declaredHostAt(model: ReferenceModel, position: Position): DeclaredHost | undefined {
   const heading = model.sites.find((site) =>
     site.kind === 'heading' && site.declaration && site.node?.pos !== undefined &&
     (ownStartLine(site.node.pos, model.lines) === position.line || (site.keyRange !== null && contains(site.keyRange, position))))
   const pos = heading?.node?.pos
-  if (pos) return { line: ownStartLine(pos, model.lines), column: pos.startColumn }
+  if (pos) return { line: ownStartLine(pos, model.lines), span: pos }
   const caption = captionIdDeclaredAt(model, position) ?? listingDeclaredAt(model, position.line)
-  return caption ? { line: caption.line, column: (caption.host as SourcePosition | undefined)?.startColumn } : undefined
+  return caption ? { line: caption.line, span: caption.host as SourcePosition | undefined } : undefined
 }
 
 /**
@@ -123,7 +128,7 @@ export function referencesFromIncluder(includer: string, source: string, include
   const isHost = (pos: SourcePosition): boolean => {
     const file = crossref.fileOf(pos)
     return file != null && canonical(file.uri) === target && ownStartLine(pos, file.lines) === host.line &&
-      (host.column === undefined || crossref.hostPos(pos).startColumn === host.column)
+      (host.span === undefined || sameSpan(crossref.hostPos(pos), host.span))
   }
   const locations: Location[] = []
   for (const id of usedIds(model, crossref)) {
@@ -136,6 +141,10 @@ export function referencesFromIncluder(includer: string, source: string, include
     }
   }
   return dedup(locations)
+}
+
+function sameSpan(a: HostSpan, b: HostSpan): boolean {
+  return a.startLine === b.startLine && a.startColumn === b.startColumn && a.endLine === b.endLine && a.endColumn === b.endColumn
 }
 
 // Every id a usage of the merged document names: the root's sites and the crossrefs and links of its included files.
