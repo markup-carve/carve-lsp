@@ -23,7 +23,9 @@ export function referencesRequest(
   // One model serves the lookup and the document's own answer.
   let model: ReferenceModel | undefined
   const built = (): ReferenceModel => model ??= referenceModel(source, includes)
-  const indexed = index.tokenAt(uri, position)
+  const cursor = index.tokenAt(uri, position)
+  const indexed = cursor?.kind === 'citation' && !cursor.declaration && cursor.citeStart === undefined &&
+    includes?.resolver && source.includes('{{') && headingLabelAt(built(), cursor) ? null : cursor
   // A citation answers its own group from anywhere on it, inside a link or a heading line too (#776).
   // Only where the document's model is built anyway, or inline markup wraps or crosses a citation key (a nested
   // `:cite[`, a link in a references term): a footnote, a plain link reference or a plain key answers by itself.
@@ -185,4 +187,9 @@ function sameResolver(includes: IncludeOptions | undefined): (uri: string) => In
     const url = URL.canParse(uri) ? new URL(uri) : undefined
     return url?.protocol === 'file:' ? { ...includes, sourcePath: decodeURIComponent(url.pathname) } : includes
   }
+}
+
+function headingLabelAt(model: ReferenceModel, token: IndexedToken): boolean {
+  const start = model.text.lastIndexOf('[', model.offsetAt(token.range.start)) + 1
+  return model.sites.some(site => site.implicit && site.key && site.labelStart && model.offsetAt(site.labelStart) === start)
 }

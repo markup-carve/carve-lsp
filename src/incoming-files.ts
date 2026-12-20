@@ -1,3 +1,4 @@
+import { findDirectives } from './include-directive.js'
 import { walkNodes } from './ast-walk.js'
 import { parse } from './engine.js'
 import { resolveIncludes, type IncludeOptions } from './includes.js'
@@ -7,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { ActiveFiles } from './active-files.js'
 import type { WorkspaceGraphEdge, WorkspaceEdgeKind } from './workspace-graph.js'
 
-interface Directive { path: string, code: boolean }
+interface Directive { path: string, code: boolean, dependencyOnly?: boolean, partial?: boolean }
 
 const inventories = new WeakMap<WorkspaceIndex, { generation: number, sources: Map<string, Directive[]> }>()
 
@@ -23,10 +24,20 @@ export function directives(index: WorkspaceIndex, source: string): Directive[] {
   if (known) return known
   const result: Directive[] = []
   try {
-    walkNodes(parse(source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')), node => {
+    const normalized = source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+    const lines = normalized.split('\n')
+    walkNodes(parse(normalized), node => {
+      // The dependency graph also reports directives on paragraph continuation lines.
+      // These paths cannot contribute markup to a merge.
+      if (node.type === 'paragraph' && node.pos?.startLine && node.pos.endLine) {
+        const text = lines.slice(node.pos.startLine - 1, node.pos.endLine).join('\n')
+        if (text.includes('{{')) {
+          for (const item of findDirectives(text)) result.push({ path: item.path, code: false, dependencyOnly: true })
+        }
+      }
       if (node.type !== 'include' || typeof node.path !== 'string') return
       const options = node.options as { code?: boolean } | undefined
-      result.push({ path: node.path, code: !!options?.code })
+      result.push({ path: node.path, code: !!options?.code, partial: !!node.section || !!options && ('lines' in options || 'region' in options) })
     })
   } catch {
     // An unparseable root cannot merge.
@@ -42,6 +53,7 @@ export function incomingFiles(index: WorkspaceIndex, active: ActiveFiles, focus:
   const parents = new Map<string, Set<string>>()
   for (const [file, doc] of active.chosen) {
     if (!doc.source.includes('{{')) continue
+    if (directives(index, doc.source).some(d => d.partial && !d.code)) uncertain.add(file)
     const bases = new Set([file, doc.uri, ...active.aliases.get(file) ?? []])
     for (const base of bases) {
       for (const edge of scanFileDependencies(index, base, doc.source, true)) {
@@ -96,7 +108,7 @@ function pruneLeafReads(active: ActiveFiles, direct: Set<string> | undefined, un
   }
 }
 
-export function scanFileDependencies(index: WorkspaceIndex, uri: string, source: string, includesOnly = false): WorkspaceGraphEdge[] {
+export function scanFileDependencies(index: WorkspaceIndex, uri: string, source: string, includesOnly = false, includeBase?: string): WorkspaceGraphEdge[] {
   let directory: string
   try { directory = path.dirname(fileURLToPath(uri)) } catch { return [] }
   const edges: WorkspaceGraphEdge[] = []
@@ -104,12 +116,13 @@ export function scanFileDependencies(index: WorkspaceIndex, uri: string, source:
     if (/^[a-z][a-z\d+.-]*:/i.test(target)) return
     const clean = kind === 'include' ? target : target.split('#', 1)[0]!
     if (clean.length === 0) return
-    edges.push({ kind, from: uri, to: pathToFileURL(path.resolve(directory, clean)).toString(), key: target })
+    const base = kind === 'include' && includeBase?.startsWith('file:') ? path.dirname(fileURLToPath(includeBase)) : directory
+    edges.push({ kind, from: uri, to: pathToFileURL(path.resolve(base, clean)).toString(), key: target })
   }
   if (!includesOnly) for (const match of source.matchAll(/!\[[^\]]*\]\(([^\s)]+)(?:\s+[^)]*)?\)/g)) add('asset', match[1]!)
   if (!includesOnly) for (const match of source.matchAll(/(?<!!)\[[^\]]*\]\(([^\s)]+)(?:\s+[^)]*)?\)/g)) add('document-link', match[1]!)
   if (source.includes('{{')) {
-    for (const directive of directives(index, source)) if (!includesOnly || !directive.code) add('include', directive.path)
+    for (const directive of directives(index, source)) if (!includesOnly || (!directive.code && !directive.dependencyOnly)) add('include', directive.path)
   }
   return edges
 }

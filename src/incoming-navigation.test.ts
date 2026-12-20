@@ -88,3 +88,51 @@ test('references retain a read-only external target', () => {
   const refs = referencesRequest(index, child, contents, pos, { includeDeclaration: true }, undefined, { includesFor })
   assert.deepEqual(refs?.map(ref => ref.uri).sort(), [child, 'file:///book/notes.txt'])
 })
+
+test('selection can expose a directive inside a fenced example', () => {
+  const { index } = workspace('{{ mid.crv @lines:2-2 }}\n\n{#X}\n| t |\n^ Table #: T')
+  const middle = '~~~\n{{ child.crv }}\n~~~'
+  index.update('file:///book/mid.crv', middle, 1)
+  const includesFor = (): IncludeOptions => ({
+    sourcePath: '/book/root.crv', includeRoot: '/book',
+    resolver: name => {
+      const source = name === 'mid.crv' ? middle : contents
+      const id = '/book/' + name
+      return { ok: true, source, id, watch: id, bytes: Buffer.byteLength(source) }
+    },
+  })
+  assert.equal(definitionRequest(index, child, contents, pos, undefined, undefined, undefined, includesFor)?.uri, root)
+})
+
+test('merged legacy heading labels agree on the marker and the key', () => {
+  const source = '{{ child.crv }}\n\n[see:@doe][]\n\n[@doe]: Entry.'
+  const { index } = workspace(source)
+  const title = '# see:@doe'
+  index.update(child, title, 2)
+  const id = '/book/child.crv'
+  const includes: IncludeOptions = {
+    sourcePath: '/book/root.crv', includeRoot: '/book',
+    resolver: () => ({ ok: true, id, watch: id, source: title, bytes: title.length }),
+  }
+  for (const character of [5, 6]) {
+    const found = referencesRequest(index, root, source, { line: 2, character }, { includeDeclaration: true }, includes)
+    assert.deepEqual(found?.map(ref => ref.uri), [child, root])
+  }
+})
+
+test('a selection without the explicit id is navigable but not editable', () => {
+  const { index } = workspace('{{ mid.crv @lines:2-2 }}\n\n{{ child.crv }}')
+  const middle = '{#Y}\n# X'
+  const mid = 'file:///book/mid.crv'
+  index.update(mid, middle, 1)
+  const includesFor = (): IncludeOptions => ({
+    sourcePath: '/book/root.crv', includeRoot: '/book',
+    resolver: name => {
+      const source = name === 'mid.crv' ? middle : contents
+      const id = '/book/' + name
+      return { ok: true, source, id, watch: id, bytes: Buffer.byteLength(source) }
+    },
+  })
+  assert.equal(definitionRequest(index, child, contents, pos, undefined, undefined, undefined, includesFor)?.uri, mid)
+  assert.equal(renameRequest(index, child, contents, pos, 'Z', undefined, includesFor), null)
+})

@@ -102,11 +102,11 @@ export class MergedAnchors {
     return file
   }
 
-  collect(visit: (uri: string, source: string, model: ReturnType<typeof referenceModel>) => void): void {
+  collect(visit: (uri: string, source: string, model: ReturnType<typeof referenceModel>, options: IncludeOptions) => void): void {
     this.build(visit)
   }
 
-  private build(visit?: (uri: string, source: string, model: ReturnType<typeof referenceModel>) => void): void {
+  private build(visit?: (uri: string, source: string, model: ReturnType<typeof referenceModel>, options: IncludeOptions) => void): void {
     this.#built = true
     this.#active = new ActiveFiles(this.index, uri => this.file(uri), this.openUris, this.buffer)
     const { chosen, aliases } = this.#active
@@ -122,7 +122,7 @@ export class MergedAnchors {
     for (const token of this.index.tokens()) if (this.#active.active(token)) this.add(token)
     for (const [file, { uri, source, disk }] of chosen) {
       if (!source.includes('{{') || (candidates && !candidates.has(file))) continue
-      const includes = directives(this.index, source)
+      const includes = directives(this.index, source).filter(item => !item.dependencyOnly)
       if (!includes.length) continue
       if (includes.every(item => item.code) && !this.index.tokens(uri).some(t => t.usageStart || t.hostLine !== undefined) &&
         !(this.editing && scanFileDependencies(this.index, uri, source).some(edge => edge.kind === 'include' && edge.to && chosen.has(this.file(edge.to))))) continue
@@ -166,7 +166,7 @@ export class MergedAnchors {
   }
 
   private read(uri: string, source: string, options: IncludeOptions,
-    visit?: (uri: string, source: string, model: ReturnType<typeof referenceModel>) => void): void {
+    visit?: (uri: string, source: string, model: ReturnType<typeof referenceModel>, options: IncludeOptions) => void): void {
     const paths = options.paths ?? portableIncludePaths
     const check: NonNullable<IncludeOptions['resolver']> = (path, context) => {
       const result = options.resolver!(path, context)
@@ -179,7 +179,7 @@ export class MergedAnchors {
     }
     const reads = this.editing ? new ResolverRecord(check) : undefined
     const model = referenceModel(source, withResolver(options, reads?.recording ?? check))
-    visit?.(uri, source, model)
+    visit?.(uri, source, model, options)
     const tree = model.crossref
     if (!tree?.merged) return
     const file = this.file(uri)
@@ -219,11 +219,11 @@ export class MergedAnchors {
     const kind = host.kind === 'heading' ? 'heading' : hostShape(tree, tree.rootLines(source), host.pos)
     const target = this.#hosts.get(`${line}\0${kind}\0${key}`) ??
       (host.kind === 'heading' ? this.#generated.get(line) : undefined)
-    if (target || this.editing || this.#active!.chosen.has(this.file(at.uri))) return this.answer(usage, target ?? null)
+    if (target || this.editing) return this.answer(usage, target ?? null)
     // A readable target outside the index supports navigation, never an edit.
-    const address = place(this.file(at.uri), at.range.start)
+    const address = place(this.file(at.uri), at.range.start) + '\0' + kind
     if (!this.#external.has(address)) this.#external.set(address, {
-      ...at, key: key!, xref: !!usage.crossref, kind: host.kind === 'heading' ? 'heading' : 'caption', declaration: true, unsafeRename: true,
+      ...at, key: key!, xref: tree.target(key!, true)?.pos === host.pos, kind: host.kind === 'heading' ? 'heading' : 'caption', declaration: true, unsafeRename: true,
     })
     return this.answer(usage, this.#external.get(address)!)
   }

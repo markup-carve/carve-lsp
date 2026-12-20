@@ -1,3 +1,4 @@
+import { portableIncludePaths } from './include-paths.js'
 import { MergedAnchors } from './merged-anchors.js'
 import { ActiveFiles } from './active-files.js'
 import { scanFileDependencies } from './incoming-files.js'
@@ -45,11 +46,7 @@ export interface GraphOptions {
 export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}): WorkspaceGraphSnapshot {
   const documents = index.documents()
   const known = new Set(documents.map(({ uri }) => uri))
-  const identities = new Map<string, string>()
-  const canonical = options.canonical && ((uri: string) => {
-    if (!identities.has(uri)) identities.set(uri, options.canonical!(uri))
-    return identities.get(uri)!
-  })
+  const canonical = cachedCanonical(options.canonical)
   const indexedUri = indexedAlias(known, canonical)
   let files: ActiveFiles | undefined
   const active = canonical && (options.openUris || index.sources().some(doc => doc.disk))
@@ -62,20 +59,24 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
   const merged = options.includesFor && documents.some(doc => doc.source.includes('{{'))
     ? new MergedAnchors(index, includesFor, canonical, false, options.openUris) : undefined
   const resolved = new Map<string, Map<string, DefinitionLookup>>()
-  if (documents.some(doc => doc.tokens.some(token => token.usageStart))) {
-    merged?.collect((uri, source, model) => resolved.set(uri, lookupsByPosition(modelDefinitions(uri, source, model).usages)))
-  }
+  const bases = new Map<string, string>()
+  merged?.collect((uri, source, model, config) => {
+    const file = canonical?.(uri) ?? uri
+    resolved.set(file, lookupsByPosition(modelDefinitions(uri, source, model).usages))
+    if (config.sourcePath) bases.set(file, (config.paths ?? portableIncludePaths).toUri(config.sourcePath))
+  })
   const cache = lookupCache(index, known)
   const edges: WorkspaceGraphEdge[] = []
 
   const selected = active?.().chosen
   for (const document of documents) {
-    if (selected && selected.get(canonical!(document.uri))?.uri !== document.uri) continue
+    const file = (selected || resolved.size) && canonical ? canonical(document.uri) : document.uri
+    if (selected && selected.get(file)?.uri !== document.uri) continue
     const usages = document.tokens.filter((item) => !item.declaration)
     // A crossref or fragment link resolves in its own document first, as go to definition does.
     const hasBraces = document.source.includes('{{')
     const lookups = usages.some((token) => token.kind === 'heading' || (token.kind === 'linkref' && hasBraces))
-      ? resolved.get(document.uri) ?? usageLookups(cache, document, hasBraces ? includesFor(document.uri) : undefined)
+      ? resolved.get(file) ?? usageLookups(cache, document, hasBraces ? includesFor(document.uri) : undefined)
       : new Map<string, DefinitionLookup>()
     for (const token of usages) {
       const local = lookups.get(positionKey(token.range.start)) ?? { location: null, final: false }
@@ -87,7 +88,7 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
         key: token.crossref && local.usage ? local.usage.key : token.key,
       })
     }
-    for (const dependency of scanFileDependencies(index, document.uri, document.source)) {
+    for (const dependency of scanFileDependencies(index, document.uri, document.source, false, bases.get(file))) {
       const target = dependency.to && indexedUri(dependency.to)
       edges.push({ ...dependency, to: target && known.has(target) ? target : null })
     }
@@ -217,5 +218,13 @@ function dedupeEdges(edges: WorkspaceGraphEdge[]): WorkspaceGraphEdge[] {
     if (seen.has(identity)) return false
     seen.add(identity)
     return true
+  })
+}
+
+function cachedCanonical(resolve?: (uri: string) => string): typeof resolve {
+  const identities = new Map<string, string>()
+  return resolve && (uri => {
+    if (!identities.has(uri)) identities.set(uri, resolve(uri))
+    return identities.get(uri)!
   })
 }
