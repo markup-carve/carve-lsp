@@ -111,6 +111,7 @@ export class CrossrefModel {
    */
   target(id: string, xref: boolean, collapsed = false): CrossrefTarget | null {
     const doc = this.targets
+    if (xref && !collapsed) id = this.xrefId(id) ?? id
     const heading = this.headingIds().get(id)
     if (collapsed) return heading?.pos ? { kind: 'heading', node: heading, pos: heading.pos } : null
     if (xref) {
@@ -121,6 +122,30 @@ export class CrossrefModel {
     }
     const first = this.fragmentIds().get(id)
     return first && first.kind !== 'heading' ? { ...first, pos: this.authoredAt(first.pos) } : first ?? null
+  }
+
+  private normalized: Map<string, string> | undefined
+
+  /**
+   * The anchor id a `</#id>` links: the first heading id, then the first numbered host id, of the same NFC form
+   * (carve-js `resolveXrefs`); null when none.
+   */
+  xrefId(id: string): string | null {
+    if (!this.normalized) {
+      const normalized = new Map<string, string>()
+      const add = (anchor: string): void => {
+        const form = anchor.normalize('NFC')
+        if (!normalized.has(form)) normalized.set(form, anchor)
+      }
+      const numbered = captionTargets(this.targets).filter((caption) => caption.text !== null)
+      // The rendered anchors first; a fallback kept only for a file that may include this one comes after them.
+      for (const reached of [true, false]) {
+        for (const [anchor, heading] of this.headingIds()) if (this.reachesPos(heading.pos) === reached) add(anchor)
+        for (const caption of numbered) if (this.reachesPos(caption.pos) === reached) add(caption.id)
+      }
+      this.normalized = normalized
+    }
+    return this.normalized.get(id.normalize('NFC')) ?? null
   }
 
   private directives: Map<object, SourcePosition> | undefined
@@ -214,6 +239,31 @@ export class CrossrefModel {
     return pos !== undefined && this.reachedPositions.has(pos)
   }
 
+  private scopeOrder: Map<object, number> | undefined
+
+  /**
+   * Whether the host at `pos` comes before the one at `other` in the order a render numbers hosts: crossref scope order
+   * (body, referenced notes, then fallbacks), by source offset when either sits outside the scope.
+   */
+  precedes(pos: SourcePosition, other: SourcePosition | undefined): boolean {
+    if (other === undefined) return false
+    if (!this.scopeOrder) {
+      const order = new Map<object, number>()
+      crossrefScopeNodes(this.targets).forEach((node, at) => { if (node.pos && !order.has(node.pos as object)) order.set(node.pos as object, at) })
+      // A code include's target is its directive, which stands where the code block it becomes stands.
+      walkNodes(this.targets, (node) => {
+        const block = node.type === 'include' && Array.isArray(node.children) ? (node.children as AstNode[])[0] : undefined
+        const at = block?.pos ? order.get(block.pos as object) : undefined
+        if (at !== undefined && node.pos && !order.has(node.pos as object)) order.set(node.pos as object, at)
+      })
+      this.scopeOrder = order
+    }
+    const at = this.scopeOrder.get(pos)
+    const otherAt = this.scopeOrder.get(other)
+    if (at !== undefined && otherAt !== undefined) return at < otherAt
+    return pos.startOffset !== undefined && other.startOffset !== undefined && pos.startOffset < other.startOffset
+  }
+
   /** Whether a root node is the host `id` resolves to. */
   owns(id: string, node: AstNode | undefined): boolean {
     const pos = node === undefined ? undefined : this.twin(node)?.pos
@@ -258,10 +308,18 @@ export class CrossrefModel {
    * column. The location is a child's `watch` path, never its id: a virtual-filesystem resolver can return an id that
    * looks like a path and opens nothing.
    */
+  private splitRoot: { source: string, lines: string[] } | undefined
+
+  /** The root document's lines, split once: one model locates many targets in the same source. */
+  rootLines(source: string): string[] {
+    if (this.splitRoot?.source !== source) this.splitRoot = { source, lines: sourceLines(source) }
+    return this.splitRoot.lines
+  }
+
   locate(rootUri: string, pos: SourcePosition, rootSource: string): Location | null {
     const child = this.fileOf(pos)
     if (child === null) return null
-    const file = child ?? { uri: rootUri, lines: sourceLines(rootSource) }
+    const file = child ?? { uri: rootUri, lines: this.rootLines(rootSource) }
     const lines = file.lines
     const line = ownStartLine(pos, lines)
     // The end column counts codepoints, the range UTF-16 code units; without one, 199 stands for the whole line.

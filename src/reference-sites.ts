@@ -109,6 +109,10 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
   })
 
   const sites = model.sites
+  // Hosts spelling a number, by id. Where a code include claims an id only an including file can number, the host
+  // first in crossref scope order is the crossref's target.
+  const numberedHosts = new Map<string, Array<{ host: SourcePosition, site?: ReferenceSite }>>()
+  const claimedIds = new Set<string>()
   const visit = (node: AstNode, ancestors: readonly AstNode[]): boolean | void => {
     const at = span(node)
     // An unreferenced footnote renders nothing, so nothing in it declares an id.
@@ -126,19 +130,28 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
       // numbered host wins the id. A host in an unreferenced footnote is only a fallback: a rendered include beats it.
       const xrefTarget = crossref.target(attrId, true)
       const winner = xrefTarget !== null && (crossref.reaches(xrefTarget) || !crossref.reachesPos(host)) &&
-        (xrefTarget.kind === 'heading' || startsBefore(xrefTarget.pos, host))
-      const xref = numberable && ((host !== undefined && xrefTarget?.pos === crossref.hostPos(host)) || (!winner && numberedInclude(node)))
+        (xrefTarget.kind === 'heading' || crossref.precedes(xrefTarget.pos, host))
+      const resolved = host !== undefined && xrefTarget?.pos === crossref.hostPos(host)
+      const claimed = !resolved && !winner && numberedInclude(node)
+      const xref = numberable && (resolved || claimed)
       const fragment = host !== undefined && crossref.target(attrId, false)?.pos === crossref.hostPos(host)
       // A panel draws its number from its group's caption, any other host (a code include's listing too) from its own.
       const parent = ancestors.at(-1)
       const panel = parent?.type === 'figure_group' && node.type !== 'include' && isPanel(node as Parameters<typeof isPanel>[0])
       const spellsNumber = numberable && numberedCaption(panel ? parent : node)
+      const numbered = spellsNumber && host ? { host } as { host: SourcePosition, site?: ReferenceSite } : undefined
+      // A crossref matches by NFC form, so hosts compete by it.
+      const form = attrId.normalize('NFC')
+      if (numbered) numberedHosts.set(form, [...numberedHosts.get(form) ?? [], numbered])
+      if (claimed) claimedIds.add(form)
       if (authored) {
-        sites.push({
+        const site: ReferenceSite = {
           kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored,
           ...(localDrop ? { localDrop } : {}), ...(xref ? { xref } : {}), ...(fragment ? { fragment } : {}),
           ...(spellsNumber ? { numberable: true } : {}),
-        })
+        }
+        sites.push(site)
+        if (numbered) numbered.site = site
       }
     }
     if (VERBATIM.has(node.type!)) {
@@ -184,9 +197,7 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
         // The engine matches the NFC form and links the anchor's own id (carve-js `resolveXrefs`). An authored copy the
         // render does not resolve (a snippet body) is matched the same way against the target tree.
         const href = crossref.resolved(node).href
-        const nfc = target.normalize('NFC')
-        const key = typeof href === 'string' && href.startsWith('#') ? href.slice(1)
-          : crossref.target(target, true) === null && crossref.target(nfc, true) !== null ? nfc : target
+        const key = typeof href === 'string' && href.startsWith('#') ? href.slice(1) : crossref.xrefId(target) ?? target
         sites.push({ kind: 'heading', key, declaration: false, node, range: range(at.start, at.end), keyRange: written ? range(keyStart, keyStart + target.length) : null })
         return
       }
@@ -264,6 +275,14 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
     }
   }
   walkNodes(doc, visit)
+  for (const id of claimedIds) {
+    const hosts = numberedHosts.get(id) ?? []
+    const first = hosts.reduce<typeof hosts[number] | undefined>((best, next) => !best || crossref.precedes(next.host, best.host) ? next : best, undefined)
+    for (const { site } of hosts) {
+      if (site && site === first?.site) site.xref = true
+      else if (site) delete site.xref
+    }
+  }
 
   for (const node of doc.children) {
     if (node.type !== 'footnote' || node.pos === undefined) continue
@@ -359,10 +378,6 @@ function size(range: Range): number {
 
 // Where a block's authored id is written: its opener or an attribute line of its span.
 // A code include becomes its listing only where a merge expands it; a numbered caption already says it is numbered.
-function startsBefore(pos: SourcePosition, host: SourcePosition | undefined): boolean {
-  return host?.startOffset !== undefined && pos.startOffset !== undefined && pos.startOffset < host.startOffset
-}
-
 function numberedInclude(node: AstNode): boolean {
   return node.type === 'include' && numberedCaption(node)
 }
