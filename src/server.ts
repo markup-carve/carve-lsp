@@ -90,6 +90,7 @@ import { fileRenameEdits } from './file-rename-links.js'
 import { backlinks, generatedNavigation, rebuildImpact, workspaceGraph } from './workspace-graph.js'
 import { indexWorkspace } from './workspace-loader.js'
 import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
 import { VersionedCache } from './versioned-cache.js'
 import { includeCompletions } from './include-completion.js'
 import { carveSection, DEFAULT_CARVE_SETTINGS, mergeCarveSettings, readProjectSection, type CarveSettings } from './settings.js'
@@ -767,8 +768,22 @@ connection.onRequest(DefinitionRequest.type, (params) => {
 connection.onRequest(ReferencesRequest.type, (params) => {
   const document = documents.get(params.textDocument.uri)
   if (!document) return null
-  return referencesRequest(workspaceIndex, document.uri, document.getText(), params.position, params.context, includeOptions(document))
+  return referencesRequest(workspaceIndex, document.uri, document.getText(), params.position, params.context, includeOptions(document), {
+    includesFor: (uri) => jobIncludeOptions(uri, includeGate(), mainCaches, false),
+    canonical: canonicalUri,
+  })
 })
+
+// A file opened through a symlink and the real path a merge reads are one file.
+function canonicalUri(uri: string): string {
+  const path = fsPath(uri)
+  if (!path) return uri
+  try {
+    return pathToFileURL(realpathSync(path)).toString()
+  } catch {
+    return uri
+  }
+}
 
 connection.languages.semanticTokens.on((params) => {
   const document = documents.get(params.textDocument.uri)

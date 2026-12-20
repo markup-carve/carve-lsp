@@ -59,6 +59,7 @@ export function documentReferences(
     mergedUris: model.crossref?.mergedUris() ?? [],
     unanchored: unanchoredDeclarationAt(model, position),
     unrendered: unrenderedUsages(model),
+    declaredLine: declaredLineAt(model, position),
   }
 }
 
@@ -71,6 +72,8 @@ export interface DocumentReferences {
   unanchored: boolean
   /** Where the crossref usages the render does not write start (`line:character` of the index range). */
   unrendered: Set<string>
+  /** The line of the host whose id the cursor declares, if it is on one. */
+  declaredLine: number | undefined
 }
 
 // A host whose id an earlier host took renders no anchor that any usage reaches.
@@ -92,6 +95,55 @@ function unrenderedUsages(model: ReferenceModel): Set<string> {
     unrendered.add(`${start.line}:${start.character}`)
   }
   return unrendered
+}
+
+function declaredLineAt(model: ReferenceModel, position: Position): number | undefined {
+  const heading = model.sites.find((site) =>
+    site.kind === 'heading' && site.declaration && site.node?.pos !== undefined &&
+    (ownStartLine(site.node.pos, model.lines) === position.line || (site.keyRange !== null && contains(site.keyRange, position))))
+  if (heading) return ownStartLine(heading.node!.pos!, model.lines)
+  return captionIdDeclaredAt(model, position)?.line ?? listingDeclaredAt(model, position.line)?.line
+}
+
+/**
+ * The usages that `includer`'s own merged resolution sends to the host on `line` of `target`, a file its merge reads:
+ * the root's usages under their authored id range, and those in its other included files. A usage counts by where it
+ * resolves, whatever id the merge gave the host (§19 I5) and whatever other file spells that id too.
+ */
+export function referencesFromIncluder(includer: string, source: string, includes: IncludeOptions, target: string, line: number,
+  canonical: (uri: string) => string): Location[] {
+  const model = referenceModel(source, includes)
+  const crossref = model.crossref
+  if (!crossref?.merged || !crossref.mergedUris().some((merged) => canonical(merged) === target)) return []
+  const isHost = (pos: SourcePosition): boolean => {
+    const file = crossref.fileOf(pos)
+    return file != null && canonical(file.uri) === target && ownStartLine(pos, file.lines) === line
+  }
+  const locations: Location[] = []
+  for (const id of usedIds(model, crossref)) {
+    for (const [xref, collapsed] of [[true, false], [false, false], [false, true]] as const) {
+      const found = crossref.target(id, xref, collapsed)
+      if (!found || !isHost(found.pos)) continue
+      const declaration = declarationAt(model, found.pos, found.kind === 'heading' ? 'heading' : 'caption')
+      locations.push(...collectRefs(includer, model, id, declaration, { includeDeclaration: false }, true))
+      break
+    }
+  }
+  return dedup(locations)
+}
+
+// Every id a usage of the merged document names: the root's sites and the crossrefs and links of its included files.
+function usedIds(model: ReferenceModel, crossref: CrossrefModel): Set<string> {
+  const ids = new Set<string>()
+  for (const site of model.sites) if (site.kind === 'heading' && !site.declaration && site.key !== '') ids.add(site.key)
+  walkNodes(crossref.targets, (node) => {
+    if (fileOf(node) === undefined) return
+    if (node.type === 'xref' && node.namespace === 'heading') ids.add(String(node.key))
+    if (node.type !== 'link' && node.type !== 'image') return
+    const href = crossref.resolvedTarget(node).href
+    if (typeof href === 'string' && href.startsWith('#')) ids.add(href.slice(1))
+  })
+  return ids
 }
 
 function groupAt(uri: string, model: Lookup, position: Position, context: ReferenceContext): Location[] | null {
@@ -317,6 +369,7 @@ function collectRefs(
   id: string,
   declaration: Declaration,
   context: ReferenceContext,
+  keyed = false,
 ): Location[] {
   const locs: Location[] = []
   const defLine = declaration.line
@@ -352,7 +405,7 @@ function collectRefs(
     // A collapsed [text][] reaches headings only - see the note on this function. Its key is the heading the render
     // linked by its text.
     if (site.implicit && declaration.kind !== 'heading') continue
-    locs.push({ uri, range: site.range })
+    locs.push({ uri, range: keyed ? site.keyRange ?? site.range : site.range })
   }
   if (model.crossref?.merged) for (const usage of includedUsages(model.crossref, id, declaration, reachesHere)) locs.push(usage)
 
