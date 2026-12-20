@@ -2,7 +2,7 @@ import { MergedAnchors } from './merged-anchors.js'
 import { ActiveFiles } from './active-files.js'
 import { scanFileDependencies } from './incoming-files.js'
 import { type Position } from 'vscode-languageserver-types'
-import { usageDefinitions, type DefinitionLookup } from './definition.js'
+import { modelDefinitions, usageDefinitions, type DefinitionLookup } from './definition.js'
 import { workspaceDefinition } from './definition-request.js'
 import { type IncludeOptions } from './includes.js'
 import { type WorkspaceIndex } from './workspace-index.js'
@@ -45,9 +45,13 @@ export interface GraphOptions {
 export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}): WorkspaceGraphSnapshot {
   const documents = index.documents()
   const known = new Set(documents.map(({ uri }) => uri))
-  const indexedUri = indexedAlias(known, options.canonical)
+  const identities = new Map<string, string>()
+  const canonical = options.canonical && ((uri: string) => {
+    if (!identities.has(uri)) identities.set(uri, options.canonical!(uri))
+    return identities.get(uri)!
+  })
+  const indexedUri = indexedAlias(known, canonical)
   let files: ActiveFiles | undefined
-  const canonical = options.canonical
   const active = canonical && (options.openUris || index.sources().some(doc => doc.disk))
     ? () => files ??= new ActiveFiles(index, canonical, options.openUris) : undefined
   const configs = new Map<string, IncludeOptions | undefined>()
@@ -57,6 +61,10 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
   }
   const merged = options.includesFor && documents.some(doc => doc.source.includes('{{'))
     ? new MergedAnchors(index, includesFor, canonical, false, options.openUris) : undefined
+  const resolved = new Map<string, Map<string, DefinitionLookup>>()
+  if (documents.some(doc => doc.tokens.some(token => token.usageStart))) {
+    merged?.collect((uri, source, model) => resolved.set(uri, lookupsByPosition(modelDefinitions(uri, source, model).usages)))
+  }
   const cache = lookupCache(index, known)
   const edges: WorkspaceGraphEdge[] = []
 
@@ -65,7 +73,7 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
     // A crossref or fragment link resolves in its own document first, as go to definition does.
     const hasBraces = document.source.includes('{{')
     const lookups = usages.some((token) => token.kind === 'heading' || (token.kind === 'linkref' && hasBraces))
-      ? usageLookups(cache, document, hasBraces ? includesFor(document.uri) : undefined)
+      ? resolved.get(document.uri) ?? usageLookups(cache, document, hasBraces ? includesFor(document.uri) : undefined)
       : new Map<string, DefinitionLookup>()
     for (const token of usages) {
       const local = lookups.get(positionKey(token.range.start)) ?? { location: null, final: false }

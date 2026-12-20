@@ -36,7 +36,8 @@ export class AnchorIdentity {
     if (usage.crossref) {
       return this.#hosts.find(host => host.uri === usage.uri && host.localXref)
         ?? this.#hosts.find(host => host.uri === usage.uri && host.kind === 'heading' && host.key === usage.key)
-        ?? this.fallback(usage.uri, usage.key) ?? '\0' + this.#form
+        ?? this.fallback(usage.uri, usage.key)
+        ?? this.#hosts.find(host => host.uri === usage.uri && host.xref) ?? '\0' + this.#form
     }
     const exact = this.#hosts.filter(host => host.key === usage.key)
     return exact.find(host => host.uri === usage.uri && host.fragment)

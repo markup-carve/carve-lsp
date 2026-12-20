@@ -101,7 +101,11 @@ export class MergedAnchors {
     return file
   }
 
-  private build(): void {
+  collect(visit: (uri: string, source: string, model: ReturnType<typeof referenceModel>) => void): void {
+    this.build(visit)
+  }
+
+  private build(visit?: (uri: string, source: string, model: ReturnType<typeof referenceModel>) => void): void {
     this.#built = true
     this.#active = new ActiveFiles(this.index, uri => this.file(uri), this.openUris, this.buffer)
     const { chosen, aliases } = this.#active
@@ -113,7 +117,7 @@ export class MergedAnchors {
     for (const [file, { uri, source, disk }] of chosen) {
       if (!source.includes('{{') || (candidates && !candidates.has(file))) continue
       const roots = disk ? diskIncludes(file, aliases.get(file)!, this.includesFor) : [{ uri, includes: this.includesFor(uri) }]
-      for (const root of roots) if (root.includes?.resolver) this.read(root.uri, source, root.includes)
+      for (const root of roots) if (root.includes?.resolver) this.read(root.uri, source, root.includes, visit)
     }
     this.finish()
   }
@@ -151,7 +155,8 @@ export class MergedAnchors {
     if (token.fragment) this.#local.set(`${uri}\0false\0${token.key}`, token)
   }
 
-  private read(uri: string, source: string, options: IncludeOptions): void {
+  private read(uri: string, source: string, options: IncludeOptions,
+    visit?: (uri: string, source: string, model: ReturnType<typeof referenceModel>) => void): void {
     const paths = options.paths ?? portableIncludePaths
     const check: NonNullable<IncludeOptions['resolver']> = (path, context) => {
       const result = options.resolver!(path, context)
@@ -164,6 +169,7 @@ export class MergedAnchors {
     }
     const reads = this.editing ? new ResolverRecord(check) : undefined
     const model = referenceModel(source, withResolver(options, reads?.recording ?? check))
+    visit?.(uri, source, model)
     const tree = model.crossref
     if (!tree?.merged) return
     const file = this.file(uri)

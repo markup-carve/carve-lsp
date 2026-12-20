@@ -93,7 +93,10 @@ export interface UsageDefinitions {
  * resolver, as go to definition reads a crossref.
  */
 export function usageDefinitions(uri: string, source: string, includes?: IncludeOptions): UsageDefinitions {
-  const model = referenceModel(source, includes?.resolver ? includes : undefined)
+  return modelDefinitions(uri, source, referenceModel(source, includes?.resolver ? includes : undefined))
+}
+
+export function modelDefinitions(uri: string, source: string, model: ReferenceModel): UsageDefinitions {
   // Many usages share a target: each distinct one is located once.
   const located = new Map<string, Location | null>()
   const usages = model.sites.filter((site) => site.kind === 'heading' && !site.declaration && (site.keyRange || site.labelStart))

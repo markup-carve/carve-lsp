@@ -19,8 +19,9 @@ export class AnchorEdits {
   preserves(edits: Map<string, TextEdit[]>, matches: IndexedToken[], newName: string): boolean {
     const declaration = matches.find(token => token.declaration)
     const tokens = this.index.tokens().filter(token => anchor(token) && this.merged.active(token))
+    const renamed = new Set(matches)
     for (const [file, changes] of edits) {
-      if (!this.pair(file, changes, declaration, newName)) return false
+      if (!this.pair(file, changes, renamed, newName)) return false
     }
     const updated = tokens.map(token => this.#after.get(token) ?? token)
     const forms = new Set([newName.normalize(), ...matches.map(token => token.key.normalize())])
@@ -28,14 +29,13 @@ export class AnchorEdits {
       before: new AnchorIdentity(tokens, key), after: new AnchorIdentity(updated, key),
     }]))
     const next = groups.get(newName.normalize())!.after
-    const renamed = new Set(matches)
     for (const usage of tokens) {
       if (usage.declaration || usage.locallyHidden) continue
       const changed = renamed.has(usage)
       const group = groups.get(usage.key.normalize())
       if (!group) continue
       const before = changed ? declaration : group.before.resolve(usage)
-      const after = changed ? next.resolve({ ...usage, key: newName }) : group.after.resolve(usage)
+      const after = changed ? next.resolve(this.#after.get(usage)!) : group.after.resolve(this.#after.get(usage) ?? usage)
       const merged = this.merged.target(usage)
       if (merged !== undefined) {
         if (this.merged.own(usage)) continue
@@ -54,18 +54,20 @@ export class AnchorEdits {
     return true
   }
 
-  private pair(uri: string, changes: TextEdit[], declaration: IndexedToken | undefined, newName: string): boolean {
+  private pair(uri: string, changes: TextEdit[], renamed: Set<IndexedToken>, newName: string): boolean {
     const source = this.index.source(uri)
     if (source === undefined) return false
-    const before = this.index.tokens(uri).filter(token => anchor(token) && token.declaration)
+    const before = this.index.tokens(uri).filter(anchor)
     const text = edited(source, changes)
     if (source.includes('[') && labelBindings(source) !== labelBindings(text)) return false
-    const after = scanDocument(uri, text).filter(token => anchor(token) && token.declaration)
+    const after = scanDocument(uri, text).filter(anchor)
     if (before.length !== after.length) return false
     return before.every((host, i) => {
       const updated = after[i]!
+      if (host.kind !== updated.kind || host.declaration !== updated.declaration || host.crossref !== updated.crossref) return false
       this.#after.set(host, updated)
-      return host.kind === updated.kind && (host === declaration ? newName : host.key) === updated.key
+      if (renamed.has(host)) return updated.crossref ? updated.key.normalize() === newName.normalize() : updated.key === newName
+      return !host.declaration || host.key === updated.key
     })
   }
 }

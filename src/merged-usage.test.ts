@@ -574,3 +574,50 @@ test('a definition miss skips unrelated include resolvers', () => {
   assert.equal(found?.uri, root)
   assert.deepEqual(reads, [root])
 })
+
+test('a fragment repeated in the title cannot produce a title-only edit', () => {
+  const index = new WorkspaceIndex()
+  index.update(root, '# Café\n\n[go](#Café "title #Café")', 1)
+  const contents = 'See </#Cafe\u0301>.'
+  index.update(child, contents, 1)
+  assert.equal(renameRequest(index, child, contents, { line: 0, character: 7 }, 'Z'), null)
+})
+
+test('a provisional listing with no other winner keeps its own crossref', () => {
+  const index = new WorkspaceIndex()
+  const source = '{#x}\n{{ example.js @code:js }}\n^ Listing #: L\n\nSee </#x>.'
+  index.update(root, source, 1)
+  const edits = renameRequest(index, root, source, { line: 0, character: 2 }, 'Z')
+  assert.deepEqual(edits?.changes?.[root]?.map(edit => edit.range.start.line), [0, 4])
+})
+
+test('incoming definitions follow quoted hashes and unindexed intermediate documents', () => {
+  for (const path of ['old#1.crv', 'mid.txt']) {
+    const index = new WorkspaceIndex()
+    const contents = 'See </#X>.'
+    const uri = 'file:///book/old%231.crv'
+    index.update(root, '{{ "' + path + '" }}\n\n{#X}\n| t |\n^ Table #: T', 1)
+    index.update(uri, contents, 1)
+    index.update('file:///other.crv', '# X', 1)
+    const includes: IncludeOptions = {
+      includeRoot: '/book', sourcePath: '/book/top.crv',
+      resolver: name => {
+        const id = '/book/' + name
+        const source = name === 'mid.txt' ? '{{ "old#1.crv" }}' : contents
+        return { ok: true, id, watch: id, source, bytes: Buffer.byteLength(source) }
+      },
+    }
+    const includesFor = (file: string) => file === root ? includes : undefined
+    assert.equal(definitionRequest(index, uri, contents, { line: 0, character: 7 }, undefined, undefined, undefined, includesFor)?.uri, root)
+    if (path === 'old#1.crv') assert.equal(workspaceGraph(index, { includesFor }).edges.find(edge => edge.kind === 'include')?.to, uri)
+  }
+})
+
+test('a graph reads the same parent once for links in both directions', () => {
+  const { index, includes } = book('# Parent\n\nSee </#Child>.', '# Child\n\nSee </#Parent>.')
+  let calls = 0
+  const resolver: NonNullable<IncludeOptions['resolver']> = (...args) => { calls++; return includes.resolver!(...args) }
+  const graph = workspaceGraph(index, { includesFor: uri => uri === root ? { ...includes, resolver } : undefined })
+  assert.equal(graph.edges.filter(edge => edge.kind === 'reference' && edge.to).length, 2)
+  assert.equal(calls, 1)
+})
