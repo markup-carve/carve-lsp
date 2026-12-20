@@ -342,3 +342,38 @@ test('references from a shared usage report both reachable parents (#769)', () =
   assert.deepEqual(found?.map(location => location.uri).sort(), [child, second, root])
   assert.equal(renameRequest(index, child, contents, pos, 'Z', undefined, includesFor), null)
 })
+
+test('updated first-open alias cannot outrank the buffer used by the resolver (#769)', () => {
+  const { index, includes, source } = book('See </#X>.', '# X')
+  const alias = 'file:///link/child.crv'
+  index.update(alias, '# X', 1)
+  index.update(child, '# Other', 2)
+  const edit = renameRequest(index, root, source, { line: 2, character: 7 }, 'B', includes, undefined,
+    uri => uri.replace('/link/', '/book/'), [root, child, alias])
+  assert.deepEqual(Object.keys(edit?.changes ?? {}).sort(), [root, alias])
+})
+
+test('rename refuses a new local winner at a standalone usage (#769)', () => {
+  const index = new WorkspaceIndex()
+  const source = '# Z\n\nSee </#Cafe\u0301>.'
+  index.update(root, source, 1)
+  index.update(child, '# Café', 1)
+  assert.equal(renameRequest(index, root, source, { line: 2, character: 7 }, 'Z'), null)
+})
+
+test('line-selected code retains its contents when a heading gains an attribute (#769)', () => {
+  const { index, includes, source } = book('See </#X>.', '# X')
+  index.update('file:///book/code.crv', '{{ child.crv @lines:1-1 @code }}', 1)
+  const edit = renameRequest(index, root, source, { line: 2, character: 7 }, 'B', includes,
+    file => ({ ...includes, sourcePath: new URL(file).pathname }))
+  assert.equal(edit, null)
+})
+
+test('replay canonicalizes once per file (#769)', () => {
+  const { index, includes, source } = book('See </#X>. '.repeat(1000), '# X')
+  let calls = 0
+  const edit = renameRequest(index, root, source, { line: 2, character: 7 }, 'B', includes, undefined,
+    file => { calls++; return file })
+  assert.ok(edit)
+  assert.equal(calls, 2)
+})

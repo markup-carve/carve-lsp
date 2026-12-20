@@ -1,4 +1,4 @@
-import { preservesStandalone } from './anchor-edits.js'
+import { AnchorEdits } from './anchor-edits.js'
 import type { MergedAnchors } from './merged-anchors.js'
 import { AnchorIdentity } from './anchor-identity.js'
 import { ownStartLine } from './tree.js'
@@ -316,7 +316,7 @@ export class WorkspaceIndex {
       edits.set(token.uri, entries)
     }
     if (target.kind === 'citation' && !citationRenamePreservesKeys(this.#documents, edits, target.key, newName)) return null
-    if (anchorKind(target.kind) && merged && (!preservesStandalone(this, edits, matches, newName) || !merged.preserves(edits))) return null
+    if (anchorKind(target.kind) && merged && (!new AnchorEdits(this, merged).preserves(edits, matches, newName) || !merged.preserves(edits))) return null
     return { changes: Object.fromEntries(edits) }
   }
 }

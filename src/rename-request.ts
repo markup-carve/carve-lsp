@@ -137,7 +137,7 @@ export function prepareRenameRequest(
 /** `textDocument/rename`: the index's edit across files, else the open document's label edit. */
 export function renameRequest(
   index: WorkspaceIndex, uri: string, source: string, position: Position, newName: string, includes?: IncludeOptions,
-  includesFor?: (file: string) => IncludeOptions | undefined, canonical?: (file: string) => string,
+  includesFor?: (file: string) => IncludeOptions | undefined, canonical?: (file: string) => string, openUris?: readonly string[],
 ): WorkspaceEdit | null {
   const context = RenameContext.of(source, includes)
   const renamer = renamerAt(context, index, uri, position)
@@ -152,7 +152,7 @@ export function renameRequest(
     }
     return !contexts.get(token.uri)?.headingLabel(token)
   }
-  const merged = new MergedAnchors(index, file => file === uri ? includes : includesFor?.(file), canonical, true)
+  const merged = new MergedAnchors(index, file => file === uri ? includes : includesFor?.(file), canonical, true, openUris)
   const edit = index.rename(uri, position, newName, editable, merged) ?? (fallback ? renameEdits(uri, source, position, newName, context?.plain) : null)
   return edit && withoutHeadingLabels(context, uri, position, edit)
 }

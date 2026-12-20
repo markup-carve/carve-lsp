@@ -32,7 +32,7 @@ export class AnchorIdentity {
     return best
   }
 
-  private resolve(usage: Anchor): IndexedToken | string {
+  resolve(usage: Anchor): IndexedToken | string {
     if (usage.crossref) {
       return this.#hosts.find(host => host.uri === usage.uri && host.xref && host.key === usage.key)
         ?? this.#hosts.find(host => host.uri === usage.uri && host.kind === 'heading' && host.key === usage.key)
@@ -71,7 +71,7 @@ export class AnchorIdentity {
       ? new AnchorIdentity(tokens, target.key, this.merged) : this
     return tokens.filter(token => {
       if (token.kind !== 'heading' && token.kind !== 'caption') return false
-      if (token.declaration) return this.merged && !this.merged.active(token) ? null : token === target
+      if (token.declaration) return token === target
       const answer = this.merged?.target(token)
       if (answer !== undefined) return typeof target !== 'string' && this.merged!.reaches(token, target)
       return !token.locallyHidden && group.related(token) && group.resolve(token) === target

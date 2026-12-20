@@ -30,7 +30,8 @@ export class MergedAnchors {
 
   constructor(private readonly index: WorkspaceIndex,
     private readonly includesFor: (uri: string) => IncludeOptions | undefined,
-    private readonly canonical: (uri: string) => string = uri => uri, private readonly editing = false) {}
+    private readonly canonical: (uri: string) => string = uri => uri, private readonly editing = false,
+    private readonly openUris?: readonly string[], private readonly buffer?: (file: string) => { uri: string } | undefined) {}
 
   active(token: IndexedToken): boolean {
     if (!this.#built) this.build()
@@ -79,13 +80,15 @@ export class MergedAnchors {
   private build(): void {
     this.#built = true
     const sources = this.index.sources()
+    const open = new Map(this.openUris?.map(uri => [this.file(uri), uri]))
     const aliases = new Map<string, Set<string>>()
     const chosen = new Map<string, typeof sources[number]>()
     for (const doc of sources) {
       const file = this.file(doc.uri)
       if (doc.disk) aliases.set(file, (aliases.get(file) ?? new Set()).add(doc.uri))
       const prior = chosen.get(file)
-      if (!prior || (prior.disk !== doc.disk ? prior.disk : prior.read < doc.read)) chosen.set(file, doc)
+      const active = open.get(file) ?? this.buffer?.(file)?.uri
+      if (active ? active === doc.uri : !prior || (doc.disk ? prior.disk && prior.read < doc.read : true)) chosen.set(file, doc)
     }
     for (const doc of sources) if (chosen.get(this.file(doc.uri)) !== doc) this.#ignored.add(doc.uri)
     if (!sources.some(doc => doc.source.includes('{{'))) return
@@ -137,7 +140,7 @@ export class MergedAnchors {
     const tree = model.crossref
     if (!tree?.merged) return
     const file = this.file(uri)
-    if (reads) this.#replays.push(new AnchorReplay(file, source, options, reads, tree.mergedUris(), this.canonical))
+    if (reads) this.#replays.push(new AnchorReplay(file, source, options, reads, tree.mergedUris(), uri => this.file(uri)))
     for (const site of model.sites) {
       if (site.kind !== 'heading' || site.declaration || site.implicit) continue
       const usage = this.#usages.get(place(file, site.range.start))

@@ -39,6 +39,7 @@ function bindings(tree: CrossrefModel, uri: string, source: string, inserted: Re
     const insertion = at && inserted.size ? inserted.get(canonical(at.uri)) : undefined
     const original = insertion !== undefined && line > insertion ? line - 1 : line
     const kind = `${file}\0${node.type}\0${original}`
+    if (node.type === 'code_block' && file && typeof node.value === 'string') return kind + '\0' + node.value
     if (node.type !== 'xref' && node.type !== 'link' && node.type !== 'image') return kind
     const href = tree.resolvedTarget(node).href
     const id = typeof href === 'string' && href.startsWith('#') ? href.slice(1)
