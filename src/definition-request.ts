@@ -1,6 +1,7 @@
 import { type Location, type Position } from 'vscode-languageserver-types'
 import { definitionLookup, type DefinitionLookup } from './definition.js'
-import { crossrefDeclaration, type IndexedToken, type WorkspaceIndex } from './workspace-index.js'
+import { AnchorIdentity } from './anchor-identity.js'
+import { type IndexedToken, type WorkspaceIndex } from './workspace-index.js'
 import { type IncludeOptions } from './includes.js'
 
 /**
@@ -29,14 +30,20 @@ export function workspaceDefinition(index: WorkspaceIndex, uri: string, local: D
   // text is its own token. A crossref reaches a heading or the numbered host, a fragment link the host the render gives the id first.
   const usage = local.usage
   if (usage !== undefined && (token === null || token.kind === 'heading' || token.kind === 'caption')) {
+    if (usage.xref) return crossrefLocation(index, uri, usage.key)
     const candidates = index.definitions('heading', usage.key, uri).filter((found) => found.uri !== uri && !found.localDrop)
     // The host its own render gives the id first wins over one that spells it later (a heading in a footnote).
-    const target = usage.xref ? candidates.find((found) => found.xref === true) ?? crossrefDeclaration(candidates)
-      : candidates.find((found) => found.fragment === true) ?? candidates.find((found) => found.kind === 'heading')
+    const target = candidates.find((found) => found.fragment === true) ?? candidates.find((found) => found.kind === 'heading')
     return target ? { uri: target.uri, range: target.range } : null
   }
   // Unmerged, a usage never reaches a declaration its own document's render drops; on a declaration, a merge may.
+  if (token?.crossref) return crossrefLocation(index, uri, token.key)
   const candidates = token ? index.definitions(token.kind, token.key, uri).filter((found) => token.declaration || !found.localDrop) : []
-  const target = token?.crossref ? crossrefDeclaration(candidates) : candidates[0]
+  const target = candidates[0]
+  return target ? { uri: target.uri, range: target.range } : null
+}
+
+function crossrefLocation(index: WorkspaceIndex, uri: string, key: string): Location | null {
+  const target = new AnchorIdentity(index.tokens(), key).fallback(uri, key)
   return target ? { uri: target.uri, range: target.range } : null
 }

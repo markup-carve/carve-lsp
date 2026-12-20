@@ -61,7 +61,7 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
         kind: token.kind === 'citation' ? 'citation' : 'reference',
         from: document.uri,
         to: definition ? indexedUri(definition.uri) : null,
-        key: token.key,
+        key: token.crossref && local.usage ? local.usage.key : token.key,
       })
     }
     for (const dependency of scanFileDependencies(document.uri, document.source)) {

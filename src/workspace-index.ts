@@ -1,3 +1,5 @@
+import { AnchorIdentity, type MergedTarget } from './anchor-identity.js'
+import { ownStartLine } from './tree.js'
 import { citationRenamePreservesKeys } from './citation-rename.js'
 import {
   DiagnosticSeverity,
@@ -50,6 +52,7 @@ export interface IndexedToken {
   crossref?: boolean
   /** A caption declaration that spells a number its own document may not give it, which an including document can. */
   numberable?: boolean
+  hostLine?: number
 }
 
 /** Where a references query starts: a declaration or a usage, and whether that usage is a crossref. */
@@ -221,7 +224,10 @@ export class WorkspaceIndex {
    * declaration, crossref usages count when it is one they reach; otherwise when any declaration is.
    */
   references(kind: IndexedKind, key: string, includeDeclaration = false, from?: string, origin?: ReferenceOrigin): Location[] {
-    const matches = this.tokens().filter((token) => sameIdentity(token, kind, key, from) && !token.localDrop)
+    const tokens = this.tokens()
+    const matches = (anchorKind(kind) && origin && from !== undefined
+      ? new AnchorIdentity(tokens, key).matches(tokens, from, key, origin)
+      : tokens.filter(token => sameIdentity(token, kind, key, from))).filter(token => !token.localDrop)
     const reached = matches.some((token) => token.declaration && crossrefReaches(token))
     if (origin?.crossref && !reached) return []
     const crossrefsCount = origin?.declaration ? crossrefReaches(origin) : reached
@@ -249,7 +255,8 @@ export class WorkspaceIndex {
     for (const token of tokens) {
       // The engine reports snippet findings over the expanded tree (C2-N-090, C2-N-093).
       if (token.kind === 'snippet') continue
-      if (!token.declaration && this.definitions(token.kind, token.key, uri).length === 0) {
+      if (!token.declaration && this.definitions(token.kind, token.key, uri).length === 0 &&
+        !(token.crossref && new AnchorIdentity(this.tokens(), token.key).fallback(uri, token.key))) {
         diagnostics.push({
           range: token.range,
           severity: DiagnosticSeverity.Warning,
@@ -277,11 +284,15 @@ export class WorkspaceIndex {
     return diagnostics
   }
 
-  rename(uri: string, position: Position, newName: string, editable: (token: IndexedToken) => boolean = () => true): WorkspaceEdit | null {
+  rename(uri: string, position: Position, newName: string, editable: (token: IndexedToken) => boolean = () => true, merged?: MergedTarget): WorkspaceEdit | null {
     const target = this.#renameTarget(uri, position)
     if (target?.kind === 'snippet' && newName.startsWith('$')) newName = newName.slice(1)
     if (!target || !editable(target)) return null
-    const matches = this.tokens().filter((token) => sameIdentity(token, target.kind, target.key, uri) && editable(token))
+    const tokens = this.tokens()
+    const matches = anchorKind(target.kind)
+      ? new AnchorIdentity(tokens, target.key, merged).matches(tokens, uri, target.key, target)
+      : tokens.filter(token => sameIdentity(token, target.kind, target.key, uri) && editable(token))
+    if (!matches.length) return null
     if (matches.some((token) => token.unsafeRename)) return null
     const legacyCitation = target.kind === 'citation' && matches.some((token) =>
       isLegacyCitation(this.#documents.get(token.uri)?.source, token.range))
@@ -318,6 +329,7 @@ function scanTokens(uri: string, source: string): IndexedToken[] {
     const range = site.keyRange ?? (site.generated ? site.range : null)
     if (!range) continue
     const token: IndexedToken = { kind: site.kind, key: site.key, uri, declaration: site.declaration, range }
+    if (site.declaration && anchorKind(site.kind) && site.node?.pos) token.hostLine = ownStartLine(site.node.pos, model.lines)
     if (site.generated) token.generated = true
     if (site.localDrop) token.localDrop = true
     if (site.xref) token.xref = true

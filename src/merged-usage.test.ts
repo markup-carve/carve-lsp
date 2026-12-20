@@ -44,3 +44,12 @@ test('legacy patterns in a heading label stay out of citation edits (#786)', () 
     assert.equal(renameRequest(index, root, source, position, 'B', includes), null)
   }
 })
+
+test('rename follows the included numbered target over an unrelated heading (#769)', () => {
+  const { index, source, includes } = book('See </#Café>.', '{id="Café"}\n| t |\n^ Table #: T\n')
+  index.update('file:///book/other.crv', '{id="Cafe\u0301"}\n# X\n', 1)
+  const edit = renameRequest(index, root, source, { line: 2, character: 8 }, 'B', includes)
+  assert.deepEqual(Object.keys(edit?.changes ?? {}).sort(), [child, root])
+  index.remove(child)
+  assert.equal(renameRequest(index, root, source, { line: 2, character: 8 }, 'B', includes), null)
+})

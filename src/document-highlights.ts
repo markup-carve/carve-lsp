@@ -12,7 +12,8 @@ export function documentHighlights(uri: string, source: string, position: Positi
     position.character <= token.range.end.character)
   if (!target) return []
   return tokens
-    .filter((token) => token.kind === target.kind && token.key === target.key)
+    .filter((token) => token.kind === target.kind && (token.key === target.key ||
+      (token.crossref && target.crossref && token.key.normalize() === target.key.normalize())))
     .map((token) => ({
       range: token.range,
       kind: token.declaration ? DocumentHighlightKind.Write : DocumentHighlightKind.Read,

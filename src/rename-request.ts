@@ -1,3 +1,4 @@
+import { MergedRename } from './merged-rename.js'
 import { type Position, type Range, type WorkspaceEdit } from 'vscode-languageserver-types'
 import { prepareRename, renameEdits } from './rename.js'
 import { contains, referenceModel, siteAt, type ReferenceModel, type ReferenceSite } from './reference-sites.js'
@@ -149,6 +150,7 @@ export function renameRequest(
     }
     return !contexts.get(token.uri)?.headingLabel(token)
   }
-  const edit = index.rename(uri, position, newName, editable) ?? (fallback ? renameEdits(uri, source, position, newName, context?.plain) : null)
+  const merged = new MergedRename(index, file => file === uri ? includes : includesFor?.(file))
+  const edit = index.rename(uri, position, newName, editable, token => merged.target(token)) ?? (fallback ? renameEdits(uri, source, position, newName, context?.plain) : null)
   return edit && withoutHeadingLabels(context, uri, position, edit)
 }
