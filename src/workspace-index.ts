@@ -29,7 +29,7 @@ export interface IndexedToken {
   label?: string
   /** Source decorations inside this key cannot be preserved by one replacement edit. */
   unsafeRename?: boolean
-  /** A declaration its own document's render drops: it answers only files that include that document. */
+  /** A declaration its own document's render drops: only a merged document can tell whether it renders. */
   localDrop?: boolean
 }
 
@@ -146,11 +146,11 @@ export class WorkspaceIndex {
     return this.tokens().filter((token) => token.declaration && sameIdentity(token, kind, key, from))
   }
 
-  /** A declaration `from`'s own render drops is left out: it answers only files that include `from`. */
+  /** A declaration its own document's render drops is left out: only a merged document can tell whether it renders. */
   references(kind: IndexedKind, key: string, includeDeclaration = false, from?: string): Location[] {
     return this.tokens()
       .filter((token) => (includeDeclaration || !token.declaration) && sameIdentity(token, kind, key, from) &&
-        !(token.localDrop && token.uri === from))
+        !token.localDrop)
       .map(({ uri, range }) => ({ uri, range }))
   }
 

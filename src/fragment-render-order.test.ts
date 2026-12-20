@@ -177,3 +177,11 @@ test('references from a link to a snippet-dropped id leave out the dropped decla
   index.update(uri, source, 1)
   assert.deepEqual(referencesRequest(index, uri, source, { line: 3, character: 10 }, { includeDeclaration: true })?.map((l) => l.range.start.line), [3])
 })
+
+test('a dropped id in another file answers no usage fallback', () => {
+  const source = '{#x}\n{% hidden %}\n\nSee [go](#x).\n'
+  const index = new WorkspaceIndex()
+  index.update('file:///a.crv', source, 1)
+  index.update('file:///b.crv', source, 1)
+  assert.equal(definitionRequest(index, 'file:///a.crv', source, { line: 3, character: 10 }), null)
+})
