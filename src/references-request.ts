@@ -168,7 +168,8 @@ function includingReferences(index: WorkspaceIndex, uri: string, host: DeclaredH
 
 // A disk snapshot resolves relative includes from its real path, whichever alias the index read first (#778), inside
 // the real path's own root. Only a real path no workspace root holds takes the widest root an alias gets that holds
-// it: a workspace opened through a symlink takes its root from the link.
+// it: a workspace opened through a symlink takes its root from the link. A real path outside every alias's root
+// merges as an alias with a declared root does, the way its open buffer would.
 function diskIncludes(file: string, aliases: Set<string>, includesFor: (uri: string) => IncludeOptions | undefined): IncludeOptions | undefined {
   const real = file.startsWith('file:') ? fileURLToPath(file) : undefined
   if (real === undefined) return includesFor(file)
@@ -176,14 +177,15 @@ function diskIncludes(file: string, aliases: Set<string>, includesFor: (uri: str
   if (own && !own.rootFromDirectory) return own
   // Every root holding the real path is one of its ancestors, so the shortest is the widest.
   const span = (options: IncludeOptions): number => options.includeRoot?.length ?? Infinity
+  const declared = [...aliases].sort().map(includesFor).filter((options) => options !== undefined && !options.rootFromDirectory)
   let widest: IncludeOptions | undefined
-  for (const alias of [...aliases].sort()) {
-    const options = includesFor(alias)
-    if (!options || (options.includeRoot !== undefined && !holds(options.includeRoot, real))) continue
-    if (!widest || span(options) < span(widest)) widest = options
+  for (const options of declared) {
+    if (options!.includeRoot !== undefined && !holds(options!.includeRoot, real)) continue
+    if (!widest || span(options!) < span(widest)) widest = options
   }
-  widest ??= own
-  return widest && { ...widest, sourcePath: real }
+  if (widest) return { ...widest, sourcePath: real }
+  if (declared[0]) return declared[0]
+  return own && { ...own, sourcePath: real }
 }
 
 function holds(root: string, file: string): boolean {

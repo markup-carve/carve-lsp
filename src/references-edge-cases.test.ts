@@ -400,3 +400,46 @@ test('an inactive citation inside a bibliography link answers the link heading',
     assert.deepEqual(both(source, { line: 4, character }), { at: main, request: main }, `column ${character}`)
   }
 })
+
+// Only an `@` that follows a letter or digit, itself or through its sign, is an address: `[see:@doe]` cites `doe`.
+test('a legacy citation key after punctuation stays a citation', () => {
+  const source = '[@doe]: Entry\n\nSee [see:@doe] and [@doe] and [x(@doe)].\n'
+  const expected = ['0:2', '2:10', '2:21', '2:34']
+  assert.deepEqual(both(source, { line: 2, character: 21 }), { at: expected, request: expected })
+})
+
+// A disk snapshot read only through a workspace link whose real file no workspace root holds keeps the link's root,
+// as the buffer open under that link does.
+test('incoming references through a link to a file outside the workspace keep the link\'s root (#778)', () => {
+  const book: Record<string, string> = {
+    '/external/top.crv': '{{ middle.crv }}\n\nSee </#A>.\n',
+    '/book/middle.crv': '{{ b.crv }}\n\n# A\n',
+    '/book/b.crv': 'b\n',
+  }
+  const real = (file: string): string => file === '/book/link.crv' ? '/external/top.crv' : file
+  const uri = (file: string): string => pathToFileURL(file).toString()
+  const canonical = (at: string): string => uri(real(new URL(at).pathname))
+  const includesFor = (at: string): IncludeOptions => {
+    const file = new URL(at).pathname
+    const inside = file.startsWith('/book/')
+    const root = inside ? '/book' : path.posix.dirname(file)
+    const resolver: IncludeResolver = (written, context): IncludeResolved => {
+      const from = context.stack.at(-1) ?? context.sourcePath ?? file
+      const id = real(path.posix.join(path.posix.dirname(from), written))
+      if (!id.startsWith(`${root}/`)) return { ok: false, id: written, denial: 'outside-root' }
+      const source = book[id]
+      return source === undefined ? { ok: false, id, denial: 'not-found' } : { ok: true, id, watch: id, source, bytes: Buffer.byteLength(source, 'utf8') }
+    }
+    return { resolver, sourcePath: file, includeRoot: root, ...(inside ? {} : { rootFromDirectory: true }) }
+  }
+  const run = (open: boolean): string[] => {
+    const index = new WorkspaceIndex()
+    index.update(uri('/book/link.crv'), book['/external/top.crv']!, open ? 1 : 'disk:1')
+    index.update(uri('/book/middle.crv'), book['/book/middle.crv']!, 'disk:1')
+    const found = referencesRequest(index, uri('/book/middle.crv'), book['/book/middle.crv']!, { line: 2, character: 2 }, { includeDeclaration: false },
+      includesFor(uri('/book/middle.crv')), { includesFor, canonical })
+    return (found ?? []).map((location) => `${location.uri.split('/').at(-1)} ${location.range.start.line}:${location.range.start.character}`)
+  }
+  assert.deepEqual(run(true), ['link.crv 2:7'], 'open buffer')
+  assert.deepEqual(run(false), ['link.crv 2:7'], 'disk snapshot')
+})
