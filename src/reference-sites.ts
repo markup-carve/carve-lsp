@@ -27,6 +27,8 @@ export interface ReferenceSite {
   generated?: boolean
   /** An unbound `[Heading][]` or `[text][Heading]` the engine resolved to a heading; `label` holds the label as written. */
   implicit?: boolean
+  /** Authored label position for matching an implicit reference to its standalone token. */
+  labelStart?: Position
   /** Text before a heading's `#` on its line, for inserting an attribute line inside a container. */
   prefix?: string
   label?: string
@@ -261,10 +263,10 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
           const resolvedHref = crossref.resolved(node).href
           const target = typeof resolvedHref === 'string' ? resolvedHref : ''
           if (!definedLabels.has(key) && node.refForm !== 'shortcut' && target.startsWith('#')) {
-            sites.push({ kind: 'heading', key: target.slice(1), declaration: false, implicit: true, label: rawLabel, node, range: range(at.start, at.end), keyRange: null })
+            sites.push({ kind: 'heading', key: target.slice(1), declaration: false, implicit: true, labelStart: keyRange?.start, label: rawLabel, node, range: range(at.start, at.end), keyRange: null })
           } else if (!definedLabels.has(key) && node.refForm !== 'shortcut' && node.type === 'link' && target === '' && crossref.merged) {
             // The merged render leaves it literal: an implicit heading reference that reaches nothing (empty key).
-            sites.push({ kind: 'heading', key: '', declaration: false, implicit: true, label: rawLabel, node, range: range(at.start, at.end), keyRange: null })
+            sites.push({ kind: 'heading', key: '', declaration: false, implicit: true, labelStart: keyRange?.start, label: rawLabel, node, range: range(at.start, at.end), keyRange: null })
           } else {
             sites.push({ kind: 'linkref', key, declaration: false, node, range: range(at.start, at.end), keyRange })
           }

@@ -96,21 +96,22 @@ export function usageDefinitions(uri: string, source: string, includes?: Include
   const model = referenceModel(source, includes?.resolver ? includes : undefined)
   // Many usages share a target: each distinct one is located once.
   const located = new Map<string, Location | null>()
-  const usages = model.sites.filter((site) => site.kind === 'heading' && !site.declaration && !site.implicit && site.keyRange)
+  const usages = model.sites.filter((site) => site.kind === 'heading' && !site.declaration && (site.keyRange || site.labelStart))
     .map((site) => {
+      const position = site.keyRange?.start ?? site.labelStart!
       const xref = site.node?.type === 'xref'
       // A usage the render drops (an unreferenced footnote, a shadowed snippet body) reaches nothing anywhere.
       if (model.crossref && site.node && !model.crossref.anchored(site.node)) {
-        return { position: site.keyRange!.start, lookup: { location: null, final: true } }
+        return { position, lookup: { location: null, final: true } }
       }
-      const cacheKey = `${xref}\u0000${site.key}`
+      const cacheKey = `${site.implicit === true}:${xref}\u0000${site.key}`
       let location = located.get(cacheKey)
       if (location === undefined) {
         location = crossrefDefinition(uri, source, model, site)
         located.set(cacheKey, location)
       }
       const lookup: DefinitionLookup = { location, final: model.crossref?.merged ?? false, usage: { key: site.key, xref } }
-      return { position: site.keyRange!.start, lookup }
+      return { position, lookup }
     })
   return { includes: model.doc !== null && holdsInclude(model.doc), usages }
 }

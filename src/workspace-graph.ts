@@ -50,7 +50,8 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
   for (const document of documents) {
     const usages = document.tokens.filter((item) => !item.declaration)
     // A crossref or fragment link resolves in its own document first, as go to definition does.
-    const lookups = usages.some((token) => token.kind === 'heading')
+    const hasBraces = document.source.includes('{{')
+    const lookups = usages.some((token) => token.kind === 'heading' || (token.kind === 'linkref' && hasBraces))
       ? usageLookups(cache, document, includesOf(document, options))
       : new Map<string, DefinitionLookup>()
     for (const token of usages) {
