@@ -372,6 +372,8 @@ function scanTokens(uri: string, source: string): IndexedToken[] {
     for (const group of lineText.matchAll(/\[([^[\]]*@[^^[\]]+)\]/g)) {
       if (citationDef && group.index === lineText.indexOf(`[@${citationDef[1]}]`)) continue
       const groupStart = lineStart + group.index!
+      // A reference's own label reads as heading or definition text, never as a citation.
+      if (model.labels.has(`${groupStart + 1}:${groupStart + group[0].length - 1}`)) continue
       while (extensionSpans[spanAt] && extensionSpans[spanAt]!.end <= groupStart) spanAt += 1
       if (extensionSpans[spanAt] && extensionSpans[spanAt]!.start <= groupStart) continue
       for (const cite of group[1]!.matchAll(/@([\p{L}\p{N}_:.+-]+)/gu)) {

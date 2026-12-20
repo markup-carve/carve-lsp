@@ -63,3 +63,15 @@ test('a quote marker after the container prefix is alt text, not prefix (#767)',
   assert.deepEqual(usageEdits('> ![a\n> > b][foo]{title=][foo]{x}\n\n[foo]: /u'), ['1:7-1:10'])
   assert.deepEqual(usageEdits('> ![a\n>> b][foo]{title=][foo]{x}\n\n[foo]: /u'), ['1:6-1:9'])
 })
+
+test('an escaped backslash pair in an image alt text keeps the label range (#787)', () => {
+  assert.deepEqual(usageEdits('![a\\\\z][foo]{title=][foo]{x}\n\n[foo]: /u'), ['0:8-0:11'])
+  assert.deepEqual(usageEdits('![a\\\\\\\\z][foo]{title=][foo]{x}\n\n[foo]: /u'), ['0:10-0:13'])
+})
+
+test('the label range follows the parser in tables, nested containers and tab prefixes', () => {
+  assert.deepEqual(usageEdits('| ![p\\|q][foo]{title=][foo]} | [x][foo] |\n\n[foo]: /u'), ['0:10-0:13', '0:35-0:38'])
+  assert.deepEqual(usageEdits('> - ![a\n>   b][foo]{title=][foo]{x}\n\n[foo]: /u'), ['1:7-1:10'])
+  assert.deepEqual(usageEdits('- item\n\n  ![a\n\tb][foo]{title=][foo]{x}\n\n[foo]: /u'), ['3:4-3:7'])
+  assert.deepEqual(usageEdits('> [a][foo\n> ]{title=][foo]{x}\n\n[foo]: /u'), ['0:6-1:2'])
+})

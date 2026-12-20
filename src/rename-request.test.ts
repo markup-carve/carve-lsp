@@ -171,3 +171,12 @@ test('an image rename does not merge the includes (#772)', () => {
   assert.ok(renameRequest(index, ROOT, source, { line: 2, character: 7 }, 'B', counting))
   assert.equal(calls, 0)
 })
+
+test('a citation pattern in an include-resolved heading label is not renamed as a citation (#786)', () => {
+  const cited = served('{{ child.crv }}\n\n[go [@doe]][user@doe]\n\n[@doe]: Entry.\n', { '/book/child.crv': '# user@doe\n' })
+  const edits = cited.rename(2, 6)?.changes?.[ROOT]?.map((edit) => `${edit.range.start.line}:${edit.range.start.character}-${edit.range.end.line}:${edit.range.end.character}`)
+  assert.deepEqual(edits, ['2:6-2:9', '4:2-4:5'])
+  const collapsed = served('{{ child.crv }}\n\n[user@example.com][]\n', { '/book/child.crv': '# user@example.com\n' })
+  assert.equal(collapsed.prepare(2, 10), null)
+  assert.equal(collapsed.rename(2, 10), null)
+})
