@@ -262,14 +262,28 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
  * reference, which renders and navigates on its own.
  */
 export function crossrefUsageAt(model: ReferenceModel, position: Position): ReferenceSite | null {
-  const usage = siteAt(model, position, (site) => site.kind === 'heading' && !site.declaration)
+  // An implicit reference ends before its end position, which belongs to the text after it.
+  const usage = siteAt(model, position, (site) => site.kind === 'heading' && !site.declaration &&
+    !(site.implicit === true && samePosition(site.range.end, position)))
   if (usage && siteAt(model, position, (site) => site !== usage && site.kind !== 'heading' && within(site.range, usage.range)) !== null) return null
+  if (usage?.implicit && usage.node && inExtension(model, usage.node, model.offsetAt(position))) return null
   // On the boundary, a construct that starts there wins over the usage that ends there.
   const next = usage && samePosition(usage.range.end, position)
     ? siteAt(model, position, (site) => site !== usage && samePosition(site.range.start, position))
     : null
   if (next) return next.kind === 'heading' && !next.declaration ? next : null
   return usage
+}
+
+// Whether the index lies in an inline extension (a citation) inside the link text, which navigates on its own.
+function inExtension(model: ReferenceModel, node: AstNode, index: number): boolean {
+  let inside = false
+  walkNodes(node, (child) => {
+    const pos = child.pos
+    if (inside || child.type !== 'inline_extension' || pos?.startOffset === undefined || pos.endOffset === undefined) return
+    inside = index >= astOffsetToIndex(model.text, pos.startOffset) && index < astOffsetToIndex(model.text, pos.endOffset)
+  })
+  return inside
 }
 
 function samePosition(a: Position, b: Position): boolean {
