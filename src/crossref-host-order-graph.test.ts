@@ -6,7 +6,7 @@ import { documentHighlights } from './document-highlights.js'
 import { referencesRequest } from './references-request.js'
 import { completionAt } from './completion.js'
 import { WorkspaceIndex } from './workspace-index.js'
-import { lookupCache, usageLookups, workspaceGraph } from './workspace-graph.js'
+import { backlinks, lookupCache, rebuildImpact, usageLookups, workspaceGraph } from './workspace-graph.js'
 import { usageDefinitions } from './definition.js'
 import { lazyIncludeOptions, newAnalysisCaches, type IncludeGate } from './analysis-job.js'
 import type { IncludeResolved, IncludeResolver } from './include-path.js'
@@ -273,4 +273,25 @@ test('a graph reuses lookups of a document whose braces are no include, with inc
     usageLookups(lookupCache(index, known), code, includes, compute)
   }
   assert.deepEqual(parsed, [A, B])
+})
+
+test('backlinks and rebuild impact find a target the merge names by another alias of the same file', () => {
+  // The disk snapshot is indexed under its real path, the open buffer under a symlink; only the buffer holds `# Child`.
+  const files: Record<string, string> = { 'top.crv': '{{ child.crv }}\n\nSee </#Child>.\n', 'child.crv': '# Child\n' }
+  const resolver: IncludeResolver = (includePath): IncludeResolved => {
+    const source = files[includePath]
+    const id = `/real/${includePath}`
+    return source === undefined ? { ok: false, id, denial: 'not-found' }
+      : { ok: true, id, watch: id, source, bytes: Buffer.byteLength(source, 'utf8') }
+  }
+  const top = 'file:///real/top.crv'
+  const real = 'file:///real/child.crv'
+  const buffer = 'file:///link/child.crv'
+  const index = indexOf({ [top]: files['top.crv']!, [real]: '', [buffer]: files['child.crv']! })
+  const options = {
+    includesFor: (uri: string) => uri === top ? { resolver, sourcePath: '/real/top.crv', includeRoot: '/real' } : undefined,
+    canonical: (uri: string) => uri.replace('file:///link/', 'file:///real/'),
+  }
+  assert.deepEqual(backlinks(index, buffer, options).map(({ kind, from }) => `${kind} ${from}`), [`reference ${top}`, `include ${top}`])
+  assert.deepEqual(rebuildImpact(index, buffer, options), [top])
 })

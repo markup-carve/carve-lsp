@@ -76,7 +76,8 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
 }
 
 export function backlinks(index: WorkspaceIndex, uri: string, options: GraphOptions = {}): WorkspaceGraphEdge[] {
-  return workspaceGraph(index, options).edges.filter((edge) => edge.to === uri)
+  const target = sameFile(uri, options.canonical)
+  return workspaceGraph(index, options).edges.filter((edge) => target(edge.to))
 }
 
 /** Documents which must be reconsidered when `uri` changes, transitively. */
@@ -85,9 +86,9 @@ export function rebuildImpact(index: WorkspaceIndex, uri: string, options: Graph
   const affected = new Set<string>()
   const pending = [uri]
   while (pending.length > 0) {
-    const target = pending.pop()!
+    const target = sameFile(pending.pop()!, options.canonical)
     for (const edge of edges) {
-      if (edge.to !== target || affected.has(edge.from)) continue
+      if (!target(edge.to) || affected.has(edge.from)) continue
       affected.add(edge.from)
       pending.push(edge.from)
     }
@@ -124,6 +125,21 @@ function indexedAlias(known: ReadonlySet<string>, canonical?: (uri: string) => s
       }
     }
     return aliases.get(canonical(uri)) ?? uri
+  }
+}
+
+/**
+ * Whether an edge target is the file `uri` names: an edge keeps the uri the index or the merge named, which may be
+ * another alias of the file a query names (a symlinked open buffer next to its real-path snapshot).
+ */
+function sameFile(uri: string, canonical?: (uri: string) => string): (target: string | null) => boolean {
+  let real: string | undefined
+  return (target) => {
+    if (target === null) return false
+    if (target === uri) return true
+    if (!canonical) return false
+    real ??= canonical(uri)
+    return canonical(target) === real
   }
 }
 
