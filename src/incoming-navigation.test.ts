@@ -164,3 +164,41 @@ test('a disk alias resolves a selected listing from its physical directory', () 
   assert.equal(workspaceGraph(index, { canonical, includesFor }).edges.find(edge => edge.kind === 'include')?.to, child)
   assert.equal(renameRequest(index, child, '# X', { line: 0, character: 2 }, 'Z', undefined, includesFor, canonical), null)
 })
+
+test('rename rejects an explicit ID collision even without a displaced usage', () => {
+  const { index } = workspace('# Café\n\n{#Z}\n# Other')
+  const source = 'See </#Cafe\u0301>.'
+  index.update(child, source, 2)
+  assert.equal(renameRequest(index, child, source, pos, 'Z'), null)
+})
+
+test('a citation edit cannot turn a collapsed reference into a heading link', () => {
+  const source = '{{ child.crv }}\n\n[see:@doe][]\n\n[@doe]: Entry.'
+  const { index } = workspace(source)
+  const title = '# see:@smith'
+  index.update(child, title, 2)
+  const id = '/book/child.crv'
+  const includes: IncludeOptions = {
+    sourcePath: '/book/root.crv', includeRoot: '/book',
+    resolver: () => ({ ok: true, id, watch: id, source: title, bytes: title.length }),
+  }
+  assert.equal(renameRequest(index, root, source, { line: 4, character: 2 }, 'smith', includes), null)
+})
+
+test('a later failed alias cannot erase a successful disk merge', () => {
+  const index = new WorkspaceIndex()
+  const top = 'file:///a/top.crv'
+  const other = 'file:///z/top.crv'
+  const target = 'file:///a/ch.crv'
+  const source = '{{ ch.crv }}\n\nSee </#X>.'
+  index.update(top, source, 'disk:1')
+  index.update(other, source, 'disk:2')
+  index.update(target, '# X', 1)
+  const canonical = (uri: string) => uri === top || uri === other ? 'file:///outside/top.crv' : uri
+  const includesFor = (uri: string): IncludeOptions | undefined => uri === top || uri === other ? {
+    sourcePath: new URL(uri).pathname, includeRoot: uri === top ? '/a' : '/z',
+    resolver: () => uri === top ? { ok: true, id: '/a/ch.crv', watch: '/a/ch.crv', source: '# X', bytes: 3 }
+      : { ok: false, id: '/z/ch.crv', denial: 'not-found' },
+  } : undefined
+  assert.deepEqual(workspaceGraph(index, { canonical, includesFor }).edges.map(edge => edge.to), [target, target])
+})

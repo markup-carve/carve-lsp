@@ -19,6 +19,8 @@ export class AnchorEdits {
   preserves(edits: Map<string, TextEdit[]>, matches: IndexedToken[], newName: string): boolean {
     const declaration = matches.find(token => token.declaration)
     const tokens = this.index.tokens().filter(token => anchor(token) && this.merged.active(token))
+    if (declaration && declaration.key !== newName && tokens.some(token =>
+      token.declaration && token.uri === declaration.uri && token.key === newName)) return false
     const renamed = new Set(matches)
     for (const [file, changes] of edits) {
       if (!this.pair(file, changes, renamed, newName)) return false

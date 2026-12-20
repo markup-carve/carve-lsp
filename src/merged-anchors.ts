@@ -23,6 +23,7 @@ function place(uri: string, position: Position): string {
 
 /** One request's merged resolutions, including the usages contributed by children. */
 export class MergedAnchors {
+  readonly #reached = new Set<IndexedToken>()
   readonly #external = new Map<string, IndexedToken>()
   readonly #hosts = new Map<string, IndexedToken | null>()
   readonly #usages = new Map<string, IndexedToken>()
@@ -86,11 +87,16 @@ export class MergedAnchors {
     return false
   }
 
+  reached(token: IndexedToken): boolean {
+    return this.#reached.has(token)
+  }
+
   unsafe(token: IndexedToken): boolean {
     return this.#unsafe.has(token) || this.#stale.has(this.file(token.uri))
   }
 
   preserves(edits: Map<string, TextEdit[]>): boolean {
+    if (!this.#built) this.build()
     const changes = new Map<string, TextEdit[]>()
     for (const [uri, entries] of edits) changes.set(this.file(uri), entries)
     return this.#replays.every(replay => replay.preserves(changes))
@@ -241,6 +247,7 @@ export class MergedAnchors {
   private answer(usage: IndexedToken, target: IndexedToken | null): IndexedToken | null {
     let answers = this.#answers.get(usage)
     if (!answers) this.#answers.set(usage, answers = new Set())
+    if (target) this.#reached.add(target)
     answers.add(target)
     return target
   }

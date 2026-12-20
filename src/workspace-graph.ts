@@ -229,10 +229,17 @@ function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: Gr
   const resolved = new Map<string, Map<string, DefinitionLookup>>()
   const bases = new Map<string, string>()
   const excluded = new Set<IndexedToken>()
+  const scores = new Map<string, number>()
   merged?.collect((uri, source, model, config) => {
     const file = canonical?.(uri) ?? uri
+    const score = model.crossref?.mergedUris().length ?? 0
+    if ((scores.get(file) ?? -1) >= score) return
+    scores.set(file, score)
     const skip = headingLabels(model)
-    for (const token of index.tokens(active?.chosen.get(file)?.uri ?? uri)) if (skip(token)) excluded.add(token)
+    for (const token of index.tokens(active?.chosen.get(file)?.uri ?? uri)) {
+      if (skip(token)) excluded.add(token)
+      else excluded.delete(token)
+    }
     resolved.set(file, lookupsByPosition(modelDefinitions(uri, source, model).usages))
     if (config.sourcePath) bases.set(file, (config.paths ?? portableIncludePaths).toUri(config.sourcePath))
   })

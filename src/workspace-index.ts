@@ -237,7 +237,7 @@ export class WorkspaceIndex {
     const needsParent = origin?.declaration && !origin.xref && !origin.fragment && !(from && merged?.included(from))
     const matches = (anchorKind(kind) && origin && !needsParent && from !== undefined
       ? new AnchorIdentity(tokens, key, merged).matches(tokens, from, key, origin)
-      : tokens.filter(token => sameIdentity(token, kind, key, from))).filter(token => !token.localDrop)
+      : tokens.filter(token => sameIdentity(token, kind, key, from))).filter(token => !token.localDrop || merged?.reached(token))
     const reached = matches.some((token) => token.declaration && crossrefReaches(token))
     if (origin?.crossref && !reached) return []
     const crossrefsCount = origin?.declaration ? crossrefReaches(origin) : reached
@@ -318,7 +318,7 @@ export class WorkspaceIndex {
         : { range: token.range, newText: newName })
       edits.set(token.uri, entries)
     }
-    if (target.kind === 'citation' && !citationRenamePreservesKeys(this.#documents, edits, target.key, newName)) return null
+    if (target.kind === 'citation' && (!citationRenamePreservesKeys(this.#documents, edits, target.key, newName) || merged && !merged.preserves(edits))) return null
     if (anchorKind(target.kind) && merged && (!new AnchorEdits(this, merged).preserves(edits, matches, newName) || !merged.preserves(edits))) return null
     return { changes: Object.fromEntries(edits) }
   }

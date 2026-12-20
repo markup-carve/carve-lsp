@@ -74,7 +74,7 @@ export class AnchorReplay {
     })
     const source = edited(this.source, changes.get(this.file))
     const after = referenceModel(source, replay).crossref
-    if (!after?.merged) return false
+    if (!after?.merged || introducesDuplicate(original, after)) return false
     const inserted = new Map<string, number>()
     for (const [file, edits] of changes) {
       for (const edit of edits) if (edit.newText.includes('\n')) inserted.set(file, edit.range.start.line)
@@ -96,4 +96,19 @@ function implicitReference(tree: CrossrefModel): (node: AstNode) => boolean {
     if (node.type === 'link_reference_definition') labels.add(key(node))
   })
   return node => node.namespace === 'link' && node.refForm !== 'shortcut' && !labels.has(key(node))
+}
+
+function explicitIds(tree: CrossrefModel): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const node of crossrefScopeNodes(tree.targets)) {
+    const id = (node.attrs as { id?: string } | undefined)?.id
+    if (id && tree.rendered(node)) counts.set(id, (counts.get(id) ?? 0) + 1)
+  }
+  return counts
+}
+
+function introducesDuplicate(before: CrossrefModel, after: CrossrefModel): boolean {
+  const previous = explicitIds(before)
+  for (const [id, count] of explicitIds(after)) if (count > 1 && count > (previous.get(id) ?? 0)) return true
+  return false
 }
