@@ -597,9 +597,12 @@ function documentCitations(model: ReferenceModel): IndexedToken[] {
 export function citationKeyAt(model: ReferenceModel, position: Position): string | null | undefined {
   const line = model.lines[position.line] ?? ''
   const offset = model.offsetAt(position)
+  // A footnote reference navigates on its own, even one whose label holds an `@` or sits in a citation's text.
+  if (siteAt(model, position, (site) => site.kind === 'footnote')) return undefined
   // The bracketed forms are read line by line; a `:cite[...]` is the parsed extension, which may wrap.
   const span = openCiteBefore(model.text, offset) ? citeSpanAt(model, offset) : null
-  if (!span && !/^\s*::/.test(line) && !LEGACY_GROUP.test(line)) return undefined
+  // A references entry's `::` term may sit in a container (`> :: key`).
+  if (!span && !line.includes('::') && !LEGACY_GROUP.test(line)) return undefined
   // A reference inside the citation's text (a footnote) navigates on its own.
   if (span && siteAt(model, position, (site) => model.offsetAt(site.range.start) >= span.start && model.offsetAt(site.range.end) <= span.end)) {
     return undefined
@@ -622,10 +625,13 @@ const LEGACY_GROUP = /\[[^[\]]*@[^[\]]*\]/
 // Whether a `:cite[` opened earlier in the paragraph is still open at the offset, so most lookups skip the tree walk.
 function openCiteBefore(text: string, offset: number): boolean {
   const paragraph = text.lastIndexOf('\n\n', offset)
-  for (let at = text.lastIndexOf(':cite[', offset); at >= 0 && at > paragraph; at = text.lastIndexOf(':cite[', at - 1)) {
+  // `lastIndexOf` clamps a negative start to 0, so the search stops by itself only past the paragraph start.
+  for (let at = text.lastIndexOf(':cite[', offset); at > paragraph; at = at === 0 ? -1 : text.lastIndexOf(':cite[', at - 1)) {
     let depth = 0
     for (let index = at + 5; index < offset && depth >= 0; index += 1) {
-      if (text[index] === '[') depth += 1
+      // An escaped bracket is text, not a delimiter.
+      if (text[index] === '\\') index += 1
+      else if (text[index] === '[') depth += 1
       else if (text[index] === ']') depth -= 1
     }
     if (offset <= at + 5 || depth > 0) return true

@@ -146,3 +146,36 @@ test('a citation key on a wrapped line or after a nested link answers its group 
     assert.deepEqual(both(source, position), { at: [...group], request: [...group] }, source)
   }
 })
+
+test('a citation at the start of the document does not stall a later lookup (#776)', () => {
+  assert.deepEqual(both(':cite[a] and </#b>.\n', { line: 0, character: 16 }).at, [])
+})
+
+test('a link in an unreferenced footnote reaches nothing from any column of it (#774)', () => {
+  const source = '# y\n\nSee [live](#y).\n\n[^n]: [not live](#y)\n'
+  for (let character = 6; character <= 19; character += 1) {
+    assert.deepEqual(both(source, { line: 4, character }), { at: [], request: [] }, `at ${character}`)
+  }
+})
+
+test('an escaped bracket in a citation does not end it (#776)', () => {
+  const source = 'See :cite[foo\\]; bar] and :cite[bar].\n'
+  assert.deepEqual(both(source, { line: 0, character: 18 }).at, ['0:17', '0:32'])
+})
+
+test('a footnote label with an `@` stays a footnote (#776)', () => {
+  const source = 'See [^n@x].\n\n[^n@x]: Note.\n'
+  assert.deepEqual(both(source, { line: 0, character: 8 }).at, ['0:4', '2:0'])
+})
+
+test('a citation in a collapsed reference label answers the citation from any column (#776)', () => {
+  const source = 'See :cite[doe] and [:cite[doe]][].\n'
+  for (const character of [20, 22, 26]) {
+    assert.deepEqual(both(source, { line: 0, character }), { at: ['0:10', '0:26'], request: ['0:10', '0:26'] }, `at ${character}`)
+  }
+})
+
+test('a references entry inside a quote answers its group (#776)', () => {
+  const source = 'See :cite[doe].\n\n> ::: references\n> :: doe\n> : Entry.\n> :::\n'
+  assert.deepEqual(both(source, { line: 3, character: 6 }), { at: ['0:10', '3:5'], request: ['0:10', '3:5'] })
+})

@@ -23,12 +23,17 @@ export function referencesRequest(
   const built = (): ReferenceModel => model ??= referenceModel(source, includes)
   const indexed = index.tokenAt(uri, position)
   // A citation answers its own group from anywhere on it, inside a link or a heading line too (#776).
-  // Only where the document's model is built anyway: a footnote or link reference token answers by itself.
-  const key = indexed === null || indexed.kind === 'heading' || indexed.kind === 'caption' ? citationKeyAt(built(), position) : undefined
+  // Only where the document's model is built anyway, or a link reference's label holds a citation: a footnote or a plain
+  // link reference token answers by itself.
+  const label = indexed?.kind === 'linkref' && sourceLine(source, position.line).includes(':cite[')
+  const key = indexed === null || indexed.kind === 'heading' || indexed.kind === 'caption' || label ? citationKeyAt(built(), position) : undefined
   if (key === null) return []
   if (key !== undefined) return index.references('citation', key, context.includeDeclaration, uri)
   const token = indexed ?? usageToken(index, uri, built(), position)
   if (!token) return referencesIn(uri, built(), position, context)
+  // A usage the render does not write (an unreferenced footnote, a shadowed snippet body) reaches nothing, from any
+  // column of it.
+  if (token.kind === 'heading' && !token.declaration && !rendersUsageAt(built(), position)) return []
   const crossrefToken = token.kind === 'heading' || token.kind === 'caption'
   // The standalone index reads a collapsed reference only a merge resolves as a link reference.
   const collapsed = token.kind === 'linkref' && includes?.resolver !== undefined &&
@@ -72,6 +77,15 @@ export function referencesRequest(
 
 
 // The index holds a usage by its id only: anywhere else inside the usage (`</#`, a link's text) asks for that id (#774).
+function sourceLine(source: string, line: number): string {
+  return source.split('\n', line + 1)[line] ?? ''
+}
+
+function rendersUsageAt(model: ReferenceModel, position: Position): boolean {
+  const usage = crossrefUsageAt(model, position)
+  return !usage?.node || !model.crossref || model.crossref.anchored(usage.node)
+}
+
 // A merge may resolve the usage to another id than the standalone index reads; the authored key range is the same.
 function usageToken(index: WorkspaceIndex, uri: string, model: ReferenceModel, position: Position): IndexedToken | null {
   // Verbatim text inside the link text answers nothing, as in the document's own lookup.
