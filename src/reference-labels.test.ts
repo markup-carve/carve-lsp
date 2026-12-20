@@ -62,3 +62,12 @@ test('a shortcut reference followed by an unrelated bracket keeps its label', ()
 test('a label continued in a list item keeps its whole span', () => {
   assert.deepEqual(renamed('- [x][foo\n  bar]\n\n[foo bar]: /u', 3, 2, 'baz'), ['0:6-1:5=baz', '3:1-3:8=baz'])
 })
+
+test('a reference nested in the text does not take the outer label (#739)', () => {
+  assert.deepEqual(renamed('[![icon][foo]{.small}][foo]\n\n[foo]: /u', 2, 2, 'bar'), ['0:23-0:26=bar', '0:9-0:12=bar', '2:1-2:4=bar'])
+})
+
+test('a table cell label with an escaped pipe and a literal > on a continuation line keep their range', () => {
+  assert.deepEqual(renamed('| [text][a\\|b] |\n\n[a|b]: /u', 2, 2, 'z'), ['0:9-0:13=z', '2:1-2:4=z'])
+  assert.deepEqual(renamed('[x][foo\n> bar]\n\n[foo > bar]: /u', 3, 2, 'baz'), ['0:4-1:5=baz', '3:1-3:10=baz'])
+})

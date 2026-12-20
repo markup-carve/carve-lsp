@@ -418,16 +418,21 @@ function referenceLabel(text: string, node: AstNode, start: number, end: number)
   const key = normalizeLabel(String(node.key))
   const from = start + (text[start] === '!' ? 2 : 1)
   if (node.refForm === 'shortcut') return spells(text, from, end - 1, key)
-  // The label closes the reference proper: at the node's end, or right before its attribute run.
-  for (let close = text.indexOf(']', from); close >= 0 && close < end; close = text.indexOf(']', close + 1)) {
-    if ((close + 1 < end && text[close + 1] !== '{') || escaped(text, close)) continue
-    const found = node.refForm === 'collapsed'
+  // The label closes the reference proper: at the node's end, or right before the attribute run that ends the node.
+  // Walking back from the end, every `]` passed lies inside that run, so a long run of them is refused, not rescanned.
+  let checks = 0
+  for (let close = text.lastIndexOf(']', end - 1); close >= from && checks < MAX_RUN_CHECKS; close = text.lastIndexOf(']', close - 1)) {
+    if (escaped(text, close) || (close + 1 < end && text[close + 1] !== '{')) continue
+    checks += 1
+    if (!attributeRunTo(text, close + 1, end)) continue
+    return node.refForm === 'collapsed'
       ? text.startsWith('][]', close - 2) ? spells(text, from, close - 2, key) : null
       : fullLabel(text, from, close, key)
-    if (found) return found
   }
   return null
 }
+
+const MAX_RUN_CHECKS = 64
 
 // The `[label]` closing at `close` of `[text][label]`: a label holds no unescaped bracket.
 function fullLabel(text: string, from: number, close: number, key: string): { start: number; end: number } | null {
@@ -439,9 +444,20 @@ function fullLabel(text: string, from: number, close: number, key: string): { st
   return null
 }
 
-// The span when its text reads as `key`, a continuation line's container prefix aside.
+// Whether `[from, end)` is empty or a run of attribute blocks.
+function attributeRunTo(text: string, from: number, end: number): boolean {
+  let at = from
+  while (at < end && text[at] === '{') at = skipGroup(text, at, '}') + 1
+  return at === end
+}
+
+// The span when its text reads as `key`: as written, with a table cell's `\|` unescaped, or without the container
+// prefix of a continuation line.
 function spells(text: string, start: number, end: number, key: string): { start: number; end: number } | null {
-  return start <= end && normalizeLabel(text.slice(start, end).replace(/\n[ \t>]*/g, '\n')) === key ? { start, end } : null
+  if (start > end) return null
+  const raw = text.slice(start, end)
+  const readings = [raw, raw.replaceAll('\\|', '|'), raw.replace(/\n[ \t>]*/g, '\n')]
+  return readings.some((reading) => normalizeLabel(reading) === key) ? { start, end } : null
 }
 
 function escaped(text: string, at: number): boolean {
