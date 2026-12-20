@@ -295,3 +295,12 @@ test('backlinks and rebuild impact find a target the merge names by another alia
   assert.deepEqual(backlinks(index, buffer, options).map(({ kind, from }) => `${kind} ${from}`), [`reference ${top}`, `include ${top}`])
   assert.deepEqual(rebuildImpact(index, buffer, options), [top])
 })
+
+test('rebuild impact leaves out every alias of the changed file', () => {
+  const real = 'file:///real/a.crv'
+  const buffer = 'file:///link/a.crv'
+  const source = '# Intro\n\nSee </#Intro>.\n'
+  const index = indexOf({ [real]: source, [buffer]: source, [B]: '{{ ../link/a.crv }}\n' })
+  const canonical = (uri: string): string => uri.replace('file:///link/', 'file:///real/')
+  assert.deepEqual(rebuildImpact(index, buffer, { canonical }), [B])
+})

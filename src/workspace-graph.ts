@@ -93,8 +93,8 @@ export function rebuildImpact(index: WorkspaceIndex, uri: string, options: Graph
       pending.push(edge.from)
     }
   }
-  affected.delete(uri)
-  return [...affected].sort()
+  const changed = sameFile(uri, options.canonical)
+  return [...affected].filter((dependent) => !changed(dependent)).sort()
 }
 
 export function generatedNavigation(index: WorkspaceIndex, uri?: string): NavigationEntry[] {
