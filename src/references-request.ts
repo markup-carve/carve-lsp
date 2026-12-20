@@ -38,14 +38,13 @@ export function referencesRequest(
     const incoming = index.references(token.kind, token.key, false, uri).filter((found) => !answered.has(found.uri))
     return [...local.locations, ...incoming]
   }
-  // Unmerged, an id this document's render drops has no usages here; files that include it may still reach it.
-  if (token.localDrop) {
+  // Unmerged, an id this document's render drops, or one an earlier host takes, has no usages here; files that include
+  // it (only part of it, say) may still reach it.
+  if (token.localDrop || (token.declaration && local.unanchored)) {
     const elsewhere = index.references(token.kind, token.key, context.includeDeclaration, uri).filter((found) => found.uri !== uri)
     return context.includeDeclaration ? [{ uri, range: token.range }, ...elsewhere] : elsewhere
   }
   if (!crossrefToken) return index.references(token.kind, token.key, context.includeDeclaration, uri)
-  // A declaration an earlier host shadows has no usages, here or in a file whose merge puts the earlier host first.
-  if (token.declaration && local.unanchored) return []
   // A usage inside a heading groups other files by its own id, not by the heading the index found around it.
   const inner = token.declaration && local.usage !== undefined
   // Grouped by spelling, but in this document only usages the render writes.

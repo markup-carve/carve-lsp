@@ -58,10 +58,22 @@ test('references on an unresolved fragment link still group other files by spell
 test('references on a shadowed host id answer nothing (#747)', () => {
   const tables = '{#x}\n| a |\n^ Table #: A\n\n{#x}\n| b |\n^ Table #: B\n\nSee </#x>.\n'
   assert.deepEqual(references(tables, 4, 2), [])
-  assert.deepEqual(references(tables, 4, 2, 'See </#x>.\n'), [])
+  // A file including only the shadowed table still reaches it.
+  assert.deepEqual(references(tables, 4, 2, '{{ d.crv @lines:5-7 }}\n\nSee </#x>.\n'), [['other', 2, 7]])
   const mixed = '{#x}\npara\n\n{#x}\n| u |\n\n{#x}\n| n |\n^ Table #: N\n\nSee </#x> and [g](#x).\n'
   assert.deepEqual(references(mixed, 3, 2), [])
   // The paragraph owns the fragment id and the numbered table the crossref id.
   assert.deepEqual(references(mixed, 0, 2), [['d', 10, 14]])
   assert.deepEqual(references(mixed, 6, 2), [['d', 10, 4]])
+})
+
+test('definition on a literal crossref does not take another file\'s bare block id', () => {
+  for (const character of [4, 7]) assert.equal(definition('See </#x>.\n', 0, character, '{#x}\npara\n'), null)
+  assert.deepEqual(definition('See </#x>.\n', 0, 7, '{#x}\n| t |\n^ Table #: T\n'), [other, 0])
+  assert.deepEqual(definition('See [go](#x).\n', 0, 10, '{#x}\npara\n'), [other, 0])
+})
+
+test('a citation inside an unresolved fragment link keeps its own definition', () => {
+  const source = 'See [:cite[doe]](#missing).\n\n::: references\n[@doe]: Doe, 2020.\n:::\n'
+  assert.deepEqual(definition(source, 0, 12), [uri, 3])
 })
