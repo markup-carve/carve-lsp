@@ -55,3 +55,9 @@ test('a listing only an included code include numbers is still offered', () => {
   const workspaceTokens = scanDocument('file:///book/child.crv', files['child.crv']!)
   assert.deepEqual(completionAt(main, { line: 2, character: 7 }, { workspaceTokens, includes }).map((item) => item.label), ['x'])
 })
+
+test('a numbered code include in a sibling file is offered from the workspace', () => {
+  const workspaceTokens = scanDocument('file:///book/a.crv', '{#x}\n{{ example.js @code:js }}\n^ Listing #: test\n\n{#y}\n{{ example.js @code:js }}\n')
+  const items = completionAt('See </#\n', { line: 0, character: 7 }, { workspaceTokens })
+  assert.deepEqual(items.map((item) => item.label), ['x'])
+})

@@ -418,12 +418,15 @@ class TableEditor {
     if (!actual || !matches(actual, edit.expected(this.shape!))) return null
     const lines = formatted.split('\n')
     if (lines[actual.lines] !== '') return null
-    const table = withComments(lines.slice(0, actual.lines), edit.rows)
+    const formattedTable = lines.slice(0, actual.lines)
+    const table = edit.rows.some(row => row.comment !== '') ? withComments(formattedTable, edit.rows) : formattedTable
     if (!table) return null
     // The comments put back must leave the table the edit meant.
-    const restored = this.table.context === '' ? table.join('\n') + '\n' : table.join('\n') + '\n\n' + this.table.context
-    const check = shapeOf(restored)
-    if (!check || check.lines !== table.length || !matches(check, edit.expected(this.shape!))) return null
+    if (table !== formattedTable) {
+      const restored = this.table.context === '' ? table.join('\n') + '\n' : table.join('\n') + '\n\n' + this.table.context
+      const check = shapeOf(restored)
+      if (!check || check.lines !== table.length || !matches(check, edit.expected(this.shape!))) return null
+    }
     const newText = table.join(this.table.eol)
     const range = Range.create(this.table.startLine, 0, this.table.endLine, this.table.endCharacter)
     return { title: edit.title, kind: CodeActionKind.RefactorRewrite, edit: { changes: { [this.uri]: [TextEdit.replace(range, newText)] } } }

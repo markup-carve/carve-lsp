@@ -116,7 +116,7 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
       const localDrop = !rendersOwnId(crossref.resolved(node))
       // Only a captioned host, a panel or a code include can draw a number; the lookup indexes the whole document.
       const numberable = node.caption !== undefined || node.type === 'include' || ancestors.some((ancestor) => ancestor.type === 'figure_group')
-      const xref = numberable && crossrefTargetById(crossref.targets, attrId)?.text != null
+      const xref = numberable && (crossrefTargetById(crossref.targets, attrId)?.text != null || numberedInclude(node))
       if (authored) {
         sites.push({
           kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored,
@@ -303,6 +303,16 @@ function size(range: Range): number {
 }
 
 // Where a block's authored id is written: its opener or an attribute line of its span.
+// A code include becomes its listing only where a merge expands it; a numbered caption already says it is numbered.
+function numberedInclude(node: AstNode): boolean {
+  if (node.type !== 'include' || node.caption === undefined) return false
+  let numbered = false
+  walkNodes(node.caption as AstNode, (child) => {
+    if (child.type === 'caption_number') numbered = true
+  })
+  return numbered
+}
+
 function blockIdRange(lines: string[], node: AstNode, id: string, start: Position): Range | null {
   const blockLine = node.pos ? ownStartLine(node.pos, lines) : start.line
   // A paragraph or quote has no opener of its own, whatever its first line looks like.
