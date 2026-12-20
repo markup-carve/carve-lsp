@@ -183,11 +183,12 @@ function diskIncludes(file: string, indexed: Set<string>, includesFor: (uri: str
   const span = (options: IncludeOptions): number => options.includeRoot?.length ?? Infinity
   const declared = [...indexed].sort().map((uri) => ({ uri, options: includesFor(uri) }))
     .filter((alias): alias is { uri: string, options: IncludeOptions } => alias.options !== undefined && !alias.options.rootFromDirectory)
-  let widest: IncludeOptions | undefined
-  for (const { options } of declared) {
-    if (covers(options) && (!widest || span(options) < span(widest))) widest = options
+  let widest: { uri: string, options: IncludeOptions } | undefined
+  for (const alias of declared) {
+    if (covers(alias.options) && (!widest || span(alias.options) < span(widest.options))) widest = alias
   }
-  if (widest) return { uri: named, includes: { ...widest, sourcePath: real } }
+  // Reported under the alias whose root the merge used, not one sorted before it.
+  if (widest) return { uri: widest.uri, includes: { ...widest.options, sourcePath: real } }
   if (declared[0]) return { uri: declared[0].uri, includes: declared[0].options }
   return { uri: named, includes: own && { ...own, sourcePath: real } }
 }

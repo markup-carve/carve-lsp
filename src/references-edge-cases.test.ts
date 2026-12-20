@@ -500,3 +500,36 @@ test('two links to one outside file report under the alias whose merge resolved 
     assert.deepEqual(run(order), ['a.crv 2:7'], order.join(' then '))
   }
 })
+
+test('a snapshot merged with a symlinked workspace root reports under that alias, not a link sorted before it (#778)', () => {
+  const book: Record<string, string> = {
+    '/real/sub/top.crv': '{{ ../middle.crv }}\n\nSee </#A>.\n',
+    '/real/middle.crv': '{{ b.crv }}\n\n# A\n',
+    '/real/b.crv': 'b\n',
+  }
+  const real = (file: string): string => file.startsWith('/ws/') ? `/real/${file.slice(4)}` : file === '/alt/link.crv' ? '/real/sub/top.crv' : file
+  const uri = (file: string): string => pathToFileURL(file).toString()
+  const canonical = (at: string): string => uri(real(new URL(at).pathname))
+  const includesFor = (at: string): IncludeOptions => {
+    const file = new URL(at).pathname
+    const root = file.startsWith('/ws/') ? '/real' : file.startsWith('/alt/') ? '/alt' : path.posix.dirname(file)
+    const resolver: IncludeResolver = (written, context): IncludeResolved => {
+      const from = context.stack.at(-1) ?? context.sourcePath ?? file
+      const id = real(path.posix.join(path.posix.dirname(from), written))
+      if (!id.startsWith(`${root}/`)) return { ok: false, id: written, denial: 'outside-root' }
+      const source = book[id]
+      return source === undefined ? { ok: false, id, denial: 'not-found' } : { ok: true, id, watch: id, source, bytes: Buffer.byteLength(source, 'utf8') }
+    }
+    const declared = file.startsWith('/ws/') || file.startsWith('/alt/')
+    return { resolver, sourcePath: file, includeRoot: root, ...(declared ? {} : { rootFromDirectory: true }) }
+  }
+  for (const order of [['/ws/sub/top.crv', '/alt/link.crv'], ['/alt/link.crv', '/ws/sub/top.crv']]) {
+    const index = new WorkspaceIndex()
+    for (const file of order) index.update(uri(file), book['/real/sub/top.crv']!, 'disk:1')
+    index.update(uri('/ws/middle.crv'), book['/real/middle.crv']!, 'disk:1')
+    const found = referencesRequest(index, uri('/ws/middle.crv'), book['/real/middle.crv']!, { line: 2, character: 2 }, { includeDeclaration: false },
+      includesFor(uri('/ws/middle.crv')), { includesFor, canonical })
+    assert.deepEqual((found ?? []).map((location) => new URL(location.uri).pathname + ` ${location.range.start.line}:${location.range.start.character}`),
+      ['/ws/sub/top.crv 2:7'], order.join(' then '))
+  }
+})
