@@ -1,7 +1,7 @@
 import { type Position, type Range } from 'vscode-languageserver-types'
 import { parse, type Document } from './engine.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
-import { CrossrefModel, declaresBlockId, VERBATIM } from './crossref-model.js'
+import { CrossrefModel, declaresBlockId, rendersOwnId, VERBATIM } from './crossref-model.js'
 import { type IncludeOptions } from './includes.js'
 import { astColumnToCharacter, astOffsetToIndex } from './position.js'
 import { ownStartLine } from './tree.js'
@@ -104,7 +104,7 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
     // An unreferenced footnote renders nothing, so nothing in it declares an id.
     const anchored = crossref.anchored(node)
     const attrId = anchored ? (node.attrs as { id?: string } | undefined)?.id : undefined
-    if (at && attrId && declaresBlockId(node, ancestors)) {
+    if (at && attrId && declaresBlockId(node, ancestors) && rendersOwnId(crossref.resolved(node))) {
       const authored = blockIdRange(lines, node, attrId, positionAt(at.start))
       if (authored) sites.push({ kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored })
     }

@@ -186,7 +186,7 @@ export class CrossrefModel {
   // an id nothing rendered claims.
   private anchorOf(node: AstNode, caption: CaptionTarget | undefined, block: boolean): { id: string, target: CrossrefTarget, fallback?: boolean } | null {
     const pos = node.pos as SourcePosition | undefined
-    if (!pos || !rendersOwnId(node)) return null
+    if (!pos || !rendersOwnId(this.resolvedTarget(node))) return null
     if (node.type === 'heading') {
       const id = anchorHeadingId(this.targets, node as { attrs?: { id?: string }; generatedId?: string })
       return id === undefined ? null : { id, target: { kind: 'heading', node: node as unknown as Heading, pos } }
@@ -281,8 +281,9 @@ export function declaresBlockId(node: AstNode, ancestors: readonly AstNode[]): b
 }
 
 // carve-js `paragraph2`: a paragraph of comments renders nothing, and a bare uncaptioned image takes the paragraph's
-// attributes, its own id winning, so the paragraph's id renders only on an image without one.
-function rendersOwnId(node: AstNode): boolean {
+// attributes, its own id winning, so the paragraph's id renders only on an image without one. Pass the resolved copy:
+// a snippet can expand to a comment.
+export function rendersOwnId(node: AstNode): boolean {
   if (node.type !== 'paragraph' || node.caption !== undefined) return true
   const children = Array.isArray(node.children) ? node.children as AstNode[] : []
   if (onlyComments(children)) return false
@@ -291,9 +292,32 @@ function rendersOwnId(node: AstNode): boolean {
   return children.some((child) => child.type === 'image' && ((child.attrs as { id?: string } | undefined)?.id ?? id) === id)
 }
 
+const isBreak = (node: AstNode | undefined): boolean => node?.type === 'soft_break' || node?.type === 'hard_break'
+
+// carve-js `onlyComments`: comments and breaks, where a break outside the comments renders unless a comment-only
+// line sits beside it.
 function onlyComments(children: readonly AstNode[]): boolean {
-  return children.some((child) => child.type === 'comment') &&
-    children.every((child) => child.type === 'comment' || child.type === 'soft_break' || child.type === 'hard_break')
+  const first = children.findIndex((child) => child.type === 'comment')
+  if (first < 0 || !children.every((child) => child.type === 'comment' || isBreak(child))) return false
+  let last = children.length - 1
+  while (children[last]!.type !== 'comment') last--
+  return children.every((_, at) => (at >= first && at <= last) || skippedBreak(children, at))
+}
+
+function skippedBreak(nodes: readonly AstNode[], at: number): boolean {
+  return commentOnlyLine(nodes, at - 1, -1, false) || commentOnlyLine(nodes, at + 1, 1, true)
+}
+
+// Whether the line beside a break, walked from `from` by `step`, holds only comments and blank text.
+function commentOnlyLine(nodes: readonly AstNode[], from: number, step: number, atEnd: boolean): boolean {
+  let comment = false
+  for (let at = from; at >= 0 && at < nodes.length; at += step) {
+    const node = nodes[at]!
+    if (node.type === 'comment') comment = true
+    else if (isBreak(node)) return comment && !atEnd
+    else if (node.type !== 'text' || !/^[ \t]*$/.test(String(node.value))) return false
+  }
+  return comment
 }
 
 // carve-js `isBareImage`: an unresolved reference image (a key without a src) keeps the paragraph.

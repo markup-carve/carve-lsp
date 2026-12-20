@@ -3,6 +3,9 @@ import test from 'node:test'
 import { render } from '@markup-carve/carve'
 import { definitionAt } from './definition.js'
 import { referencesAt } from './references.js'
+import { definitionRequest } from './definition-request.js'
+import { referencesRequest } from './references-request.js'
+import { WorkspaceIndex } from './workspace-index.js'
 
 // A fragment link goes to the first element the render gives its id, whatever block kind carries it (#738).
 function fragmentTarget(source: string): number | undefined {
@@ -122,4 +125,26 @@ test('a comment-only paragraph in a quote leaves the fragment link to a later he
   const source = '> {#x}\n> {% c %}\n>\n> q\n\n{#x}\n# H\n\nSee [go](#x).\n'
   assert.equal((render(source).match(/id="x"/g) ?? []).length, 1)
   assert.equal(fragmentTarget(source), 6)
+})
+
+test('the workspace index does not hand a dropped id back to a request', () => {
+  for (const block of ['{% hidden %}', '![a](a.png){#other}']) {
+    const source = `{#x}\n${block}\n\nSee [go](#x).\n`
+    const index = new WorkspaceIndex()
+    index.update('file:///d.crv', source, 1)
+    assert.equal(definitionRequest(index, 'file:///d.crv', source, { line: 3, character: 10 }), null, block)
+    assert.deepEqual(referencesRequest(index, 'file:///d.crv', source, { line: 0, character: 2 }, { includeDeclaration: true }), null, block)
+  }
+})
+
+test('a snippet that expands to a comment drops the paragraph id', () => {
+  const source = '{#x}\n{% hidden %}{{ $s }}\n\n{#x}\n# H\n\nSee [go](#x).\n\n{$s}: {% hi %}\n'
+  assert.match(render(source), /^<section id="x">/)
+  assert.equal(fragmentTarget(source), 4)
+})
+
+test('a visible hard break keeps a comment paragraph and its id', () => {
+  const source = '{#x}\n\\\n\\\n{% hidden %}\n\n{#x}\n# H\n\nSee [go](#x).\n'
+  assert.match(render(source), /^<p id="x"><br>/)
+  assert.equal(fragmentTarget(source), 1)
 })
