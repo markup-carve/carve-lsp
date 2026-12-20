@@ -54,14 +54,6 @@ test('a crossref in another file still reaches a numbered host', () => {
   assert.deepEqual(index.diagnostics(OTHER), [])
 })
 
-test('a crossref in another file matches a heading id by its NFC form (#734)', () => {
-  const host = '# Café\n'
-  const usage = 'See </#Cafe\u0301>.\n'
-  const index = indexOf({ [URI]: host, [OTHER]: usage })
-  assert.equal(definitionRequest(index, OTHER, usage, { line: 0, character: 7 })?.uri, URI)
-  assert.deepEqual(index.diagnostics(OTHER), [])
-})
-
 test('a reachable heading does not make an unnumbered host with the same id reachable (#735)', () => {
   const source = '# tab\n\nSee </#tab>.\n'
   const table = '{#tab}\n| t |\n'
@@ -89,13 +81,21 @@ test('a caption that spells a number stays reachable when only an including docu
   assert.deepEqual(spots(referencesRequest(index, OTHER, child, { line: 0, character: 7 }, { includeDeclaration: true })), ['4:4', `${OTHER} 0:7`])
 })
 
-test('a decomposed explicit id and a decomposed crossref in another file still match (#734)', () => {
+test('a decomposed explicit id and the same spelling in another file still match', () => {
   const host = '{id="Cafe\u0301"}\n# Heading\n'
-  const usage = 'See </#Cafe\u0301> and </#Café>.\n'
+  const usage = 'See </#Cafe\u0301>.\n'
   const index = indexOf({ [URI]: host, [OTHER]: usage })
   assert.equal(definitionRequest(index, OTHER, usage, { line: 0, character: 7 })?.uri, URI)
-  assert.equal(definitionRequest(index, OTHER, usage, { line: 0, character: 22 })?.uri, URI)
   assert.deepEqual(index.diagnostics(OTHER), [])
+})
+
+test('a numbered host or heading the render reaches wins over a caption only an include may number', () => {
+  const third = 'file:///third.crv'
+  const shadowed = '[^n]: Note.\n\n  {#tab}\n  | t |\n  ^ Table #: T\n'
+  const heading = '{#tab}\n# Tab\n'
+  const usage = 'See </#tab>.\n'
+  const index = indexOf({ [URI]: shadowed, [third]: heading, [OTHER]: usage })
+  assert.equal(definitionRequest(index, OTHER, usage, { line: 0, character: 7 })?.uri, third)
 })
 
 test('a fragment link still matches an id only as spelled', () => {

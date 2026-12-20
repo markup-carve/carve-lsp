@@ -1,6 +1,6 @@
 import { type Location, type Position } from 'vscode-languageserver-types'
 import { definitionLookup } from './definition.js'
-import { crossrefReaches, type WorkspaceIndex } from './workspace-index.js'
+import { crossrefDeclaration, type WorkspaceIndex } from './workspace-index.js'
 import { type IncludeOptions } from './includes.js'
 
 /**
@@ -22,12 +22,13 @@ export function definitionRequest(
   // text is its own token. A crossref reaches a heading or the numbered host, a fragment link the host the render gives the id first.
   const usage = local.usage
   if (usage !== undefined && (token === null || token.kind === 'heading' || token.kind === 'caption')) {
-    const target = index.definitions('heading', usage.key, uri, usage.xref).find((found) => found.uri !== uri && !found.localDrop &&
-      (usage.xref ? crossrefReaches(found) : found.kind === 'heading' || found.fragment === true))
+    const candidates = index.definitions('heading', usage.key, uri).filter((found) => found.uri !== uri && !found.localDrop)
+    const target = usage.xref ? crossrefDeclaration(candidates)
+      : candidates.find((found) => found.kind === 'heading' || found.fragment === true)
     return target ? { uri: target.uri, range: target.range } : null
   }
   // Unmerged, a usage never reaches a declaration its own document's render drops; on a declaration, a merge may.
-  const target = token ? index.definitions(token.kind, token.key, uri, token.crossref)
-    .find((found) => (token.declaration || !found.localDrop) && (!token.crossref || crossrefReaches(found))) : undefined
+  const candidates = token ? index.definitions(token.kind, token.key, uri).filter((found) => token.declaration || !found.localDrop) : []
+  const target = token?.crossref ? crossrefDeclaration(candidates) : candidates[0]
   return target ? { uri: target.uri, range: target.range } : null
 }

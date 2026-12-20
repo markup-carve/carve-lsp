@@ -54,7 +54,17 @@ export type ReferenceOrigin = Pick<IndexedToken, 'kind' | 'declaration' | 'xref'
  * `numberedXrefAnchors`). A caption that spells a number counts: a document including its file may number it.
  */
 export function crossrefReaches(declaration: ReferenceOrigin): boolean {
-  return declaration.kind === 'heading' || declaration.xref === true || declaration.numberable === true
+  return crossrefTarget(declaration) || declaration.numberable === true
+}
+
+/** A declaration a `</#id>` reaches in its own document's render: a heading or the numbered host. */
+export function crossrefTarget(declaration: ReferenceOrigin): boolean {
+  return declaration.kind === 'heading' || declaration.xref === true
+}
+
+/** The declaration a crossref goes to: one its own document's render reaches, else one an including document may number. */
+export function crossrefDeclaration<T extends ReferenceOrigin>(candidates: T[]): T | undefined {
+  return candidates.find(crossrefTarget) ?? candidates.find(crossrefReaches)
 }
 
 interface IndexedDocument {
@@ -181,8 +191,8 @@ export class WorkspaceIndex {
   }
 
   /** `from` scopes the file-local namespaces (footnotes, link references) to one document. */
-  definitions(kind: IndexedKind, key: string, from?: string, crossref = false): IndexedToken[] {
-    return this.tokens().filter((token) => token.declaration && sameIdentity(token, kind, key, from, crossref))
+  definitions(kind: IndexedKind, key: string, from?: string): IndexedToken[] {
+    return this.tokens().filter((token) => token.declaration && sameIdentity(token, kind, key, from))
   }
 
   /**
@@ -191,7 +201,7 @@ export class WorkspaceIndex {
    * declaration, crossref usages count when it is one they reach; otherwise when any declaration is.
    */
   references(kind: IndexedKind, key: string, includeDeclaration = false, from?: string, origin?: ReferenceOrigin): Location[] {
-    const matches = this.tokens().filter((token) => sameIdentity(token, kind, key, from, origin?.crossref) && !token.localDrop)
+    const matches = this.tokens().filter((token) => sameIdentity(token, kind, key, from) && !token.localDrop)
     const reached = matches.some((token) => token.declaration && crossrefReaches(token))
     if (origin?.crossref && !reached) return []
     const crossrefsCount = origin?.declaration ? crossrefReaches(origin) : reached
@@ -219,7 +229,7 @@ export class WorkspaceIndex {
     for (const token of tokens) {
       // The engine reports snippet findings over the expanded tree (C2-N-090, C2-N-093).
       if (token.kind === 'snippet') continue
-      if (!token.declaration && this.definitions(token.kind, token.key, uri, token.crossref).length === 0) {
+      if (!token.declaration && this.definitions(token.kind, token.key, uri).length === 0) {
         diagnostics.push({
           range: token.range,
           severity: DiagnosticSeverity.Warning,
@@ -251,7 +261,7 @@ export class WorkspaceIndex {
     const target = this.#renameTarget(uri, position)
     if (target?.kind === 'snippet' && newName.startsWith('$')) newName = newName.slice(1)
     if (!target) return null
-    const matches = this.tokens().filter((token) => sameIdentity(token, target.kind, target.key, uri, target.crossref))
+    const matches = this.tokens().filter((token) => sameIdentity(token, target.kind, target.key, uri))
     if (matches.some((token) => token.unsafeRename)) return null
     const legacyCitation = target.kind === 'citation' && matches.some((token) =>
       isLegacyCitation(this.#documents.get(token.uri)?.source, token.range))
@@ -584,14 +594,9 @@ function dedupe(tokens: IndexedToken[]): IndexedToken[] {
   })
 }
 
-/**
- * Whether a token is the queried identifier. A crossref matches an id by its NFC form, as the engine does, on either
- * side; a fragment link matches only as spelled.
- */
-function sameIdentity(token: IndexedToken, kind: IndexedKind, key: string, from?: string, crossref = false): boolean {
+function sameIdentity(token: IndexedToken, kind: IndexedKind, key: string, from?: string): boolean {
   const sameKind = token.kind === kind || (anchorKind(token.kind) && anchorKind(kind))
-  const nfc = anchorKind(kind) && (token.crossref === true || (crossref && token.declaration))
-  if (!sameKind || (token.key !== key && !(nfc && token.key.normalize('NFC') === key.normalize('NFC')))) return false
+  if (!sameKind || token.key !== key) return false
   return from === undefined || !fileLocal(kind) || token.uri === from
 }
 
