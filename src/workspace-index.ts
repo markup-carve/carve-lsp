@@ -27,6 +27,8 @@ export interface IndexedToken {
   /** Text before a generated heading's `#`, i.e. its container prefix. */
   prefix?: string
   label?: string
+  /** The start offset of the `:cite[...]` whose key this is, which a nested citation with the same key range does not share. */
+  citeStart?: number
   /** Source decorations inside this key cannot be preserved by one replacement edit. */
   unsafeRename?: boolean
   /** A declaration its own document's render drops: only a merged document can tell whether it renders. */
@@ -383,8 +385,8 @@ export function citationTokens(uri: string, model: ReturnType<typeof referenceMo
       const groupStart = lineStart + group.index!
       while (extensionSpans[spanAt] && extensionSpans[spanAt]!.end <= groupStart) spanAt += 1
       if (extensionSpans[spanAt] && extensionSpans[spanAt]!.start <= groupStart) continue
-      // A key's `@` opens the group or follows a space, `;`, `-` or `+`: `[a@b.com](#x)` is an address, not a citation.
-      for (const cite of group[1]!.matchAll(/(?<![^\s;+-])@([\p{L}\p{N}_:.+-]+)/gu)) {
+      // A key's `@` opens the group or follows a space, `;`, `,`, `-` or `+`: `[a@b.com](#x)` is an address, not a citation.
+      for (const cite of group[1]!.matchAll(/(?<![^\s;,+-])@([\p{L}\p{N}_:.+-]+)/gu)) {
         const character = group.index! + 1 + cite.index! + 1
         if (!skip(character)) push(tokens, uri, 'citation', cite[1]!, line, character, false)
       }
@@ -451,7 +453,10 @@ function addCitationTokens(
     const sourceRange = citationCodeRange(at, authoredEnd, content, model)
     const range = { start: model.positionAt(sourceRange.start), end: model.positionAt(sourceRange.end) }
     const unsafeRename = citationKeyUnsafe(content, from, authoredEnd, model)
-    tokens.push({ kind: 'citation', key, uri, range, declaration: role === 'definition', ...(unsafeRename ? { unsafeRename: true } : {}) })
+    const token: IndexedToken = { kind: 'citation', key, uri, range, declaration: role === 'definition' }
+    if (unsafeRename) token.unsafeRename = true
+    if (role === 'use' && node.pos?.startOffset !== undefined) token.citeStart = astOffsetToIndex(model.text, node.pos.startOffset)
+    tokens.push(token)
   }
 }
 

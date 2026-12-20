@@ -27,7 +27,9 @@ export function referencesRequest(
   // A citation answers its own group from anywhere on it, inside a link or a heading line too (#776).
   // Only where the document's model is built anyway, or a link reference's label or a citation key holds a `:cite[`
   // (whose prefix is the nested citation's own): a footnote or a plain link reference token answers by itself.
-  const nests = (indexed?.kind === 'linkref' || indexed?.kind === 'citation') && rangeSource(source, indexed.range).includes(':cite[')
+  const text = indexed?.kind === 'linkref' || indexed?.kind === 'citation' ? rangeSource(source, indexed.range) : ''
+  // A link label `@key` is the legacy citation's own bracket: `[@doe]: Entry` declares both.
+  const nests = text.includes(':cite[') || (indexed?.kind === 'linkref' && text.includes('@'))
   const key = indexed === null || indexed.kind === 'heading' || indexed.kind === 'caption' || nests ? citationKeyAt(built(), position) : undefined
   if (key === null) return []
   if (key !== undefined) return index.references('citation', key, context.includeDeclaration, uri)
@@ -182,7 +184,7 @@ function diskIncludes(file: string, aliases: Set<string>, includesFor: (uri: str
 
 function holds(root: string, file: string): boolean {
   const relative = path.relative(root, file)
-  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative)
+  return relative !== '' && relative.split(path.sep)[0] !== '..' && !path.isAbsolute(relative)
 }
 
 // Without a host's per-file options, the open document's resolver serves every file, each merged as its own root.

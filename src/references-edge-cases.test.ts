@@ -281,3 +281,31 @@ test('every line of a wrapped references term answers its group', () => {
   assert.deepEqual(on.request?.length, 2)
   assert.deepEqual(both(source, { line: 4, character: 4 }), on)
 })
+
+test('comma-separated legacy citation keys each stay in their group', () => {
+  const source = '[@doe]: Doe.\n\nSee [@smith,@doe].\n'
+  const group = ['0:2', '2:13']
+  assert.deepEqual(both(source, { line: 2, character: 14 }), { at: group, request: group })
+})
+
+test('the @ of a legacy citation definition answers the citation group in both paths', () => {
+  const source = '[@doe]: Entry\n\nSee [@doe] and :cite[doe].\n'
+  const on = both(source, { line: 0, character: 2 })
+  assert.deepEqual(on.request, on.at)
+  assert.deepEqual(both(source, { line: 0, character: 1 }), on)
+})
+
+test('a footnote right before a citation does not take the citation\'s first character', () => {
+  const after = 'See [^n]:cite[doe] and :cite[doe].\n\n[^n]: Note.\n'
+  const group = ['0:14', '0:29']
+  for (const character of [8, 9, 14]) assert.deepEqual(both(after, { line: 0, character }), { at: group, request: group }, `after at ${character}`)
+  const inside = 'See :cite[[^n]doe] and :cite[doe].\n\n[^n]: Note.\n'
+  assert.deepEqual(both(inside, { line: 0, character: 14 }).at, both(inside, { line: 0, character: 15 }).at)
+})
+
+test('an outer citation whose only content is a nested citation keeps the key (#776)', () => {
+  const source = 'A :cite[:cite[doe]] and :cite[doe].\n'
+  const inner = both(source, { line: 0, character: 15 })
+  assert.deepEqual(inner.request, ['0:14', '0:30'])
+  for (let character = 2; character <= 13; character += 1) assert.deepEqual(both(source, { line: 0, character }), inner, `prefix at ${character}`)
+})
