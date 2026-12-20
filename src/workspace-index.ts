@@ -114,7 +114,11 @@ export class WorkspaceIndex {
 
   update(uri: string, source: string, version: number | string): void {
     const current = this.#documents.get(uri)
-    if (current?.version === version && current.source === source) return
+    // An unchanged reread still counts as the latest read of the file, without rescanning it.
+    if (current?.version === version && current.source === source) {
+      current.read = ++this.#reads
+      return
+    }
     this.#documents.set(uri, { version, source, read: ++this.#reads })
     this.#changed()
   }

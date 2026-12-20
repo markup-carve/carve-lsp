@@ -29,6 +29,9 @@ test('a crossref falls back to the heading that owns the id, not a code include 
   // A heading in an unreferenced footnote is only a fallback: the numbered listing keeps the id.
   const hidden = '{#x}\n{{ example.js @code:js }}\n^ Listing #: test\n\n[^n]: {#x}\n    # N\n\n{{ child.crv }}\n'
   assert.deepEqual(definition('See </#x>.\n', 0, 7, hidden), [other, 0])
+  // When the footnote holds both, they render together and the heading wins.
+  const both = '[^n]: {#x}\n    # N\n\n    {#x}\n    {{ example.js @code:js }}\n    ^ Listing #: L\n\n{{ child.crv }}\n'
+  assert.deepEqual(definition('See </#x>[^n].\n', 0, 7, both), [other, 0])
 })
 
 test('a citation inside an unrendered fragment link keeps its own definition', () => {
@@ -71,4 +74,7 @@ test('without an open buffer, the later disk read of a file answers for it', () 
   // A later read under the real path wins in turn, even of a file restored with an older timestamp.
   const reread: Array<[string, string, string?]> = [...indexed.slice(0, 3), ['linked.crv', 'old\n', 'disk:5'], ['top.crv', '{{ middle.crv }}\n\nSee </#A>.\n', 'disk:1']]
   assert.deepEqual(references(book, { line: 2, character: 2 }, reread, extra), ['top.crv 2:7'])
+  // An unchanged reread of the real path counts as the later read too.
+  const restored: Array<[string, string, string?]> = [...indexed.slice(0, 2), ['top.crv', '{{ middle.crv }}\n\nSee </#A>.\n', 'disk:1'], ['linked.crv', 'old\n', 'disk:5'], ['top.crv', '{{ middle.crv }}\n\nSee </#A>.\n', 'disk:1']]
+  assert.deepEqual(references(book, { line: 2, character: 2 }, restored, extra), ['top.crv 2:7'])
 })

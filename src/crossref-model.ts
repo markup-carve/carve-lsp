@@ -202,12 +202,16 @@ export class CrossrefModel {
 
   /** Whether the render reaches a target, not one kept only as a fallback for files that may include this one. */
   reaches(target: CrossrefTarget | null): target is CrossrefTarget {
-    if (target === null) return false
+    return target !== null && this.reachesPos(target.kind === 'heading' ? target.node.pos : target.pos)
+  }
+
+  /** Whether the render reaches the target-tree node at this position. */
+  reachesPos(pos: object | undefined): boolean {
     if (!this.reachedPositions) {
       const scope = crossrefScopeNodes(this.targets)
       this.reachedPositions = new Set(scope.slice(0, reachedCount(this.targets)).flatMap((node) => node.pos ? [node.pos as object] : []))
     }
-    return this.reachedPositions.has(target.kind === 'heading' ? target.node.pos as object : target.pos)
+    return pos !== undefined && this.reachedPositions.has(pos)
   }
 
   /** Whether a root node is the host `id` resolves to. */

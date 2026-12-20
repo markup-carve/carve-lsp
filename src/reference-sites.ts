@@ -122,11 +122,11 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
       // Only a captioned host, a panel or a code include can draw a number, and a crossref reaches the first numbered one.
       const numberable = node.caption !== undefined || node.type === 'include' || ancestors.some((ancestor) => ancestor.type === 'figure_group')
       const host = crossref.twin(node)?.pos as SourcePosition | undefined
-      // An unresolved numbered code include may draw the number in an including file, unless a host the render
-      // reaches wins the id (a heading in an unreferenced footnote is only a fallback).
+      // An unresolved numbered code include may draw the number in an including file, unless another host wins the
+      // id. A heading in an unreferenced footnote wins only as a fallback: a rendered include beats it, an unrendered one not.
       const xrefTarget = crossref.target(attrId, true)
-      const xref = numberable && ((host !== undefined && xrefTarget?.pos === crossref.hostPos(host)) ||
-        (!crossref.reaches(xrefTarget) && numberedInclude(node)))
+      const winner = xrefTarget === null ? false : crossref.reaches(xrefTarget) || !crossref.reachesPos(host)
+      const xref = numberable && ((host !== undefined && xrefTarget?.pos === crossref.hostPos(host)) || (!winner && numberedInclude(node)))
       const fragment = host !== undefined && crossref.target(attrId, false)?.pos === crossref.hostPos(host)
       // A panel draws its number from its group's caption, any other host (a code include's listing too) from its own.
       const parent = ancestors.at(-1)
