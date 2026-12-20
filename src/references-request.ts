@@ -38,7 +38,8 @@ export function referencesRequest(
     const canonical = incoming?.canonical ?? ((at: string) => at)
     const answered = new Set([uri, ...local.mergedUris].map(canonical))
     const including = local.declared === undefined ? []
-      : includingReferences(index, uri, local.declared, answered, canonical, incoming?.includesFor ?? sameResolver(includes))
+      : includingReferences(index, uri, local.declared, answered, canonical, incoming?.includesFor ?? sameResolver(includes),
+        incoming?.isOpen ?? (() => false))
     return [...local.locations, ...including]
   }
   // Unmerged, an id this document's render drops, or one an earlier host takes, has no usages here; files that include
@@ -67,17 +68,25 @@ export interface IncomingOptions {
   includesFor(uri: string): IncludeOptions | undefined
   /** One identity per file, so a file opened through a symlink is its real path. */
   canonical?(uri: string): string
+  /** Whether the editor holds the file open: its buffer, not a disk snapshot under another path, is the file. */
+  isOpen?(uri: string): boolean
 }
 
 // Each file that writes an include directive merges once; one whose merge reads this file resolves its own usages.
 // A usage in a file that itself reads this one counts by that file's own merge, not by the merge of a file including
 // it (which can renumber its ids); a usage in any other file counts by each merge that reads it.
 function includingReferences(index: WorkspaceIndex, uri: string, host: DeclaredHost, answered: Set<string>,
-  canonical: (uri: string) => string, includesFor: (uri: string) => IncludeOptions | undefined): Location[] {
+  canonical: (uri: string) => string, includesFor: (uri: string) => IncludeOptions | undefined, isOpen: (uri: string) => boolean): Location[] {
   const target = canonical(uri)
-  const readers = new Map<string, Location[]>()
+  // One source per file: the index can hold a disk snapshot under the real path beside the buffer open under a link.
+  const files = new Map<string, { uri: string, source: string }>()
   for (const document of index.sources()) {
     const file = canonical(document.uri)
+    const current = files.get(file)
+    if (!current || (!isOpen(current.uri) && isOpen(document.uri))) files.set(file, document)
+  }
+  const readers = new Map<string, Location[]>()
+  for (const [file, document] of files) {
     if (!document.source.includes('{{') || answered.has(file)) continue
     const includes = includesFor(document.uri)
     const found = includes?.resolver ? referencesFromIncluder(document.uri, document.source, includes, target, host, canonical) : null

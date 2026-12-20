@@ -773,6 +773,7 @@ connection.onRequest(ReferencesRequest.type, (params) => {
   return referencesRequest(workspaceIndex, document.uri, document.getText(), params.position, params.context, includeOptions(document), {
     includesFor: (uri) => jobIncludeOptions(uri, gate, mainCaches, false),
     canonical: canonicalUri,
+    isOpen: (uri) => documents.get(uri) !== undefined,
   })
 })
 

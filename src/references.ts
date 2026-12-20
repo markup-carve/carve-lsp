@@ -6,7 +6,7 @@ import { smartPunctuationText } from './inline-text.js'
 import { captionTargets } from './captions.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { crossrefScopeNodes } from './crossref-scope.js'
-import { type CrossrefModel } from './crossref-model.js'
+import { type CrossrefModel, type CrossrefTarget } from './crossref-model.js'
 import { type IncludeOptions } from './includes.js'
 import { contains, crossrefUsageAt, inVerbatim, normalizeLabel, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
 
@@ -98,22 +98,29 @@ function unrenderedUsages(model: ReferenceModel): Set<string> {
 }
 
 /**
- * A host by its own first line and where its span starts: two hosts can start on one line (a quote opening with a
- * listing), and a list whose item carries its own id starts its span on the list's attribute line. The end is left
- * out, since a line selection can cut a block short without dropping its id.
+ * A host by its own first line, what it is and the column it starts at: two hosts can start on one line (a quote
+ * opening with a listing, a list whose item carries its own id). Where its span starts is left out, since a line
+ * selection can cut its attribute line without dropping its id.
  */
-export interface DeclaredHost { line: number, span: HostSpan | undefined }
+export interface DeclaredHost { line: number, kind: string, column: number | undefined }
 
-type HostSpan = { startLine?: number, startColumn?: number }
+function hostKind(target: CrossrefTarget): string {
+  if (target.kind === 'heading') return 'heading'
+  return target.kind === 'caption' ? `caption:${target.node.kind}` : `block:${target.node.type}`
+}
 
 function declaredHostAt(model: ReferenceModel, position: Position): DeclaredHost | undefined {
   const heading = model.sites.find((site) =>
     site.kind === 'heading' && site.declaration && site.node?.pos !== undefined &&
     (ownStartLine(site.node.pos, model.lines) === position.line || (site.keyRange !== null && contains(site.keyRange, position))))
   const pos = heading?.node?.pos
-  if (pos) return { line: ownStartLine(pos, model.lines), span: pos }
+  if (pos) return { line: ownStartLine(pos, model.lines), kind: 'heading', column: pos.startColumn }
   const caption = captionIdDeclaredAt(model, position) ?? listingDeclaredAt(model, position.line)
-  return caption ? { line: caption.line, span: caption.host as SourcePosition | undefined } : undefined
+  const crossref = model.crossref
+  if (!caption || !crossref) return undefined
+  const target = [crossref.target(caption.id, false), crossref.target(caption.id, true)]
+    .find((found) => found !== null && crossref.hostPos(found.pos) === caption.host)
+  return target ? { line: caption.line, kind: hostKind(target), column: crossref.hostPos(target.pos).startColumn } : undefined
 }
 
 /**
@@ -127,26 +134,22 @@ export function referencesFromIncluder(includer: string, source: string, include
   const model = referenceModel(source, includes)
   const crossref = model.crossref
   if (!crossref?.merged || !crossref.mergedUris().some((merged) => canonical(merged) === target)) return null
-  const isHost = (pos: SourcePosition): boolean => {
-    const file = crossref.fileOf(pos)
-    return file != null && canonical(file.uri) === target && ownStartLine(pos, file.lines) === host.line &&
-      (host.span === undefined || sameSpan(crossref.hostPos(pos), host.span))
+  const isHost = (found: CrossrefTarget): boolean => {
+    const file = crossref.fileOf(found.pos)
+    return file != null && canonical(file.uri) === target && ownStartLine(found.pos, file.lines) === host.line &&
+      hostKind(found) === host.kind && crossref.hostPos(found.pos).startColumn === host.column
   }
-  const locations: Location[] = []
+  // A host the merge copies several times answers under each id it gave a copy; one pass collects them all.
+  const declarations = new Map<string, Declaration>()
   for (const id of usedIds(model, crossref)) {
     for (const [xref, collapsed] of [[true, false], [false, false], [false, true]] as const) {
       const found = crossref.target(id, xref, collapsed)
-      if (!found || !isHost(found.pos)) continue
-      const declaration = declarationAt(model, found.pos, found.kind === 'heading' ? 'heading' : 'caption')
-      locations.push(...collectRefs(includer, model, id, declaration, { includeDeclaration: false }, true))
+      if (!found || !isHost(found)) continue
+      declarations.set(id, declarationAt(model, found.pos, found.kind === 'heading' ? 'heading' : 'caption'))
       break
     }
   }
-  return dedup(locations)
-}
-
-function sameSpan(a: HostSpan, b: HostSpan): boolean {
-  return a.startLine === b.startLine && a.startColumn === b.startColumn
+  return declarations.size === 0 ? [] : dedup(usagesOf(includer, model, declarations, true))
 }
 
 // Every id a usage of the merged document names: the root's sites and the crossrefs and links of its included files.
@@ -401,10 +404,20 @@ function collectRefs(
     if (declared) locs.push(declared)
   }
 
+  for (const usage of usagesOf(uri, model, new Map([[id, declaration]]), keyed)) locs.push(usage)
+  return dedup(locs)
+}
+
+/**
+ * The usages of each id that reach its declaration, in one pass over the document and, merged, its included files: a
+ * host an include copies several times is one declaration under several ids (`A`, `A-2`).
+ */
+function usagesOf(uri: string, model: Lookup, declarations: ReadonlyMap<string, Declaration>, keyed: boolean): Location[] {
+  const locs: Location[] = []
   // A crossref and a fragment link spelling the same id can reach different hosts: keep the usages that reach this one.
   const reaches = new Map<string, boolean>()
-  const reachesHere = (xref: boolean, collapsed: boolean): boolean => {
-    const key = `${xref}/${collapsed}`
+  const reachesHere = (id: string, declaration: Declaration, xref: boolean, collapsed: boolean): boolean => {
+    const key = `${id}\u0000${xref}/${collapsed}`
     let answer = reaches.get(key)
     if (answer === undefined) {
       const found = findDeclarationById(model, id, xref, collapsed)
@@ -415,22 +428,23 @@ function collectRefs(
     return answer
   }
   for (const site of model.sites) {
-    if (site.kind !== 'heading' || site.declaration || site.key !== id) continue
+    const declaration = site.kind === 'heading' && !site.declaration ? declarations.get(site.key) : undefined
+    if (!declaration) continue
     // A shadowed snippet body or an unreferenced footnote renders nothing, so it holds no usage.
     if (model.crossref && site.node && !model.crossref.anchored(site.node)) continue
-    if (!reachesHere(site.node?.type === 'xref', site.implicit === true)) continue
-    // A collapsed [text][] reaches headings only - see the note on this function. Its key is the heading the render
+    if (!reachesHere(site.key, declaration, site.node?.type === 'xref', site.implicit === true)) continue
+    // A collapsed [text][] reaches headings only - see the note on collectRefs. Its key is the heading the render
     // linked by its text.
     if (site.implicit && declaration.kind !== 'heading') continue
     locs.push({ uri, range: keyed ? site.keyRange ?? site.range : site.range })
   }
-  if (model.crossref?.merged) for (const usage of includedUsages(model.crossref, id, declaration, reachesHere)) locs.push(usage)
-
-  return dedup(locs)
+  if (model.crossref?.merged) for (const usage of includedUsages(model.crossref, declarations, reachesHere)) locs.push(usage)
+  return locs
 }
 
 /** The usages inside included files: the merged tree holds them with their file, and only what reaches the target counts. */
-function includedUsages(crossref: CrossrefModel, id: string, declaration: Declaration, reachesHere: (xref: boolean, collapsed: boolean) => boolean): Location[] {
+function includedUsages(crossref: CrossrefModel, declarations: ReadonlyMap<string, Declaration>,
+  reachesHere: (id: string, declaration: Declaration, xref: boolean, collapsed: boolean) => boolean): Location[] {
   const locs: Location[] = []
   const labels = labelsByFile(crossref.targets)
   walkNodes(crossref.targets, (node, ancestors) => {
@@ -439,7 +453,11 @@ function includedUsages(crossref: CrossrefModel, id: string, declaration: Declar
     if (pos === undefined || fileOf(node) === undefined || !crossref.rendered(node)) return
     // A snippet body is resolved where it expands, and an expanded copy has no position: its authored id decides, as in the root.
     const authored = ancestors.some((ancestor) => ancestor.type === 'snippet_definition')
-    if (!usesId(crossref, node, id, declaration, authored) || !reachesHere(node.type === 'xref', node.namespace === 'link' && node.refForm === 'collapsed')) return
+    const id = usedId(crossref, node, authored)
+    const declaration = id === undefined ? undefined : declarations.get(id)
+    // A collapsed reference reaches a heading only (PART 9R R1).
+    if (id === undefined || !declaration || (node.namespace === 'link' && declaration.kind !== 'heading')) return
+    if (!reachesHere(id, declaration, node.type === 'xref', node.namespace === 'link' && node.refForm === 'collapsed')) return
     // As in the root, only an unbound collapsed reference reaches a heading.
     if (node.namespace === 'link' && (node.refForm !== 'collapsed' || bound(labels, node, ancestors))) return
     const at = crossref.span(pos)
@@ -448,14 +466,12 @@ function includedUsages(crossref: CrossrefModel, id: string, declaration: Declar
   return locs
 }
 
-/** A crossref counts when the render links it to this id; a link when its resolved href names it. */
-function usesId(crossref: CrossrefModel, node: AstNode, id: string, declaration: Declaration, authored: boolean): boolean {
-  if (node.type !== 'xref' && node.type !== 'link' && node.type !== 'image') return false
-  if (node.type === 'xref' && node.namespace !== 'heading') return false
+/** The id a crossref links to as the render resolves it, or a link's resolved `#` href names. */
+function usedId(crossref: CrossrefModel, node: AstNode, authored: boolean): string | undefined {
+  if (node.type !== 'xref' && node.type !== 'link' && node.type !== 'image') return undefined
+  if (node.type === 'xref' && node.namespace !== 'heading') return undefined
   const href = authored && node.type === 'xref' ? `#${String(node.key)}` : crossref.resolvedTarget(node).href
-  if (href !== `#${id}`) return false
-  // A collapsed reference reaches a heading only (PART 9R R1).
-  return node.namespace !== 'link' || declaration.kind === 'heading'
+  return typeof href === 'string' && href.startsWith('#') ? href.slice(1) : undefined
 }
 
 function fileOf(node: AstNode): string | undefined {
