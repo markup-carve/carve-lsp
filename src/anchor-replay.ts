@@ -28,9 +28,9 @@ export function edited(source: string, edits?: TextEdit[]): string {
 }
 
 /** The same anchor can change id and line. Its place in the rendered document must stay the same. */
-function bindings(tree: CrossrefModel, uri: string, source: string, inserted: ReadonlyMap<string, number>,
+function bindings(tree: CrossrefModel, uri: string, source: string, lines: ReadonlyMap<string, (line: number) => number>,
   canonical: (uri: string) => string): string[] {
-  const nodes = crossrefScopeNodes(tree.targets)
+  const nodes = crossrefScopeNodes(tree.targets).filter(node => node.type !== 'text' && node.type !== 'soft_break')
   const implicit = implicitReference(tree)
   const order = new Map<object, number>()
   nodes.forEach((node, at) => { if (node.pos) order.set(node.pos, at) })
@@ -38,8 +38,7 @@ function bindings(tree: CrossrefModel, uri: string, source: string, inserted: Re
     const file = node.pos && 'file' in node.pos ? node.pos.file : ''
     const at = node.pos && tree.locate(uri, node.pos as SourcePosition, source)
     const line = at?.range.start.line ?? -1
-    const insertion = at && inserted.size ? inserted.get(canonical(at.uri)) : undefined
-    const original = insertion !== undefined && line > insertion ? line - 1 : line
+    const original = at && lines.size ? lines.get(canonical(at.uri))?.(line) ?? line : line
     const kind = `${file}\0${node.type}\0${original}`
     if (node.type === 'code_block' && file && typeof node.value === 'string') return kind + '\0' + node.value
     if (node.type !== 'xref' && node.type !== 'link' && node.type !== 'image') return kind
@@ -75,27 +74,54 @@ export class AnchorReplay {
     const source = edited(this.source, changes.get(this.file))
     const after = referenceModel(source, replay).crossref
     if (!after?.merged || introducesDuplicate(original, after)) return false
-    const inserted = new Map<string, number>()
+    const inserted = new Map<string, (line: number) => number>()
+    const removed = new Map<string, (line: number) => number>()
     for (const [file, edits] of changes) {
-      for (const edit of edits) if (edit.newText.includes('\n')) inserted.set(file, edit.range.start.line)
+      const insertion = edits.find(edit => edit.newText.includes('\n'))
+      if (insertion) inserted.set(file, line => line > insertion.range.start.line ? line - 1 : line)
+      else removed.set(file, editedLines(edits))
     }
-    const before = bindings(original, this.file, this.source, new Map(), this.canonical)
+    const before = bindings(original, this.file, this.source, removed, this.canonical)
     const next = bindings(after, this.file, source, inserted, this.canonical)
     return before.length === next.length && before.every((entry, at) => entry === next[at])
   }
 }
 
 /** A defined label links to its destination like an inline link, including to a non-heading block. */
-function implicitReference(tree: CrossrefModel): (node: AstNode) => boolean {
+export function implicitReference(tree: CrossrefModel): (node: AstNode) => boolean {
   const labels = new Set<string>()
-  const key = (node: AstNode) => {
-    const file = node.pos && 'file' in node.pos ? node.pos.file : ''
-    return file + '\0' + normalizeLabel(String(node.key))
-  }
+  const file = (node: AstNode) => node.pos && 'file' in node.pos ? node.pos.file : ''
+  const links = new Set<AstNode>()
   walkNodes(tree.targets, node => {
-    if (node.type === 'link_reference_definition') labels.add(key(node))
+    if (node.type === 'link_reference_definition') labels.add(file(node) + '\0' + normalizeLabel(String(node.key)))
   })
-  return node => node.namespace === 'link' && node.refForm !== 'shortcut' && !labels.has(key(node))
+  walkNodes(tree.targets, (node, ancestors) => {
+    if (node.namespace !== 'link' || node.refForm === 'shortcut') return
+    const key = '\0' + normalizeLabel(String(node.key))
+    if (labels.has(file(node) + key) || ancestors.some(parent => parent.type === 'include' && labels.has(file(parent) + key))) return
+    links.add(node)
+  })
+  return node => links.has(node)
+}
+
+function editedLines(edits: TextEdit[]): (line: number) => number {
+  let shift = 0
+  const offsets = edits.filter(edit => edit.range.start.line !== edit.range.end.line || edit.newText.includes('\n'))
+    .sort((a, b) => a.range.start.line - b.range.start.line).map(({ range, newText }) => {
+      const start = Math.max(range.start.line, range.end.line - 1)
+      shift += range.end.line - range.start.line - (newText.split('\n').length - 1)
+      return { start, shift }
+    })
+  return line => {
+    let low = 0
+    let high = offsets.length
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2)
+      if (offsets[mid]!.start < line) low = mid + 1
+      else high = mid
+    }
+    return line - (offsets[low - 1]?.shift ?? 0)
+  }
 }
 
 function explicitIds(tree: CrossrefModel): Map<string, number> {

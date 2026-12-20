@@ -5,7 +5,7 @@ import { hostShape } from './host-shape.js'
 import type { Position, TextEdit } from 'vscode-languageserver-types'
 import { walkNodes } from './ast-walk.js'
 import { diskIncludes } from './disk-includes.js'
-import { AnchorReplay } from './anchor-replay.js'
+import { AnchorReplay, implicitReference } from './anchor-replay.js'
 import { ResolverRecord, withResolver } from './snippet-gate.js'
 import type { CrossrefModel } from './crossref-model.js'
 import type { Position as SourcePosition } from './engine.js'
@@ -242,11 +242,13 @@ export class MergedAnchors {
     this.#reads.set(file, new Set([file, ...tree.mergedUris().map(child => this.file(child))]))
     if (reads) this.#replays.push(new AnchorReplay(file, source, options, reads, [...opened], uri => this.file(uri)))
     for (const site of model.sites) {
-      if (site.kind !== 'heading' || site.declaration || site.implicit) continue
+      if (site.kind !== 'heading' || site.declaration) continue
       const usage = this.#usages.get(place(file, site.range.start))
+      if (usage && site.implicit && site.key) this.#implicit.add(usage)
       const id = site.node && tree.anchored(site.node) ? site.key : undefined
       if (usage) this.#own.set(usage, this.record(usage, tree, uri, source, id))
     }
+    const implicit = implicitReference(tree)
     walkNodes(tree.targets, (node, ancestors) => {
       if (!node.pos || !('file' in node.pos) || !['xref', 'link', 'image'].includes(node.type!)) return
       const at = tree.span(node.pos as SourcePosition)
@@ -258,7 +260,7 @@ export class MergedAnchors {
       const usage = this.#usages.get(place(child, bom ? { line: 0, character: start.character + 1 } : start))
       if (!usage) return
       if (usage.kind === 'linkref') {
-        if (this.#bound.has(child + '\0' + usage.key) || !tree.rendered(node)) return
+        if (!implicit(node) || this.#bound.has(child + '\0' + usage.key) || !tree.rendered(node)) return
         const destination = tree.resolvedTarget(node).href
         if (typeof destination !== 'string' || !destination.startsWith('#')) return
         this.#implicit.add(usage)

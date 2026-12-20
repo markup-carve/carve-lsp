@@ -304,3 +304,40 @@ test('locally defined labels do not read unrelated includers', () => {
   assert.ok(renameRequest(index, child, source, position, 'B', undefined, includesFor))
   assert.equal(reads.length, 0)
 })
+
+test('inherited fragment destinations cannot be orphaned by a table rename', () => {
+  const parent = '{id="Café"}\n| t |\n^ Table #: Caption\n\n[r]: #Café\n\n{{ child.crv }}'
+  const { index } = workspace(parent)
+  const source = '[go][r]'
+  index.update(child, source, 2)
+  const id = '/book/child.crv'
+  const includesFor = (): IncludeOptions => ({
+    sourcePath: '/book/root.crv', includeRoot: '/book',
+    resolver: () => ({ ok: true, source, id, watch: id, bytes: source.length }),
+  })
+  const other = 'file:///book/other.crv'
+  const usage = 'See </#Cafe\u0301>.'
+  index.update(other, usage, 1)
+  assert.equal(renameRequest(index, other, usage, pos, 'Z', undefined, includesFor), null)
+})
+
+test('multiline citation keys may collapse before other merged anchors', () => {
+  const parent = '{{ child.crv }}\n\n:cite[foo\nbar] and :cite[foo bar]\n\n# X\n\nSee </#X>.'
+  const { index, includesFor } = workspace(parent)
+  const edit = renameRequest(index, root, parent, { line: 2, character: 7 }, 'Z', includesFor(root))
+  assert.equal(edit?.changes?.[root]?.length, 2)
+})
+
+test('ambiguous incoming heading labels report both parent groups', () => {
+  const { index } = workspace('{{ child.crv }}\n\n# X')
+  const source = '[go][X]'
+  index.update(child, source, 2)
+  index.update('file:///book/other.crv', '{{ child.crv }}\n\n# X', 1)
+  const id = '/book/child.crv'
+  const includesFor = (uri: string): IncludeOptions => ({
+    sourcePath: new URL(uri).pathname, includeRoot: '/book',
+    resolver: () => ({ ok: true, source, id, watch: id, bytes: source.length }),
+  })
+  const found = referencesRequest(index, child, source, { line: 0, character: 5 }, { includeDeclaration: true }, undefined, { includesFor })
+  assert.equal(found?.length, 3)
+})

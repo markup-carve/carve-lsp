@@ -28,10 +28,12 @@ export function referencesRequest(
   const cursor = index.tokenAt(uri, position)
   const candidate = incoming && (cursor ?? labelAt(index, uri, position))
   const implicit = candidate && merged.implicitUsage(candidate)
-  if (implicit) {
-    const host = merged.target(implicit)
-    if (!host) return []
-    return index.references(host.kind, host.key, context.includeDeclaration, uri, implicit, merged)
+  if (implicit && !usageToken(index, uri, built(), position)) {
+    if (inVerbatim(built(), built().offsetAt(position))) return []
+    const nested = citationKeyAt(built(), position)
+    if (nested === undefined || cursor?.kind === 'citation' || cursor?.kind === 'linkref' && !rangeSource(source, cursor.range).includes(':cite[')) {
+      return index.references('heading', merged.target(implicit)?.key ?? implicit.key, context.includeDeclaration, uri, implicit, merged)
+    }
   }
   const indexed = cursor?.kind === 'citation' && !cursor.declaration && cursor.citeStart === undefined &&
     includes?.resolver && source.includes('{{') && headingLabels(built())(cursor) ? null : cursor
