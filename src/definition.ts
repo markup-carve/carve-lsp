@@ -60,7 +60,11 @@ export function definitionLookup(
   //    [Heading][] with no matching definition
   if (crossref) {
     const location = crossrefDefinition(uri, source, model, crossref)
-    return { location, final: model.crossref?.merged ?? false, ...(crossref.implicit ? {} : { usage: { key: crossref.key, xref: crossref.node?.type === 'xref' } }) }
+    // The column right after the link is the text that follows it.
+    const end = crossref.range.end
+    const inside = position.line < end.line || position.character < end.character
+    const usage = !crossref.implicit && inside ? { usage: { key: crossref.key, xref: crossref.node?.type === 'xref' } } : {}
+    return { location, final: model.crossref?.merged ?? false, ...usage }
   }
 
   return { location: otherDefinition(uri, source, model, line, position, includes), final: false }

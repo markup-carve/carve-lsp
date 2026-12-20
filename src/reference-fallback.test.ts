@@ -77,3 +77,13 @@ test('a citation inside an unresolved fragment link keeps its own definition', (
   const source = 'See [:cite[doe]](#missing).\n\n::: references\n[@doe]: Doe, 2020.\n:::\n'
   assert.deepEqual(definition(source, 0, 12), [uri, 3])
 })
+
+test('a crossref falls back to the numbered host, not the first host with the id', () => {
+  const tables = '{#x}\n| a |\n^ Table: A\n\n{#x}\n| b |\n^ Table #: B\n'
+  for (const character of [4, 7]) assert.deepEqual(definition('See </#x>.\n', 0, character, tables), [other, 4])
+})
+
+test('the text right after an unresolved link in a heading still answers the heading', () => {
+  assert.deepEqual(definition('# A [go](#y)text\n', 0, 12, '# y\n'), [uri, 0])
+  assert.deepEqual(definition('# A [go](#y)text\n', 0, 8, '# y\n'), [other, 0])
+})
