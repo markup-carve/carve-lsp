@@ -6,7 +6,8 @@ import { documentHighlights } from './document-highlights.js'
 import { referencesRequest } from './references-request.js'
 import { completionAt } from './completion.js'
 import { WorkspaceIndex } from './workspace-index.js'
-import { workspaceGraph } from './workspace-graph.js'
+import { lookupCache, usageLookups, workspaceGraph } from './workspace-graph.js'
+import { usageDefinitions } from './definition.js'
 import { lazyIncludeOptions, newAnalysisCaches, type IncludeGate } from './analysis-job.js'
 import type { IncludeResolved, IncludeResolver } from './include-path.js'
 
@@ -231,4 +232,27 @@ test('a graph builds the include gate only once a document can include, and once
   const including = indexOf({ [A]: '{{ c.crv }}\n\nSee </#Intro>.\n', [B]: '{{ c.crv }}\n\nSee </#Intro>.\n' })
   workspaceGraph(including, { includesFor: lazyIncludeOptions(gate, newAnalysisCaches()) })
   assert.equal(built, 1)
+})
+
+test('a graph parses an unchanged document without a merge once, not on every request', () => {
+  const parsed: string[] = []
+  const compute: typeof usageDefinitions = (uri, source, includes) => { parsed.push(uri); return usageDefinitions(uri, source, includes) }
+  const source = '# Intro\n\nSee </#Intro>.\n'
+  const index = indexOf({ [A]: source })
+  const known = new Set([A])
+  const first = usageLookups(lookupCache(index, known), { uri: A, source }, undefined, compute)
+  assert.equal(usageLookups(lookupCache(index, known), { uri: A, source }, undefined, compute), first)
+  assert.deepEqual(parsed, [A])
+
+  // An edited source is read again; a merge reads other files, so it is never reused.
+  usageLookups(lookupCache(index, known), { uri: A, source: `${source}\nAgain </#Intro>.\n` }, undefined, compute)
+  const resolver: IncludeResolver = (includePath) => ({ ok: false, id: includePath, denial: 'not-found' })
+  const merged = { uri: A, source }
+  usageLookups(lookupCache(index, known), merged, { resolver, sourcePath: '/ws/a.crv', includeRoot: '/ws' }, compute)
+  usageLookups(lookupCache(index, known), merged, { resolver, sourcePath: '/ws/a.crv', includeRoot: '/ws' }, compute)
+  assert.deepEqual(parsed, [A, A, A, A])
+
+  // A document the index dropped leaves the cache.
+  const cache = lookupCache(index, new Set())
+  assert.equal(cache.size, 0)
 })

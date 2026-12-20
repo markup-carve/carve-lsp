@@ -44,13 +44,14 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
   const documents = index.documents()
   const known = new Set(documents.map(({ uri }) => uri))
   const indexedUri = indexedAlias(known, options.canonical)
+  const cache = lookupCache(index, known)
   const edges: WorkspaceGraphEdge[] = []
 
   for (const document of documents) {
     const usages = document.tokens.filter((item) => !item.declaration)
     // A crossref or fragment link resolves in its own document first, as go to definition does.
     const lookups = usages.some((token) => token.kind === 'heading')
-      ? lookupsByPosition(usageDefinitions(document.uri, document.source, includesOf(document, options)))
+      ? usageLookups(cache, document, includesOf(document, options))
       : new Map<string, DefinitionLookup>()
     for (const token of usages) {
       const local = lookups.get(positionKey(token.range.start)) ?? { location: null, final: false }
@@ -129,6 +130,38 @@ function indexedAlias(known: ReadonlySet<string>, canonical?: (uri: string) => s
 // Include options may touch the disk, so only a document that can hold an include asks for them.
 function includesOf(document: { uri: string, source: string }, options: GraphOptions): IncludeOptions | undefined {
   return document.source.includes('{{') ? options.includesFor?.(document.uri) : undefined
+}
+
+type UsageCompute = typeof usageDefinitions
+type LookupCache = Map<string, { source: string, lookups: Map<string, DefinitionLookup> }>
+
+// Per index, each document's standalone lookups with the source they were read from.
+const standalone = new WeakMap<WorkspaceIndex, LookupCache>()
+
+/** The index's lookup cache, without documents the index no longer holds. */
+export function lookupCache(index: WorkspaceIndex, known: ReadonlySet<string>): LookupCache {
+  let cache = standalone.get(index)
+  if (!cache) standalone.set(index, cache = new Map())
+  for (const uri of cache.keys()) if (!known.has(uri)) cache.delete(uri)
+  return cache
+}
+
+/**
+ * A document's heading usage lookups by position. Without a resolver they depend on its source alone, so an unchanged
+ * document is not parsed again on the next request; a merge reads other files and is always recomputed.
+ */
+export function usageLookups(
+  cache: LookupCache,
+  document: { uri: string, source: string },
+  includes: IncludeOptions | undefined,
+  compute: UsageCompute = usageDefinitions,
+): Map<string, DefinitionLookup> {
+  if (includes?.resolver) return lookupsByPosition(compute(document.uri, document.source, includes))
+  const cached = cache.get(document.uri)
+  if (cached?.source === document.source) return cached.lookups
+  const lookups = lookupsByPosition(compute(document.uri, document.source, undefined))
+  cache.set(document.uri, { source: document.source, lookups })
+  return lookups
 }
 
 function lookupsByPosition(usages: Array<{ position: Position, lookup: DefinitionLookup }>): Map<string, DefinitionLookup> {
