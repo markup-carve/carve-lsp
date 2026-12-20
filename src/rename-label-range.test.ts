@@ -58,3 +58,8 @@ test('a multi-line image alt text with trailing whitespace before the break keep
   assert.deepEqual(usageEdits('![a\t \nb][foo]{title=][foo]{x}\n\n[foo]: /u'), ['1:3-1:6'])
   assert.deepEqual(usageEdits('> ![a  \n> b][foo]{title=][foo]{x}\n\n[foo]: /u'), ['1:5-1:8'])
 })
+
+test('a quote marker after the container prefix is alt text, not prefix (#767)', () => {
+  assert.deepEqual(usageEdits('> ![a\n> > b][foo]{title=][foo]{x}\n\n[foo]: /u'), ['1:7-1:10'])
+  assert.deepEqual(usageEdits('> ![a\n>> b][foo]{title=][foo]{x}\n\n[foo]: /u'), ['1:6-1:9'])
+})

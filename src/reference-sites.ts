@@ -514,7 +514,7 @@ function referenceLabel(
   const depth = () => (CONTAINER_PREFIX.exec(lines[positionAt(start).line] ?? '')?.[0].match(/>/g) ?? []).length
   const spells = (spanStart: number, spanEnd: number) => spelledAs(text, spanStart, spanEnd, key, depth)
   if (node.refForm === 'shortcut') return spells(from, end - 1)
-  const close = labelClose(text, from, end, textEnd(text, node, from, end))
+  const close = labelClose(text, from, end, textEnd(text, node, from, end, depth))
   if (close < 0) return null
   return node.refForm === 'collapsed'
     ? text.startsWith('][]', close - 2) ? spells(from, close - 2) : null
@@ -536,24 +536,35 @@ function labelClose(text: string, from: number, end: number, textEnd: number | n
 }
 
 // Where the parser's link text ends: after its last child, or after the source an image's alt text reads from.
-function textEnd(text: string, node: AstNode, from: number, end: number): number | null {
+function textEnd(text: string, node: AstNode, from: number, end: number, depth: () => number): number | null {
   const children = Array.isArray(node.children) ? node.children as AstNode[] : []
   const last = children.at(-1)?.pos?.endOffset
-  const at = last !== undefined ? astOffsetToIndex(text, last) : typeof node.alt === 'string' ? spelledEnd(text, from, node.alt) : from
+  const at = last !== undefined ? astOffsetToIndex(text, last) : typeof node.alt === 'string' ? spelledEnd(text, from, node.alt, depth) : from
   return at !== null && at >= from && at < end ? at : null
 }
 
 // Where `value` ends when the source from `from` spells it, an escaping backslash, whitespace the parser trims around
-// a line break and a continuation line's prefix aside; null when it does not.
-function spelledEnd(text: string, from: number, value: string): number | null {
+// a line break and a continuation line's quote markers (up to the reference line's `depth`, each followed by a blank)
+// aside;
+// null when it does not.
+function spelledEnd(text: string, from: number, value: string, depth: () => number): number | null {
+  const blank = (at: number) => text[at] === ' ' || text[at] === '\t'
   let at = from
   for (let index = 0; index < value.length; index += 1) {
     const char = value[index]
-    if (char === '\n') while (text[at] === ' ' || text[at] === '\t') at += 1
+    if (char === '\n') while (blank(at)) at += 1
     if (text[at] !== char && text[at] === '\\') at += 1
     if (text[at] !== char) return null
     at += 1
-    if (char === '\n') while (at < text.length && text[at] !== value[index + 1] && /[ \t>]/.test(text[at]!)) at += 1
+    if (char !== '\n') continue
+    for (let markers = depth(); markers > 0; markers -= 1) {
+      let marker = at
+      while (blank(marker)) marker += 1
+      // A `>` the next character does not separate from the text is text.
+      if (text[marker] !== '>' || !blank(marker + 1)) break
+      at = marker + 1
+    }
+    while (blank(at) && text[at] !== value[index + 1]) at += 1
   }
   return at
 }
