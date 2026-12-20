@@ -72,6 +72,10 @@ export class MergedAnchors {
     return winner
   }
 
+  implicitReaches(usage: IndexedToken, target: IndexedToken): boolean {
+    return !this.editing && this.#implicit.has(usage) && this.reaches(usage, target)
+  }
+
   alternatives(usage: IndexedToken): ReadonlySet<IndexedToken | null> | undefined {
     return this.#own.has(usage) || this.editing ? undefined : this.#answers.get(usage)
   }
@@ -100,8 +104,11 @@ export class MergedAnchors {
   implicitUsage(token: IndexedToken): IndexedToken | undefined {
     if (token.declaration || token.citeStart !== undefined) return undefined
     if (token.kind !== 'citation' && !(token.kind === 'linkref' && token.usageStart)) return undefined
+    if (!this.#built && token.kind === 'linkref' && this.index.tokens(token.uri).some(item =>
+      item.kind === 'linkref' && item.declaration && item.key === token.key)) return undefined
     if (!this.#built) this.build()
     const file = this.file(token.uri)
+    if (token.kind === 'linkref') return this.#implicit.has(token) ? token : undefined
     const start = token.range.start
     const text = this.#lines.get(file)?.[start.line]
     if (!text) return undefined
@@ -178,7 +185,7 @@ export class MergedAnchors {
     // even if a parent shadows the snippet containing the usage.
     for (const usage of this.#children) {
       const file = this.file(usage.uri)
-      if (this.#own.has(usage) || usage.locallyHidden) continue
+      if (usage.kind === 'linkref' || this.#own.has(usage) || usage.locallyHidden) continue
       const local = this.#local.get(`${file}\0${!!usage.crossref}\0${usage.key}`)
       if (local) this.answer(usage, local)
     }

@@ -1,3 +1,5 @@
+import { continuation, isValidName } from './rename-name.js'
+import { holdsInclude } from './crossref-model.js'
 import { hostShape } from './host-shape.js'
 import { AnchorEdits } from './anchor-edits.js'
 import type { MergedAnchors } from './merged-anchors.js'
@@ -58,6 +60,7 @@ export interface IndexedToken {
   numberable?: boolean
   hostLine?: number
   hostShape?: string
+  usageEnd?: Position
   usageStart?: Position
   locallyHidden?: boolean
 }
@@ -105,12 +108,15 @@ export class WorkspaceIndex {
   readonly #documents = new Map<string, IndexedDocument>()
   readonly #listeners = new Set<() => void>()
   readonly #scan: (uri: string, source: string) => IndexedToken[]
+  readonly #braces = new Set<string>()
   #generation = 0
   #reads = 0
 
   constructor(scan: (uri: string, source: string) => IndexedToken[] = scanTokens) {
     this.#scan = scan
   }
+
+  get mayInclude(): boolean { return this.#braces.size > 0 }
 
   /** Bumped on every change: a diagnostic in one file can depend on any other. */
   get generation(): number {
@@ -130,15 +136,19 @@ export class WorkspaceIndex {
       current.read = ++this.#reads
       return
     }
+    if (source.includes('{{')) this.#braces.add(uri)
+    else this.#braces.delete(uri)
     this.#documents.set(uri, { version, source, read: ++this.#reads })
     this.#changed()
   }
 
   remove(uri: string): void {
+    this.#braces.delete(uri)
     if (this.#documents.delete(uri)) this.#changed()
   }
 
   clear(): void {
+    this.#braces.clear()
     this.#documents.clear()
     this.#changed()
   }
@@ -339,7 +349,10 @@ function scanTokens(uri: string, source: string, model = referenceModel(source),
     const range = site.keyRange ?? (site.generated ? site.range : null)
     if (!range || (position && !contains(range, position))) continue
     const token: IndexedToken = { kind: site.kind, key: site.key, uri, declaration: site.declaration, range }
-    if (site.kind === 'linkref' && !site.declaration && site.node?.type === 'link' && site.node.refForm !== 'shortcut') token.usageStart = site.range.start
+    if (site.kind === 'linkref' && !site.declaration && site.node?.type === 'link' && site.node.refForm !== 'shortcut') {
+      token.usageStart = site.range.start
+      token.usageEnd = site.range.end
+    }
     if (site.kind === 'heading' && !site.declaration) {
       token.usageStart = site.range.start
       if (!position && site.node && model.crossref && !model.crossref.anchored(site.node)) token.locallyHidden = true
@@ -361,7 +374,7 @@ function scanTokens(uri: string, source: string, model = referenceModel(source),
     tokens.push(token)
   }
   // A loop, not a spread: one `:cite[...]` can hold more keys than a call takes arguments.
-  for (const token of citationTokens(uri, model, !model.crossref?.merged && model.text.includes('{{'))) tokens.push(token)
+  for (const token of citationTokens(uri, model, model.text.includes('{{') && !model.crossref?.merged && !!model.doc && holdsInclude(model.doc))) tokens.push(token)
   if (position) return tokens
   tokens.sort((a, b) => a.range.start.line - b.range.start.line || a.range.start.character - b.range.start.character)
   return dedupe(tokens)
@@ -760,11 +773,6 @@ function fileLocal(kind: IndexedKind): boolean {
   return kind === 'footnote' || kind === 'linkref'
 }
 
-/** A container prefix as a continuation line spells it: quote markers kept, list and footnote markers blanked. */
-function continuation(prefix: string): string {
-  return prefix.replace(/[^>\s]/g, ' ')
-}
-
 function anchorKind(kind: IndexedKind): boolean {
   return kind === 'heading' || kind === 'caption'
 }
@@ -785,15 +793,4 @@ function symbolKind(kind: IndexedKind): SymbolKind {
   if (kind === 'citation') return SymbolKind.Key
   if (kind === 'snippet') return SymbolKind.Constant
   return SymbolKind.Variable
-}
-
-function isValidName(kind: IndexedKind, value: string, legacyCitation = false): boolean {
-  if (value.length === 0 || /[\[\]\r\n]/.test(value)) return false
-  // An id is written as `{#id}`, which admits only the lexical explicit_identifier.
-  if (kind === 'heading' || kind === 'caption') return /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(value)
-  // A snippet name is ASCII only (C2-B-236).
-  if (kind === 'snippet') return /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(value)
-  if (kind === 'citation') return value === value.trim() && !value.includes(';') && (!legacyCitation || !/\s/.test(value))
-  if (kind === 'linkref') return !/^[@^]/.test(value)
-  return true
 }

@@ -741,7 +741,7 @@ connection.onRequest(PrepareRenameRequest.type, (params) => {
   const document = documents.get(params.textDocument.uri)
   if (!document) return null
   const source = document.getText()
-  return prepareRenameRequest(workspaceIndex, document.uri, source, params.position, renameIncludeOptions(document, source))
+  return prepareRenameRequest(workspaceIndex, document.uri, source, params.position, renameIncludeOptions(document, source), workspaceIndex.mayInclude ? graphOptions() : undefined)
 })
 
 connection.onRequest(RenameRequest.type, (params) => {

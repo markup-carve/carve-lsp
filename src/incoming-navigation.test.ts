@@ -268,3 +268,39 @@ test('a heading changed by an included snippet can release a legacy citation', (
   const edits = renameRequest(index, root, source, { line: 8, character: 2 }, 'smith', includes)
   assert.deepEqual(edits?.changes?.[root]?.map(edit => edit.range.start.line), [6, 8])
 })
+
+test('incoming full labels navigate and prepare consistently from text and label', async () => {
+  const { prepareRenameRequest } = await import('./rename-request.js')
+  const { index } = workspace('{{ child.crv }}\n\n# Child')
+  const source = '[go][Child] and </#Child>.'
+  index.update(child, source, 2)
+  const id = '/book/child.crv'
+  const includesFor = (): IncludeOptions => ({
+    sourcePath: '/book/root.crv', includeRoot: '/book',
+    resolver: () => ({ ok: true, source, id, watch: id, bytes: source.length }),
+  })
+  for (const character of [1, 6, 20]) {
+    const position = { line: 0, character }
+    assert.equal(definitionRequest(index, child, source, position, undefined, undefined, undefined, includesFor)?.uri, root)
+    const group = referencesRequest(index, child, source, position, { includeDeclaration: true }, undefined, { includesFor })
+    assert.deepEqual(group?.map(item => item.uri).sort(), [child, child, root])
+    if (character < 20) assert.equal(prepareRenameRequest(index, child, source, position, undefined, { includesFor }), null)
+  }
+})
+
+test('literal braces cannot release a legacy heading label', () => {
+  const source = '# see:@doe\n\n[see:@doe][]\n\n[@doe]: Entry.\n\n{{ $s }}'
+  const { index, includesFor } = workspace(source)
+  const edit = renameRequest(index, root, source, { line: 4, character: 2 }, 'smith', includesFor(root))
+  assert.deepEqual(edit?.changes?.[root]?.map(item => item.range.start.line), [4])
+})
+
+test('locally defined labels do not read unrelated includers', () => {
+  const { index, includesFor, reads } = workspace('{{ child.crv }}')
+  const source = '[go][id]\n\n[id]: /url'
+  index.update(child, source, 2)
+  const position = { line: 0, character: 5 }
+  assert.equal(referencesRequest(index, child, source, position, { includeDeclaration: true }, undefined, { includesFor })?.length, 2)
+  assert.ok(renameRequest(index, child, source, position, 'B', undefined, includesFor))
+  assert.equal(reads.length, 0)
+})

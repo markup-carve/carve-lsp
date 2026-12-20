@@ -1,4 +1,4 @@
-import { headingLabels } from './heading-labels.js'
+import { headingLabels, labelAt } from './heading-labels.js'
 import { MergedAnchors } from './merged-anchors.js'
 import { type Location, type Position, type Range, type ReferenceContext } from 'vscode-languageserver-types'
 import { activeCitationInUsage, citationKeyAt, documentReferences, referencesFromIncluder, referencesIn, type DeclaredHost } from './references.js'
@@ -26,13 +26,12 @@ export function referencesRequest(
   const built = (): ReferenceModel => model ??= referenceModel(source, includes)
   const merged = new MergedAnchors(index, incoming?.includesFor ?? sameResolver(includes), incoming?.canonical, false, undefined, incoming?.buffer)
   const cursor = index.tokenAt(uri, position)
-  const implicit = cursor && incoming && merged.implicitUsage(cursor)
+  const candidate = incoming && (cursor ?? labelAt(index, uri, position))
+  const implicit = candidate && merged.implicitUsage(candidate)
   if (implicit) {
     const host = merged.target(implicit)
     if (!host) return []
-    const group = index.references(host.kind, host.key, context.includeDeclaration, host.uri, host, merged)
-    return [...group, ...index.tokens().filter(item => item.kind === 'linkref' && merged.target(item) === host)
-      .map(item => ({ uri: item.uri, range: item.range }))]
+    return index.references(host.kind, host.key, context.includeDeclaration, uri, implicit, merged)
   }
   const indexed = cursor?.kind === 'citation' && !cursor.declaration && cursor.citeStart === undefined &&
     includes?.resolver && source.includes('{{') && headingLabels(built())(cursor) ? null : cursor

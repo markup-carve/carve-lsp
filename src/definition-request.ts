@@ -1,3 +1,4 @@
+import { labelAt } from './heading-labels.js'
 import { MergedAnchors } from './merged-anchors.js'
 import { ActiveFiles } from './active-files.js'
 import { type Location, type Position } from 'vscode-languageserver-types'
@@ -21,7 +22,7 @@ export function definitionRequest(
   const local = definitionLookup(uri, source, position, includes)
   const start = local.usage?.start
   const token = () => {
-    const cursor = index.tokenAt(uri, position)
+    const cursor = index.tokenAt(uri, position) ?? (includesFor && labelAt(index, uri, position)) ?? null
     if (!start || cursor?.kind === 'citation' || cursor?.kind === 'footnote') return cursor
     return index.tokens(uri).find(item => item.usageStart?.line === start.line &&
       item.usageStart.character === start.character) ?? cursor

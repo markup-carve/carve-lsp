@@ -71,6 +71,7 @@ export class AnchorIdentity {
     const group = typeof target !== 'string' && !this.related(target)
       ? new AnchorIdentity(tokens, target.key, this.merged) : this
     const matches = tokens.filter(token => {
+      if (token.kind === 'linkref') return typeof target !== 'string' && this.merged?.implicitReaches(token, target)
       if (token.kind !== 'heading' && token.kind !== 'caption') return false
       if (token.declaration) return token === target
       const answer = this.merged?.target(token)

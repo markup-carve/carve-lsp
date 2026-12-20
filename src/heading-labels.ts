@@ -1,5 +1,6 @@
 import type { ReferenceModel } from './reference-sites.js'
-import type { IndexedToken } from './workspace-index.js'
+import type { Position } from 'vscode-languageserver-types'
+import type { IndexedToken, WorkspaceIndex } from './workspace-index.js'
 
 /** Only the heading label's own brackets suppress a legacy citation. Nested brackets remain independent. */
 export function headingLabels(model: ReferenceModel): (token: IndexedToken) => boolean {
@@ -7,4 +8,14 @@ export function headingLabels(model: ReferenceModel): (token: IndexedToken) => b
     ? [model.offsetAt(site.labelStart)] : []))
   return token => token.kind === 'citation' && !token.declaration && token.citeStart === undefined &&
     starts.has(model.text.lastIndexOf('[', model.offsetAt(token.range.start)) + 1)
+}
+
+/** Link text and label share an incoming target, except where an inner token owns the cursor. */
+export function labelAt(index: WorkspaceIndex, uri: string, position: Position): IndexedToken | undefined {
+  return index.tokens(uri).find(item => {
+    const start = item.usageStart
+    const end = item.usageEnd
+    return start && end && (start.line < position.line || start.line === position.line && start.character <= position.character) &&
+      (end.line > position.line || end.line === position.line && end.character > position.character)
+  })
 }

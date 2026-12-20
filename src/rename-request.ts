@@ -1,4 +1,4 @@
-import { headingLabels } from './heading-labels.js'
+import { headingLabels, labelAt } from './heading-labels.js'
 import { MergedAnchors } from './merged-anchors.js'
 import { type Position, type Range, type WorkspaceEdit } from 'vscode-languageserver-types'
 import { prepareRename, renameEdits } from './rename.js'
@@ -120,12 +120,18 @@ function spanKey(range: Range): string {
 /** `textDocument/prepareRename`: the open document's label, else the index's token. */
 export function prepareRenameRequest(
   index: WorkspaceIndex, uri: string, source: string, position: Position, includes?: IncludeOptions,
+  incoming?: { includesFor?: (uri: string) => IncludeOptions | undefined, canonical?: (uri: string) => string, openUris?: readonly string[] },
 ): { range: Range; placeholder: string } | null {
   const context = RenameContext.of(source, includes)
   const renamer = renamerAt(context, index, uri, position)
   if (renamer === 'none') return null
   const plain = renamer === 'any' ? context?.plain ?? referenceModel(source) : undefined
   const local = plain ? prepareRename(source, position, plain) : null
+  if (incoming?.includesFor && index.mayInclude) {
+    const candidate = index.tokenAt(uri, position) ?? labelAt(index, uri, position)
+    if (candidate && new MergedAnchors(index, incoming.includesFor, incoming.canonical, false, incoming.openUris,
+      undefined, uri).implicitUsage(candidate)) return null
+  }
   // Plain labels cannot contain another key. Keep their cold path to a single parse.
   if (local && local.range.start.line === local.range.end.line && !/[[@<{]/.test(local.placeholder)) return local
   const token = index.renameTarget(uri, position, plain)
@@ -145,7 +151,7 @@ export function renameRequest(
   const fallback = renamer === 'any' && !index.tokenAt(uri, position)
   const contexts = new Map([[uri, context]])
   const editable = (token: IndexedToken): boolean => {
-    if (includesFor && token.kind === 'linkref' && token.usageStart && merged.target(token) !== undefined) return false
+    if (includesFor && token.kind === 'linkref' && merged.implicitUsage(token)) return false
     if (token.kind !== 'citation') return true
     if (merged.headingLabel(token)) return false
     if (!contexts.has(token.uri) && includesFor) {
@@ -155,6 +161,10 @@ export function renameRequest(
     return !contexts.get(token.uri)?.headingLabel(token)
   }
   const merged = new MergedAnchors(index, file => file === uri ? includes : includesFor?.(file), canonical, true, openUris)
+  if (fallback && includesFor) {
+    const label = labelAt(index, uri, position)
+    if (label && merged.implicitUsage(label)) return null
+  }
   const edit = index.rename(uri, position, newName, editable, merged) ?? (fallback ? renameEdits(uri, source, position, newName, context?.plain) : null)
   return edit && withoutHeadingLabels(context, uri, position, edit)
 }
