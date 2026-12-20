@@ -10,9 +10,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- Cross-reference completion after `</#` offers only ids the render links as cross-references again; 0.2.3 also offered uncaptioned code block ids, which give a broken link (#758).
+- Cross-reference completion after `</#` no longer offers ids of uncaptioned code blocks, which 0.2.3 offered and which give a broken link (#758).
 - Table row and column actions keep a trailing `%%` comment on its row and stay available afterwards (#758).
-- Find References on a heading in an included document again returns the links in the including file (#758).
+- Find References on a heading in an included document again finds direct links to it in the including file (#758).
 
 ## [0.2.3] - 2026-12-19
 
