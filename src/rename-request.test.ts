@@ -177,3 +177,27 @@ test('a citation rename edits a collapsed reference bound to a definition spelle
   const edits = server.rename(0, 6)?.changes?.[ROOT]?.map((edit) => `${edit.range.start.line}:${edit.range.start.character}-${edit.range.end.line}:${edit.range.end.character}`)
   assert.deepEqual(edits, ['0:6-0:9', '0:17-0:20', '2:2-2:5'])
 })
+
+test('prepareRename offers the target rename edits, and a refused name leaves the enclosing label alone', () => {
+  for (const source of ['[go </#X>][]\n\n# X\n', '[go </#X>][]{title=][foo]{x}\n\n# X\n']) {
+    const server = served(source, {})
+    const prepared = server.prepare(0, 7)?.range
+    assert.deepEqual(prepared && `${prepared.start.character}-${prepared.end.character}`, '7-8', source)
+    const edits = server.rename(0, 7)?.changes?.[ROOT]?.map((edit) => `${edit.range.start.line}:${edit.range.start.character}`)
+    assert.deepEqual(edits, ['0:7', '2:0'], source)
+  }
+  const index = new WorkspaceIndex()
+  const source = '[go </#X>][]\n\n# X\n'
+  index.update(ROOT, source, 1)
+  assert.equal(renameRequest(index, ROOT, source, { line: 0, character: 7 }, 'new.id'), null)
+})
+
+test('prepareRename and rename pick the same target in a definition label holding a citation pattern', () => {
+  const source = 'See [@example.com].\n\n[ user@example.com ]: /u\n'
+  const server = served(source, {})
+  const prepared = server.prepare(2, 9)?.range
+  const edits = server.rename(2, 9)?.changes?.[ROOT] ?? []
+  assert.ok(prepared)
+  assert.ok(edits.some((edit) => edit.range.start.line === 2 && edit.range.start.character === prepared.start.character &&
+    edit.range.end.character === prepared.end.character))
+})

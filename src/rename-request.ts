@@ -105,17 +105,16 @@ function spanKey(range: Range): string {
   return `${range.start.line}:${range.start.character}-${range.end.line}:${range.end.character}`
 }
 
-/** `textDocument/prepareRename`: the open document's label, else the index's token. */
+/** `textDocument/prepareRename`: the index's token, else the open document's label; the target rename edits. */
 export function prepareRenameRequest(
   index: WorkspaceIndex, uri: string, source: string, position: Position, includes?: IncludeOptions,
 ): { range: Range; placeholder: string } | null {
   const context = RenameContext.of(source, includes)
   const renamer = renamerAt(context, index, uri, position)
   if (renamer === 'none') return null
-  const local = renamer === 'any' ? prepareRename(source, position, context?.plain) : null
-  if (local) return local
-  const token = index.tokenAt(uri, position)
-  return token && index.canRename(uri, position) ? { range: token.range, placeholder: token.key } : null
+  const token = index.canRename(uri, position) ? index.tokenAt(uri, position) : null
+  if (token) return { range: token.range, placeholder: token.key }
+  return renamer === 'any' ? prepareRename(source, position, context?.plain) : null
 }
 
 /** `textDocument/rename`: the index's edit across files, else the open document's label edit. */
@@ -125,6 +124,8 @@ export function renameRequest(
   const context = RenameContext.of(source, includes)
   const renamer = renamerAt(context, index, uri, position)
   if (renamer === 'none') return null
-  const edit = index.rename(uri, position, newName) ?? (renamer === 'any' ? renameEdits(uri, source, position, newName, context?.plain) : null)
+  // A name the index refuses for its target never falls back to an enclosing label: that edit would drop the target.
+  const edit = index.canRename(uri, position) ? index.rename(uri, position, newName)
+    : renamer === 'any' ? renameEdits(uri, source, position, newName, context?.plain) : null
   return edit && withoutHeadingLabels(context, uri, position, edit)
 }
