@@ -118,3 +118,17 @@ test('a paragraph id inside a numbered figure group is no crossref target', () =
   const index = indexOf({ [URI]: parent, [OTHER]: child })
   assert.equal(definitionRequest(index, OTHER, child, { line: 0, character: 7 }), null)
 })
+
+test('a decomposed crossref in a snippet groups with the same crossref outside it (#734)', async () => {
+  const { referencesAt } = await import('./references.js')
+  const source = '# Café\n\n{$s}: See </#Cafe\u0301>.\n\n{{ $s }}\n\nAnd </#Cafe\u0301>.\n'
+  const found = referencesAt(URI, source, { line: 0, character: 2 }, { includeDeclaration: true })
+  assert.deepEqual(found?.map((location) => location.range.start.line), [0, 2, 6])
+})
+
+test('an unnumbered code include in a numbered figure group is no crossref target', () => {
+  const parent = '{{ child.crv }}\n\n[^n]: Note.\n\n  ::: figure\n  {#code}\n  {{ code.js }}\n  ^ Some code\n  :::\n  ^ Figure #: Group\n'
+  const child = 'See </#code>[^n].\n'
+  const index = indexOf({ [URI]: parent, [OTHER]: child })
+  assert.equal(definitionRequest(index, OTHER, child, { line: 0, character: 8 }), null)
+})
