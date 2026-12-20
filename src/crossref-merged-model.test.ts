@@ -589,3 +589,33 @@ test('a host nested in a numbered quote answers for itself on their shared line'
   const found = referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, { line: 2, character: 4 }, { includeDeclaration: false })
   assert.deepEqual(found?.map((location) => location.range.start.character), [source.split('\n')[6]!.indexOf('</#inner>')])
 })
+
+test('a merge that renders a snippet-dependent id answers its references (#746)', () => {
+  const source = '{{ child.crv }}\n\n{#x}\n{% hidden %}{{ $s }}\n\nSee [go](#x).\n\n{$s}: {% hi %}\n'
+  const includes = includesOf({ '/book/child.crv': '{$s}: First\n' })
+  assert.match(rendered(source, includes), /<p id="x">First<\/p>/)
+  const index = indexOf({ [ROOT]: source })
+  assert.deepEqual(spots(referencesRequest(index, ROOT, source, on(source, '{#x}'), { includeDeclaration: false }, includes)), [[ROOT, 5, 4]])
+})
+
+test('references on a child id only a parent renders keep the parent usage (#746)', () => {
+  const child = '{#x}\n{% hidden %}{{ $s }}\n\n{$s}: {% hi %}\n'
+  const parent = '{$s}: First\n\n{{ child.crv }}\n\nSee [go](#x).\n'
+  const index = indexOf({ [ROOT]: parent, [childUri('child.crv')]: child })
+  assert.deepEqual(spots(referencesRequest(index, childUri('child.crv'), child, { line: 0, character: 2 }, { includeDeclaration: false })), [[ROOT, 4, 10]])
+})
+
+test('definition on a snippet-dependent declaration keeps the index answer (#746)', () => {
+  const source = '{{ child.crv }}\n\n{#x}\n{% hidden %}{{ $s }}\n\n{#x}\n# H\n\nSee [go](#x).\n\n{$s}: {% hi %}\n'
+  const includes = includesOf({ '/book/child.crv': '{$s}: First\n' })
+  const index = indexOf({ [ROOT]: source })
+  assert.equal(definitionRequest(index, ROOT, source, { line: 2, character: 2 }, includes)?.range.start.line, 2)
+})
+
+test('references on a child id only a partial include renders keep the parent usage (#746)', () => {
+  const child = '{#x}\n{% hidden\ncomment %}\n'
+  const parent = '{{ child.crv @lines:1-2 }}\n\nSee [go](#x).\n'
+  assert.match(rendered(parent, includesOf({ '/book/child.crv': child })), /<p id="x">/)
+  const index = indexOf({ [ROOT]: parent, [childUri('child.crv')]: child })
+  assert.deepEqual(spots(referencesRequest(index, childUri('child.crv'), child, { line: 0, character: 2 }, { includeDeclaration: false })), [[ROOT, 2, 10]])
+})

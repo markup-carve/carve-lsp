@@ -17,6 +17,8 @@ export function definitionRequest(
   const local = definitionLookup(uri, source, position, includes)
   if (local.location || local.final) return local.location
   const token = index.tokenAt(uri, position)
-  const target = token ? index.definitions(token.kind, token.key, uri)[0] : undefined
+  // Unmerged, a usage never reaches a declaration its own document's render drops; on a declaration, a merge may.
+  const target = token ? index.definitions(token.kind, token.key, uri)
+    .find((found) => token.declaration || !found.localDrop) : undefined
   return target ? { uri: target.uri, range: target.range } : null
 }

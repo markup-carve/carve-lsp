@@ -3,6 +3,9 @@ import test from 'node:test'
 import { render } from '@markup-carve/carve'
 import { definitionAt } from './definition.js'
 import { referencesAt } from './references.js'
+import { definitionRequest } from './definition-request.js'
+import { referencesRequest } from './references-request.js'
+import { WorkspaceIndex } from './workspace-index.js'
 
 // A fragment link goes to the first element the render gives its id, whatever block kind carries it (#738).
 function fragmentTarget(source: string): number | undefined {
@@ -79,4 +82,106 @@ test('an unresolved code include yields its id to a heading that renders it', ()
   const source = '{#x}\n{{ child.js @code:js }}\n\n{#x}\n# H\n\nSee [go](#x).\n'
   assert.doesNotMatch(render(source), /<p id="x"/)
   assert.equal(fragmentTarget(source), 4)
+})
+
+// An element the render writes without the id is never a fragment target (#746).
+test('a bare image with its own id drops the paragraph id: no fragment target', () => {
+  const source = '{#x}\n![a](a.png){#other}\n\nSee [go](#x).\n'
+  assert.doesNotMatch(render(source), /id="x"/)
+  assert.equal(fragmentTarget(source), undefined)
+})
+
+test('a bare image with its own id leaves the fragment link to a later heading', () => {
+  const source = '{#x}\n![a](a.png){#other}\n\n{#x}\n# H\n\nSee [go](#x).\n'
+  assert.match(render(source), /^<img src="a.png" alt="a" id="other">\n<section id="x">/)
+  assert.equal(fragmentTarget(source), 4)
+})
+
+test('a comment-only paragraph leaves the fragment link to a later heading', () => {
+  const source = '{#x}\n{% hidden %}\n\n{#x}\n# H\n\nSee [go](#x).\n'
+  assert.match(render(source), /^<section id="x">/)
+  assert.equal(fragmentTarget(source), 4)
+})
+
+test('a paragraph of several comments renders nothing: no fragment target', () => {
+  const source = '{#x}\n{% a %}\n{% b %}\n\nSee [go](#x).\n'
+  assert.doesNotMatch(render(source), /id="x"/)
+  assert.equal(fragmentTarget(source), undefined)
+})
+
+test('a bare image without an id carries the paragraph id and keeps the fragment link', () => {
+  const source = '{#x}\n![a](a.png)\n\n{#x}\n# H\n\nSee [go](#x).\n'
+  assert.match(render(source), /^<img src="a.png" alt="a" id="x">/)
+  assert.equal(fragmentTarget(source), 1)
+})
+
+test('a dropped id before a later paragraph and figure goes to the paragraph', () => {
+  const source = '{#x}\n![a](a.png){#o}\n\n{#x}\nPara\n\n{#x}\n![b](b.png)\n^ Figure #: B\n\nSee [go](#x).\n'
+  assert.match(render(source), /<p id="x">Para/)
+  assert.equal(fragmentTarget(source), 4)
+})
+
+test('a comment-only paragraph in a quote leaves the fragment link to a later heading', () => {
+  const source = '> {#x}\n> {% c %}\n>\n> q\n\n{#x}\n# H\n\nSee [go](#x).\n'
+  assert.equal((render(source).match(/id="x"/g) ?? []).length, 1)
+  assert.equal(fragmentTarget(source), 6)
+})
+
+test('the workspace index does not hand a dropped id back to a request', () => {
+  for (const block of ['{% hidden %}', '![a](a.png){#other}']) {
+    const source = `{#x}\n${block}\n\nSee [go](#x).\n`
+    const index = new WorkspaceIndex()
+    index.update('file:///d.crv', source, 1)
+    assert.equal(definitionRequest(index, 'file:///d.crv', source, { line: 3, character: 10 }), null, block)
+    assert.deepEqual(referencesRequest(index, 'file:///d.crv', source, { line: 0, character: 2 }, { includeDeclaration: false }), [], block)
+  }
+})
+
+test('a snippet that expands to a comment drops the paragraph id', () => {
+  const source = '{#x}\n{% hidden %}{{ $s }}\n\n{#x}\n# H\n\nSee [go](#x).\n\n{$s}: {% hi %}\n'
+  assert.match(render(source), /^<section id="x">/)
+  assert.equal(fragmentTarget(source), 4)
+})
+
+test('a visible hard break keeps a comment paragraph and its id', () => {
+  const source = '{#x}\n\\\n\\\n{% hidden %}\n\n{#x}\n# H\n\nSee [go](#x).\n'
+  assert.match(render(source), /^<p id="x"><br>/)
+  assert.equal(fragmentTarget(source), 1)
+})
+
+test('the workspace index keeps an id a snippet decides, since an including file may define it', () => {
+  const source = '{#x}\n{% hidden %}{{ $s }}\n\nSee [go](#x).\n\n{$s}: {% hi %}\n'
+  const index = new WorkspaceIndex()
+  index.update('file:///d.crv', source, 1)
+  assert.equal(index.definitions('caption', 'x').length, 1)
+})
+
+test('a snippet-dropped id answers no request in its own document', () => {
+  const uri = 'file:///d.crv'
+  const alone = '{#x}\n{% hidden %}{{ $s }}\n\nSee [go](#x).\n\n{$s}: {% hi %}\n'
+  const later = '{#x}\n{% hidden %}{{ $s }}\n\n{#x}\n# H\n\nSee [go](#x).\n\n{$s}: {% hi %}\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, alone, 1)
+  assert.equal(definitionRequest(index, uri, alone, { line: 3, character: 10 }), null)
+  assert.deepEqual(referencesRequest(index, uri, alone, { line: 0, character: 2 }, { includeDeclaration: false }), [])
+  index.update(uri, later, 2)
+  assert.equal(definitionRequest(index, uri, later, { line: 6, character: 10 })?.range.start.line, 4)
+  assert.deepEqual(referencesRequest(index, uri, later, { line: 0, character: 2 }, { includeDeclaration: false }), [])
+  assert.deepEqual(referencesRequest(index, uri, later, { line: 3, character: 2 }, { includeDeclaration: false })?.map((l) => l.range.start.line), [6])
+})
+
+test('references from a link to a snippet-dropped id leave out the dropped declaration', () => {
+  const uri = 'file:///d.crv'
+  const source = '{#x}\n{% hidden %}{{ $s }}\n\nSee [go](#x).\n\n{$s}: {% hi %}\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  assert.deepEqual(referencesRequest(index, uri, source, { line: 3, character: 10 }, { includeDeclaration: true })?.map((l) => l.range.start.line), [3])
+})
+
+test('a dropped id in another file answers no usage fallback', () => {
+  const source = '{#x}\n{% hidden %}\n\nSee [go](#x).\n'
+  const index = new WorkspaceIndex()
+  index.update('file:///a.crv', source, 1)
+  index.update('file:///b.crv', source, 1)
+  assert.equal(definitionRequest(index, 'file:///a.crv', source, { line: 3, character: 10 }), null)
 })

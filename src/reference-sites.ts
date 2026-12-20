@@ -1,7 +1,7 @@
 import { type Position, type Range } from 'vscode-languageserver-types'
 import { parse, type Document } from './engine.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
-import { CrossrefModel, declaresBlockId, VERBATIM } from './crossref-model.js'
+import { CrossrefModel, declaresBlockId, rendersOwnId, VERBATIM } from './crossref-model.js'
 import { type IncludeOptions } from './includes.js'
 import { astColumnToCharacter, astOffsetToIndex } from './position.js'
 import { ownStartLine } from './tree.js'
@@ -30,6 +30,8 @@ export interface ReferenceSite {
   prefix?: string
   label?: string
   node?: AstNode
+  /** An id this document's own render drops, which a file including it may still render. */
+  localDrop?: boolean
 }
 
 export interface ReferenceModel {
@@ -104,9 +106,12 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
     // An unreferenced footnote renders nothing, so nothing in it declares an id.
     const anchored = crossref.anchored(node)
     const attrId = anchored ? (node.attrs as { id?: string } | undefined)?.id : undefined
+    // A file including this one may still render an id this document's own render drops (a partial include, a
+    // snippet it defines first), so the declaration stays, marked for this document's requests to skip.
     if (at && attrId && declaresBlockId(node, ancestors)) {
       const authored = blockIdRange(lines, node, attrId, positionAt(at.start))
-      if (authored) sites.push({ kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored })
+      const localDrop = !rendersOwnId(crossref.resolved(node))
+      if (authored) sites.push({ kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored, ...(localDrop ? { localDrop } : {}) })
     }
     if (VERBATIM.has(node.type!)) {
       // A listing's caption is markup: only the code above it is verbatim.
