@@ -199,9 +199,9 @@ export class WorkspaceIndex {
     return target && !target.opaque ? target : null
   }
 
-  canRename(uri: string, position: Position): boolean {
+  canRename(uri: string, position: Position, local = false): boolean {
     const target = this.#renameTarget(uri, position)
-    return !!target && !this.tokens().some((token) =>
+    return !!target && !this.tokens(local ? uri : undefined).some((token) =>
       token.unsafeRename && sameIdentity(token, target.kind, target.key, uri))
   }
 

@@ -113,9 +113,11 @@ export function prepareRenameRequest(
   const renamer = renamerAt(context, index, uri, position)
   if (renamer === 'none') return null
   const local = renamer === 'any' ? prepareRename(source, position, context?.plain) : null
-  if (local) return local
+  // Plain labels cannot contain another key. Keep their cold path to a single parse.
+  if (local && local.range.start.line === local.range.end.line && !/[[@<{]/.test(local.placeholder)) return local
   const token = index.tokenAt(uri, position)
-  return token && index.canRename(uri, position) ? { range: token.range, placeholder: token.key } : null
+  if (local && (!token || token.kind === 'linkref' || token.kind === 'footnote')) return local
+  return token && index.canRename(uri, position, true) ? { range: token.range, placeholder: token.key } : null
 }
 
 /** `textDocument/rename`: the index's edit across files, else the open document's label edit. */
@@ -125,6 +127,7 @@ export function renameRequest(
   const context = RenameContext.of(source, includes)
   const renamer = renamerAt(context, index, uri, position)
   if (renamer === 'none') return null
-  const edit = index.rename(uri, position, newName) ?? (renamer === 'any' ? renameEdits(uri, source, position, newName, context?.plain) : null)
+  const fallback = renamer === 'any' && !index.tokenAt(uri, position)
+  const edit = index.rename(uri, position, newName) ?? (fallback ? renameEdits(uri, source, position, newName, context?.plain) : null)
   return edit && withoutHeadingLabels(context, uri, position, edit)
 }
