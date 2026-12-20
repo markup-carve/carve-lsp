@@ -74,7 +74,10 @@ function renamerAt(context: RenameContext | null, index: WorkspaceIndex, uri: st
   if (host < 0) return 'any'
   if (references.slice(0, host).some((site) => site.keyRange !== null && contains(site.keyRange, position))) return 'any'
   const token = index.tokenAt(uri, position)
-  return !token || token.kind === 'linkref' || (token.kind === 'heading' && token.declaration) ? 'none' : 'index'
+  if (!token || token.kind === 'linkref' || (token.kind === 'heading' && token.declaration)) return 'none'
+  // A full reference's label is heading text as a whole: a citation pattern in it is not one.
+  const label = references[host]!.node?.refForm === 'full' ? references[host]!.keyRange : null
+  return label && (contains(label, token.range.start) || contains(label, token.range.end)) ? 'none' : 'index'
 }
 
 /** A link label rename leaves out the same-key labels the merge reads as heading text. */

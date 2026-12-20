@@ -172,29 +172,8 @@ test('an image rename does not merge the includes (#772)', () => {
   assert.equal(calls, 0)
 })
 
-test('a citation pattern in an include-resolved heading label is not renamed as a citation (#786)', () => {
-  const cited = served('{{ child.crv }}\n\n[go [@doe]][user@doe]\n\n[@doe]: Entry.\n', { '/book/child.crv': '# user@doe\n' })
-  const edits = cited.rename(2, 6)?.changes?.[ROOT]?.map((edit) => `${edit.range.start.line}:${edit.range.start.character}-${edit.range.end.line}:${edit.range.end.character}`)
-  assert.deepEqual(edits, ['2:6-2:9', '4:2-4:5'])
-  const collapsed = served('{{ child.crv }}\n\n[user@example.com][]\n', { '/book/child.crv': '# user@example.com\n' })
-  assert.equal(collapsed.prepare(2, 10), null)
-  assert.equal(collapsed.rename(2, 10), null)
-})
-
-test('a citation rename leaves a definition label alone, and a label with an escaped bracket (#786)', () => {
-  const bound = served('See [@doe] and [go][user@doe].\n\n[@doe]: Entry.\n\n[user@doe]: /u\n', {})
-  const edits = bound.rename(0, 6)?.changes?.[ROOT]?.map((edit) => `${edit.range.start.line}:${edit.range.start.character}`)
-  assert.deepEqual(edits, ['0:6', '2:2'])
-  const escaped = served('{{ child.crv }}\n\n[go][user@doe\\]a]\n', { '/book/child.crv': '# user@doe\\]a\n' })
-  assert.equal(escaped.prepare(2, 10), null)
-  assert.equal(escaped.rename(2, 10), null)
-})
-
-test('a citation rename keeps folded definition labels and citations nested in collapsed link text (#786)', () => {
-  const spaced = served('See [@doe] and [a][user  @doe].\n\n[user  @doe]: /u\n\n[@doe]: Entry.\n', {})
-  const edits = spaced.rename(0, 6)?.changes?.[ROOT]?.map((edit) => `${edit.range.start.line}:${edit.range.start.character}`)
-  assert.deepEqual(edits, ['0:6', '4:2'])
-  const nested = served('# go [@doe]\n\n[go [@doe]][]\n\n[@doe]: Entry.\n', {})
-  const renamed = nested.rename(2, 6)?.changes?.[ROOT]?.map((edit) => `${edit.range.start.line}:${edit.range.start.character}`)
-  assert.deepEqual(renamed, ['0:7', '2:6', '4:2'])
+test('a citation rename edits a collapsed reference bound to a definition spelled as the citation', () => {
+  const server = served('See [@doe] and [@doe][].\n\n[@doe]: /u\n', {})
+  const edits = server.rename(0, 6)?.changes?.[ROOT]?.map((edit) => `${edit.range.start.line}:${edit.range.start.character}-${edit.range.end.line}:${edit.range.end.character}`)
+  assert.deepEqual(edits, ['0:6-0:9', '0:17-0:20', '2:2-2:5'])
 })

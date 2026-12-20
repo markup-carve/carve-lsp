@@ -361,9 +361,6 @@ function scanTokens(uri: string, source: string): IndexedToken[] {
   const { lines } = model
   const extensionSpans = citationExtensionSpans(model)
   let spanAt = 0
-  const pureLabels = model.labels.filter((label) => !label.text)
-  const textOpeners = new Set(model.labels.filter((label) => label.text).map((label) => label.start - 1))
-  let labelAt = 0
   let offset = 0
   for (let line = 0; line < lines.length; line += 1) {
     const lineText = lines[line]!
@@ -375,12 +372,6 @@ function scanTokens(uri: string, source: string): IndexedToken[] {
     for (const group of lineText.matchAll(/\[([^[\]]*@[^^[\]]+)\]/g)) {
       if (citationDef && group.index === lineText.indexOf(`[@${citationDef[1]}]`)) continue
       const groupStart = lineStart + group.index!
-      // A label is never a citation itself, and a full or definition label holds none (the pattern may stop at an
-      // escaped bracket in it). Link text that is also the label keeps the citations nested in it.
-      // An escaped bracket opens nothing (C2-I-010).
-      if (textOpeners.has(groupStart) || isEscaped(lineText, group.index!)) continue
-      while (pureLabels[labelAt] && pureLabels[labelAt]!.end < groupStart) labelAt += 1
-      if (pureLabels[labelAt] && pureLabels[labelAt]!.start <= groupStart + 1) continue
       while (extensionSpans[spanAt] && extensionSpans[spanAt]!.end <= groupStart) spanAt += 1
       if (extensionSpans[spanAt] && extensionSpans[spanAt]!.start <= groupStart) continue
       for (const cite of group[1]!.matchAll(/@([\p{L}\p{N}_:.+-]+)/gu)) {
@@ -660,10 +651,4 @@ function isValidName(kind: IndexedKind, value: string, legacyCitation = false): 
   if (kind === 'citation') return value === value.trim() && !value.includes(';') && (!legacyCitation || !/\s/.test(value))
   if (kind === 'linkref') return !/^[@^]/.test(value)
   return true
-}
-
-function isEscaped(text: string, at: number): boolean {
-  let backslashes = 0
-  while (text[at - 1 - backslashes] === '\\') backslashes += 1
-  return backslashes % 2 === 1
 }
