@@ -128,9 +128,9 @@ export function prepareRenameRequest(
   const local = plain ? prepareRename(source, position, plain) : null
   // Plain labels cannot contain another key. Keep their cold path to a single parse.
   if (local && local.range.start.line === local.range.end.line && !/[[@<{]/.test(local.placeholder)) return local
-  const token = index.tokenAt(uri, position, plain)
+  const token = index.renameTarget(uri, position, plain)
   if (local && (!token || token.kind === 'linkref' || token.kind === 'footnote')) return local
-  if (!token || token.unsafeRename || !index.canRename(uri, position, token.kind !== 'citation')) return null
+  if (!token || token.unsafeRename || (token.kind === 'citation' && !index.canRename(uri, position))) return null
   return { range: token.range, placeholder: token.key }
 }
 

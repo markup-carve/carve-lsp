@@ -191,20 +191,21 @@ export class WorkspaceIndex {
     return document.tokens
   }
 
-  tokenAt(uri: string, position: Position, parsed?: ReferenceModel): IndexedToken | null {
-    const document = this.#documents.get(uri)
-    if (parsed && document && !document.tokens && this.#scan === scanTokens && parsed.text === document.source.replace(/\r\n?/g, '\n')) {
-      document.tokens = scanTokens(uri, document.source, parsed)
-    }
+  tokenAt(uri: string, position: Position): IndexedToken | null {
     const candidates = this.tokens(uri).filter((token) => contains(token.range, position))
     candidates.sort((a, b) => rangeSize(a.range) - rangeSize(b.range))
     return candidates[0] ?? null
   }
 
   /** The token rename acts on: none on an implicit heading reference, whatever surrounds it. */
-  #renameTarget(uri: string, position: Position): IndexedToken | null {
+  renameTarget(uri: string, position: Position, parsed?: ReferenceModel): IndexedToken | null {
+    const document = this.#documents.get(uri)
+    // Prepare already parsed this buffer. Only materialize candidates at the cursor on a cold index.
+    const tokens = parsed && document && !document.tokens && this.#scan === scanTokens &&
+      parsed.text === document.source.replace(/\r\n?/g, '\n')
+      ? scanTokens(uri, document.source, parsed, position) : this.#tokens(uri)
     // An opaque reference ends before its end position, which belongs to the text after it.
-    const candidates = this.#tokens(uri).filter((token) => contains(token.range, position) &&
+    const candidates = tokens.filter((token) => contains(token.range, position) &&
       !(token.opaque && token.range.end.line === position.line && token.range.end.character === position.character))
     // On equal ranges the reference wins over the heading line it sits on.
     candidates.sort((a, b) => rangeSize(a.range) - rangeSize(b.range) || Number(b.opaque === true) - Number(a.opaque === true))
@@ -212,9 +213,9 @@ export class WorkspaceIndex {
     return target && !target.opaque ? target : null
   }
 
-  canRename(uri: string, position: Position, local = false): boolean {
-    const target = this.#renameTarget(uri, position)
-    return !!target && !this.tokens(local ? uri : undefined).some((token) =>
+  canRename(uri: string, position: Position): boolean {
+    const target = this.renameTarget(uri, position)
+    return !!target && !this.tokens().some((token) =>
       token.unsafeRename && sameIdentity(token, target.kind, target.key, uri))
   }
 
@@ -293,7 +294,7 @@ export class WorkspaceIndex {
   }
 
   rename(uri: string, position: Position, newName: string, editable: (token: IndexedToken) => boolean = () => true, merged?: MergedTarget): WorkspaceEdit | null {
-    const target = this.#renameTarget(uri, position)
+    const target = this.renameTarget(uri, position)
     if (target?.kind === 'snippet' && newName.startsWith('$')) newName = newName.slice(1)
     if (!target || !editable(target)) return null
     const tokens = this.tokens()
@@ -326,7 +327,7 @@ export function scanDocument(uri: string, source: string): IndexedToken[] {
   return scanTokens(uri, source).filter((token) => !token.opaque)
 }
 
-function scanTokens(uri: string, source: string, model = referenceModel(source)): IndexedToken[] {
+function scanTokens(uri: string, source: string, model = referenceModel(source), position?: Position): IndexedToken[] {
   const tokens: IndexedToken[] = []
   for (const site of model.sites) {
     if (site.implicit) {
@@ -334,7 +335,7 @@ function scanTokens(uri: string, source: string, model = referenceModel(source))
       continue
     }
     const range = site.keyRange ?? (site.generated ? site.range : null)
-    if (!range) continue
+    if (!range || (position && !contains(range, position))) continue
     const token: IndexedToken = { kind: site.kind, key: site.key, uri, declaration: site.declaration, range }
     if (site.kind === 'heading' && !site.declaration) token.usageStart = site.range.start
     if (site.declaration && anchorKind(site.kind) && site.node?.pos) token.hostLine = ownStartLine(site.node.pos, model.lines)
@@ -351,6 +352,7 @@ function scanTokens(uri: string, source: string, model = referenceModel(source))
   }
   // A loop, not a spread: one `:cite[...]` can hold more keys than a call takes arguments.
   for (const token of citationTokens(uri, model)) tokens.push(token)
+  if (position) return tokens
   tokens.sort((a, b) => a.range.start.line - b.range.start.line || a.range.start.character - b.range.start.character)
   return dedupe(tokens)
 }
@@ -360,6 +362,7 @@ export function citationTokens(uri: string, model: ReturnType<typeof referenceMo
   const tokens: IndexedToken[] = []
   // The legacy forms all require an @. Skip their metadata and bracket walks otherwise.
   if (!model.text.includes('@')) {
+    if (!model.text.includes(':')) return tokens
     scanExtensionCitations(tokens, uri, model)
     return tokens
   }
