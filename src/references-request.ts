@@ -1,6 +1,6 @@
 import { type Location, type Position, type Range, type ReferenceContext } from 'vscode-languageserver-types'
-import { citationKeyAt, documentReferences, referencesFromIncluder, referencesIn, type DeclaredHost } from './references.js'
-import { citationInUsage, collapsedReferenceAt, crossrefUsageAt, inVerbatim, referenceModel, type ReferenceModel } from './reference-sites.js'
+import { activeCitationInUsage, citationKeyAt, documentReferences, referencesFromIncluder, referencesIn, type DeclaredHost } from './references.js'
+import { collapsedReferenceAt, crossrefUsageAt, inVerbatim, referenceModel, type ReferenceModel } from './reference-sites.js'
 import { type IndexedToken, type WorkspaceIndex } from './workspace-index.js'
 import { type IncludeOptions } from './includes.js'
 import path from 'node:path'
@@ -101,7 +101,7 @@ function usageToken(index: WorkspaceIndex, uri: string, model: ReferenceModel, p
   // Verbatim text inside the link text answers nothing, as in the document's own lookup.
   if (inVerbatim(model, model.offsetAt(position))) return null
   const usage = crossrefUsageAt(model, position)
-  if (!usage?.keyRange || citationInUsage(model, usage, position)) return null
+  if (!usage?.keyRange || activeCitationInUsage(model, usage, position)) return null
   const start = usage.keyRange.start
   const token = index.tokenAt(uri, start)
   return token?.kind === 'heading' && !token.declaration && token.range.start.line === start.line &&

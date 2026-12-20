@@ -391,3 +391,12 @@ test('incoming references through a symlink keep the real file\'s nested workspa
       [], order.join(' then '))
   }
 })
+
+// A `:cite[...]` in a bibliography description renders no citation, so the link around it keeps the cursor.
+test('an inactive citation inside a bibliography link answers the link heading', () => {
+  const source = '# a\n\n::: references\n:: doe\n: [go :cite[doe]](#a)\n:::\n'
+  const main = ['0:0', '4:2']
+  for (const character of [6, 8, 12]) {
+    assert.deepEqual(both(source, { line: 4, character }), { at: main, request: main }, `column ${character}`)
+  }
+})

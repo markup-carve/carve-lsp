@@ -283,7 +283,12 @@ function lookup(source: string, includes: IncludeOptions | undefined): Lookup {
 // A citation inside the link text renders as its own element, so it is no part of the usage (#776).
 function fragmentUsageAt(model: Lookup, position: Position): ReferenceSite | null {
   const usage = crossrefUsageAt(model, position)
-  return usage && !citationInUsage(model, usage, position) ? usage : null
+  return usage && !activeCitationInUsage(model, usage, position) ? usage : null
+}
+
+/** Whether the cursor is on a rendered `:cite[...]` in the usage's text; one in a references directive renders none. */
+export function activeCitationInUsage(model: ReferenceModel, usage: ReferenceSite, position: Position): boolean {
+  return citationInUsage(model, usage, position) && citationNodeAt(model, model.offsetAt(position))?.role === 'use'
 }
 
 function usageGroup(uri: string, model: Lookup, position: Position, context: ReferenceContext): Location[] | null {
