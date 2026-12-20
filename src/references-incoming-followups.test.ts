@@ -62,3 +62,8 @@ test('a quote nested in a quote keeps its own usages', () => {
   assert.deepEqual(references(book, { line: 2, character: 4 }), ['top.crv 2:6'])
   assert.deepEqual(references(book, { line: 3, character: 4 }), ['top.crv 2:15'])
 })
+
+test('a line selection that drops the enclosing container keeps the host', () => {
+  const book = { 'b.crv': 'b\n', 'middle.crv': '{{ b.crv }}\n\n::: note\n{#x}\nplain\n:::\n', 'top.crv': '{{ middle.crv @lines:4-5 }}\n\n[go](#x)\n' }
+  assert.deepEqual(references(book, { line: 3, character: 2 }), ['top.crv 2:6'])
+})

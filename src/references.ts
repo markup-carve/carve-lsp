@@ -98,24 +98,30 @@ function unrenderedUsages(model: ReferenceModel): Set<string> {
 }
 
 /**
- * A host by its own first line, its block type and how deep it sits in its own file: two hosts can start on one line
- * (a quote opening with a listing, a list whose item carries its own id, a quote nested in a quote). Where its span
- * starts and the column there are left out, since a line selection can cut its attribute line without dropping its id.
+ * A host by its own first line, its block type and its rank among the hosts of that type whose own first line that is,
+ * in document order: two hosts can start on one line (a quote opening with a listing, a list whose item carries its
+ * own id, a quote nested in a quote). A line selection can cut a host's attribute line or its enclosing container
+ * without dropping its id, so neither where its span starts nor how deep it sits would do.
  */
 export interface DeclaredHost { line: number, kind: string }
 
-// The host's block type and depth: a line selection that drops a listing's caption turns its target from a caption
-// into a block, so a caption's kind would not do.
-function hostKind(crossref: CrossrefModel, target: CrossrefTarget): string {
+// A line selection that drops a listing's caption turns its target from a caption into a block, so a caption's kind
+// would not do either: the block type is the host's.
+function hostKind(crossref: CrossrefModel, rootLines: readonly string[], target: CrossrefTarget): string {
   if (target.kind === 'heading') return 'heading'
   let shapes = blockShapes.get(crossref.targets)
   if (!shapes) {
     const found = new Map<object, string>()
-    walkNodes(crossref.targets, (node, ancestors) => {
-      if (!node.pos || !node.type || found.has(node.pos)) return
-      // Only containers written in the same file count; an include directive's place in its parent does not.
-      const depth = ancestors.filter((ancestor) => ancestor.pos !== undefined && fileOf(ancestor) === fileOf(node)).length
-      found.set(node.pos, `${node.type}/${depth}`)
+    const ranks = new Map<string, number>()
+    walkNodes(crossref.targets, (node) => {
+      const pos = node.pos as SourcePosition | undefined
+      if (!pos || !node.type || found.has(pos)) return
+      const lines = fileOf(node) === undefined ? rootLines : crossref.fileOf(pos)?.lines
+      if (!lines) return
+      const key = `${fileOf(node)}\u0000${node.type}\u0000${ownStartLine(pos, lines)}`
+      const rank = ranks.get(key) ?? 0
+      ranks.set(key, rank + 1)
+      found.set(pos, `${node.type}#${rank}`)
     })
     shapes = found
     blockShapes.set(crossref.targets, shapes)
@@ -136,7 +142,7 @@ function declaredHostAt(model: ReferenceModel, position: Position): DeclaredHost
   if (!caption || !crossref) return undefined
   const target = [crossref.target(caption.id, false), crossref.target(caption.id, true)]
     .find((found) => found !== null && crossref.hostPos(found.pos) === caption.host)
-  return target ? { line: caption.line, kind: hostKind(crossref, target) } : undefined
+  return target ? { line: caption.line, kind: hostKind(crossref, model.lines, target) } : undefined
 }
 
 /**
@@ -153,7 +159,7 @@ export function referencesFromIncluder(includer: string, source: string, include
   const isHost = (found: CrossrefTarget): boolean => {
     const file = crossref.fileOf(found.pos)
     return file != null && canonical(file.uri) === target && ownStartLine(found.pos, file.lines) === host.line &&
-      hostKind(crossref, found) === host.kind
+      hostKind(crossref, model.lines, found) === host.kind
   }
   // A host the merge copies several times answers under each id it gave a copy; one pass collects them all.
   const declarations = new Map<string, Declaration>()
