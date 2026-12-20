@@ -2,6 +2,7 @@ import { type Position, type Range } from 'vscode-languageserver-types'
 import { parse, type Document, type Position as SourcePosition } from './engine.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { CrossrefModel, declaresBlockId, rendersOwnId, VERBATIM } from './crossref-model.js'
+import { isPanel } from './captions.js'
 import { type IncludeOptions } from './includes.js'
 import { astColumnToCharacter, astOffsetToIndex } from './position.js'
 import { ownStartLine } from './tree.js'
@@ -36,6 +37,8 @@ export interface ReferenceSite {
   xref?: boolean
   /** A block id whose host a fragment link to it reaches: the first element the render gives the id. */
   fragment?: boolean
+  /** A caption that spells a number (`^ Table #: ...`): a document including this one may number it. */
+  numberable?: boolean
 }
 
 export interface ReferenceModel {
@@ -121,10 +124,15 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
       const host = crossref.twin(node)?.pos as SourcePosition | undefined
       const xref = numberable && ((host !== undefined && crossref.target(attrId, true)?.pos === crossref.hostPos(host)) || numberedInclude(node))
       const fragment = host !== undefined && crossref.target(attrId, false)?.pos === crossref.hostPos(host)
+      // A panel draws its number from its group's caption, any other host (a code include's listing too) from its own.
+      const parent = ancestors.at(-1)
+      const panel = parent?.type === 'figure_group' && node.type !== 'include' && isPanel(node as Parameters<typeof isPanel>[0])
+      const spellsNumber = numberable && numberedCaption(panel ? parent : node)
       if (authored) {
         sites.push({
           kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored,
           ...(localDrop ? { localDrop } : {}), ...(xref ? { xref } : {}), ...(fragment ? { fragment } : {}),
+          ...(spellsNumber ? { numberable: true } : {}),
         })
       }
     }
@@ -163,7 +171,13 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
         if (typeof target !== 'string') return
         const keyStart = at.start + 3
         const written = text.startsWith('</#', at.start) && text.slice(keyStart, keyStart + target.length) === target
-        sites.push({ kind: 'heading', key: target, declaration: false, node, range: range(at.start, at.end), keyRange: written ? range(keyStart, keyStart + target.length) : null })
+        // The engine matches the NFC form and links the anchor's own id (carve-js `resolveXrefs`). An authored copy the
+        // render does not resolve (a snippet body) is matched the same way against the target tree.
+        const href = crossref.resolved(node).href
+        const nfc = target.normalize('NFC')
+        const key = typeof href === 'string' && href.startsWith('#') ? href.slice(1)
+          : crossref.target(target, true) === null && crossref.target(nfc, true) !== null ? nfc : target
+        sites.push({ kind: 'heading', key, declaration: false, node, range: range(at.start, at.end), keyRange: written ? range(keyStart, keyStart + target.length) : null })
         return
       }
       case 'footnote_ref': {
@@ -331,11 +345,22 @@ function size(range: Range): number {
 // Where a block's authored id is written: its opener or an attribute line of its span.
 // A code include becomes its listing only where a merge expands it; a numbered caption already says it is numbered.
 function numberedInclude(node: AstNode): boolean {
-  if (node.type !== 'include' || node.caption === undefined) return false
-  let numbered = false
-  walkNodes(node.caption as AstNode, (child) => {
-    if (child.type === 'caption_number') numbered = true
-  })
+  return node.type === 'include' && numberedCaption(node)
+}
+
+// Cached per host: every panel of a group asks about the group's one caption.
+const captionNumbers = new WeakMap<AstNode, boolean>()
+
+function numberedCaption(node: AstNode): boolean {
+  if (node.caption === undefined) return false
+  let numbered = captionNumbers.get(node)
+  if (numbered === undefined) {
+    numbered = false
+    walkNodes(node.caption as AstNode, (child) => {
+      if (child.type === 'caption_number') numbered = true
+    })
+    captionNumbers.set(node, numbered)
+  }
   return numbered
 }
 

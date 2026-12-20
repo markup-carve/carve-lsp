@@ -40,6 +40,31 @@ export interface IndexedToken {
    * around it, and no query sees it otherwise. Its label is heading text, not an id, so it has nothing to rename.
    */
   opaque?: boolean
+  /** A `</#id>` usage, which reaches only what `crossrefReaches` accepts. */
+  crossref?: boolean
+  /** A caption declaration that spells a number its own document may not give it, which an including document can. */
+  numberable?: boolean
+}
+
+/** Where a references query starts: a declaration or a usage, and whether that usage is a crossref. */
+export type ReferenceOrigin = Pick<IndexedToken, 'kind' | 'declaration' | 'xref' | 'crossref' | 'numberable'>
+
+/**
+ * Whether a `</#id>` reaches a declaration: a heading or a numbered host, never a bare block id (carve-js
+ * `numberedXrefAnchors`). A caption that spells a number counts: a document including its file may number it.
+ */
+export function crossrefReaches(declaration: ReferenceOrigin): boolean {
+  return crossrefTarget(declaration) || declaration.numberable === true
+}
+
+/** A declaration a `</#id>` reaches in its own document's render: a heading or the numbered host. */
+export function crossrefTarget(declaration: ReferenceOrigin): boolean {
+  return declaration.kind === 'heading' || declaration.xref === true
+}
+
+/** The declaration a crossref goes to: one its own document's render reaches, else one an including document may number. */
+export function crossrefDeclaration<T extends ReferenceOrigin>(candidates: T[]): T | undefined {
+  return candidates.find(crossrefTarget) ?? candidates.find(crossrefReaches)
 }
 
 interface IndexedDocument {
@@ -170,11 +195,19 @@ export class WorkspaceIndex {
     return this.tokens().filter((token) => token.declaration && sameIdentity(token, kind, key, from))
   }
 
-  /** A declaration its own document's render drops is left out: only a merged document can tell whether it renders. */
-  references(kind: IndexedKind, key: string, includeDeclaration = false, from?: string): Location[] {
-    return this.tokens()
-      .filter((token) => (includeDeclaration || !token.declaration) && sameIdentity(token, kind, key, from) &&
-        !token.localDrop)
+  /**
+   * A declaration its own document's render drops is left out: only a merged document can tell whether it renders.
+   * Asked from a crossref, only declarations it reaches count, and nothing when there is none; asked from a
+   * declaration, crossref usages count when it is one they reach; otherwise when any declaration is.
+   */
+  references(kind: IndexedKind, key: string, includeDeclaration = false, from?: string, origin?: ReferenceOrigin): Location[] {
+    const matches = this.tokens().filter((token) => sameIdentity(token, kind, key, from) && !token.localDrop)
+    const reached = matches.some((token) => token.declaration && crossrefReaches(token))
+    if (origin?.crossref && !reached) return []
+    const crossrefsCount = origin?.declaration ? crossrefReaches(origin) : reached
+    return matches
+      .filter((token) => (includeDeclaration || !token.declaration) && (!token.crossref || crossrefsCount) &&
+        !(origin?.crossref && token.declaration && !crossrefReaches(token)))
       .map(({ uri, range }) => ({ uri, range }))
   }
 
@@ -307,6 +340,8 @@ function scanTokens(uri: string, source: string): IndexedToken[] {
     if (site.localDrop) token.localDrop = true
     if (site.xref) token.xref = true
     if (site.fragment) token.fragment = true
+    if (site.node?.type === 'xref') token.crossref = true
+    if (site.numberable) token.numberable = true
     if (site.prefix) token.prefix = site.prefix
     if (site.kind === 'heading' && site.declaration && site.label) token.label = site.label
     if (site.kind === 'snippet' && site.declaration) token.label = `$${site.key}`
