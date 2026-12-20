@@ -189,3 +189,12 @@ test('a citation rename leaves a definition label alone, and a label with an esc
   assert.equal(escaped.prepare(2, 10), null)
   assert.equal(escaped.rename(2, 10), null)
 })
+
+test('a citation rename keeps folded definition labels and citations nested in collapsed link text (#786)', () => {
+  const spaced = served('See [@doe] and [a][user  @doe].\n\n[user  @doe]: /u\n\n[@doe]: Entry.\n', {})
+  const edits = spaced.rename(0, 6)?.changes?.[ROOT]?.map((edit) => `${edit.range.start.line}:${edit.range.start.character}`)
+  assert.deepEqual(edits, ['0:6', '4:2'])
+  const nested = served('# go [@doe]\n\n[go [@doe]][]\n\n[@doe]: Entry.\n', {})
+  const renamed = nested.rename(2, 6)?.changes?.[ROOT]?.map((edit) => `${edit.range.start.line}:${edit.range.start.character}`)
+  assert.deepEqual(renamed, ['0:7', '2:6', '4:2'])
+})

@@ -50,8 +50,8 @@ export interface ReferenceModel {
   sites: ReferenceSite[]
   /** String index ranges of code, raw, math and comment content. */
   verbatim: Array<{ start: number; end: number }>
-  /** String index ranges of every link label as the parser read it (a collapsed reference's text), in source order. */
-  labels: Array<{ start: number; end: number }>
+  /** String index ranges of every link label as the parser read it, in source order; `text` when it is link text too. */
+  labels: Array<{ start: number; end: number; text: boolean }>
   positionAt(index: number): Position
   offsetAt(position: Position): number
 }
@@ -239,12 +239,13 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
         const label = node.key
         if (typeof label !== 'string') return
         const lineIndex = node.pos ? ownStartLine(node.pos, lines) : positionAt(at.start).line
-        const lineText = lines[lineIndex] ?? ''
-        const column = lineText.indexOf(`[${label}]:`)
-        if (column < 0) return
-        const keyStart = lineStarts[lineIndex]! + column + 1
-        model.labels.push({ start: keyStart, end: keyStart + label.length })
-        sites.push({ kind: 'linkref', key: normalizeLabel(label), declaration: true, node, range: range(at.start, at.end), keyRange: range(keyStart, keyStart + label.length) })
+        // The key is folded, so the label is read off its own brackets: it closes at the first unescaped `]`.
+        const lineStart = lineStarts[lineIndex]!
+        const open = text.indexOf('[', positionAt(at.start).line === lineIndex ? at.start : lineStart)
+        const close = open < 0 ? -1 : unescapedClose(text, open + 1, at.end)
+        if (close < 0 || text[close + 1] !== ':' || positionAt(open).line !== lineIndex) return
+        model.labels.push({ start: open + 1, end: close, text: false })
+        sites.push({ kind: 'linkref', key: normalizeLabel(label), declaration: true, node, range: range(at.start, at.end), keyRange: range(open + 1, close) })
         return
       }
       case 'link':
@@ -256,7 +257,7 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
           const key = normalizeLabel(ref)
           // Which form it is comes from the parser (attributes may follow a collapsed `[label][]`).
           const label = referenceLabel(node, at.start, at.end, rawRefs)
-          if (label) model.labels.push(label)
+          if (label) model.labels.push({ ...label, text: node.refForm !== 'full' })
           const rawLabel = label ? text.slice(label.start, label.end) : ref
           const keyRange = label ? range(label.start, label.end) : null
           // The heading an unbound reference reaches is the one a render links: a snippet in a heading moves ids. Every
@@ -515,7 +516,7 @@ function idRange(line: number, token: AttributeToken): Range {
 function referenceLabel(node: AstNode, start: number, end: number, raw: RawReferences): Span | null {
   const { text } = raw
   const from = start + (node.type === 'image' ? 2 : 1)
-  const textClose = node.type === 'image' ? altClose(text, from, typeof node.alt === 'string' ? node.alt : null, end) : linkTextClose(text, node, from, end)
+  const textClose = node.type === 'image' ? altClose(raw, from, typeof node.alt === 'string' ? node.alt : null, end) : linkTextClose(text, node, from, end)
   if (textClose < 0) return node.type === 'image' ? raw.label(node, start) : null
   if (node.refForm === 'shortcut') return { start: from, end: textClose }
   if (node.refForm === 'collapsed') return text.startsWith('[]', textClose + 1) ? { start: from, end: textClose } : null
@@ -531,12 +532,32 @@ function linkTextClose(text: string, node: AstNode, from: number, end: number): 
   return unescapedClose(text, last === undefined ? from : astOffsetToIndex(text, last), end)
 }
 
-// The `]` closing a one-line image text: its alt text is the bracket content as written, a backslash before ASCII
-// punctuation removed (C2-I-074). A line break drops container prefixes, so a multi-line one is -1: the parser decides.
-function altClose(text: string, from: number, alt: string | null, end: number): number {
-  if (alt === null || alt.includes('\n')) return -1
-  let at = from
-  for (const char of alt) {
+// The `]` closing an image's text: its alt text is the bracket content as written, a backslash before ASCII
+// punctuation removed (C2-I-074). A line break drops the next line's container prefix (blanks and `>`), so the last
+// alt line must follow such a prefix on the image's last text line, at exactly one place. Else -1: the parser decides.
+function altClose(raw: RawReferences, from: number, alt: string | null, end: number): number {
+  if (alt === null) return -1
+  const { text } = raw
+  const breakAt = alt.lastIndexOf('\n')
+  if (breakAt < 0) return closeAfter(text, from, alt, end)
+  const last = alt.slice(breakAt + 1)
+  const lineStart = raw.lineStart(raw.positionAt(from).line + alt.split('\n').length - 1)
+  if (lineStart === null || lineStart >= end) return -1
+  let found = -1
+  for (let at = lineStart; at <= lineStart + MAX_PREFIX; at += 1) {
+    const close = closeAfter(text, at, last, end)
+    if (close >= 0 && found >= 0) return -1
+    if (close >= 0) found = close
+    if (text[at] !== ' ' && text[at] !== '\t' && text[at] !== '>') return found
+  }
+  return -1
+}
+
+const MAX_PREFIX = 64
+
+// The unescaped `]` right after `value` as the source spells it from `at` (and any blanks), or -1.
+function closeAfter(text: string, at: number, value: string, end: number): number {
+  for (const char of value) {
     if (text[at] === '\\' && ASCII_PUNCTUATION.test(text[at + 1] ?? '')) at += 1
     if (!text.startsWith(char, at)) return -1
     at += char.length
@@ -565,14 +586,18 @@ class RawReferences {
   #whole: Map<number, string> | undefined
 
   constructor(
-    readonly text: string, private readonly lineStarts: readonly number[], private readonly positionAt: (index: number) => Position,
+    readonly text: string, private readonly lineStarts: readonly number[], readonly positionAt: (index: number) => Position,
   ) {}
+
+  lineStart(line: number): number | null {
+    return this.lineStarts[line] ?? null
+  }
 
   /** The label span of an image reference, or for a collapsed or shortcut one the span of its text. */
   label(node: AstNode, start: number): Span | null {
     const raw = this.#rawRef(node, start)
     if (raw === undefined || !raw.startsWith('[') || !raw.endsWith(']')) return null
-    const span = node.refForm === 'collapsed' ? raw.endsWith('][]') ? { start: 1, end: raw.length - 3 } : null
+    const span = node.refForm === 'collapsed' ? raw.endsWith('][]') && !escaped(raw, raw.length - 3) ? { start: 1, end: raw.length - 3 } : null
       : node.refForm === 'shortcut' ? { start: 1, end: raw.length - 1 }
         : fullLabelSpan(raw)
     if (!span) return null
@@ -641,11 +666,11 @@ function rawRefsOf(source: string): Map<number, string> {
   return refs
 }
 
-// The `[label]` closing `[text][label]`: a label holds no unescaped bracket, so it opens at the last one.
+// The `[label]` closing `[text][label]`: a label holds no unescaped `]`, so the last one before it closes the text.
 function fullLabelSpan(raw: string): Span | null {
   for (let at = raw.length - 2; at > 0; at -= 1) {
-    if ((raw[at] !== '[' && raw[at] !== ']') || escaped(raw, at)) continue
-    return raw[at] === '[' && raw[at - 1] === ']' ? { start: at + 1, end: raw.length - 1 } : null
+    if (raw[at] !== ']' || escaped(raw, at)) continue
+    return raw[at + 1] === '[' ? { start: at + 2, end: raw.length - 1 } : null
   }
   return null
 }

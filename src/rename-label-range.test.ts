@@ -75,3 +75,9 @@ test('the label range follows the parser in tables, nested containers and tab pr
   assert.deepEqual(usageEdits('- item\n\n  ![a\n\tb][foo]{title=][foo]{x}\n\n[foo]: /u'), ['3:4-3:7'])
   assert.deepEqual(usageEdits('> [a][foo\n> ]{title=][foo]{x}\n\n[foo]: /u'), ['0:6-1:2'])
 })
+
+test('a multi-line image label holding an unescaped bracket is read whole', () => {
+  const source = '![a\nb][foo\\][x]\n\n![ab][foo\\][x]\n'
+  const edits = renameEdits(URI, source, { line: 1, character: 4 }, 'z')?.changes?.[URI] ?? []
+  assert.deepEqual(edits.map((edit) => `${edit.range.start.line}:${edit.range.start.character}-${edit.range.end.line}:${edit.range.end.character}`), ['1:3-1:10', '3:6-3:13'])
+})
