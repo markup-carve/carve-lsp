@@ -383,8 +383,8 @@ export function citationTokens(uri: string, model: ReturnType<typeof referenceMo
       const groupStart = lineStart + group.index!
       while (extensionSpans[spanAt] && extensionSpans[spanAt]!.end <= groupStart) spanAt += 1
       if (extensionSpans[spanAt] && extensionSpans[spanAt]!.start <= groupStart) continue
-      // A key's `@` opens the group or follows a space, `;` or `-`: `[a@b.com](#x)` is an address, not a citation.
-      for (const cite of group[1]!.matchAll(/(?<![^\s;-])@([\p{L}\p{N}_:.+-]+)/gu)) {
+      // A key's `@` opens the group or follows a space, `;`, `-` or `+`: `[a@b.com](#x)` is an address, not a citation.
+      for (const cite of group[1]!.matchAll(/(?<![^\s;+-])@([\p{L}\p{N}_:.+-]+)/gu)) {
         const character = group.index! + 1 + cite.index! + 1
         if (!skip(character)) push(tokens, uri, 'citation', cite[1]!, line, character, false)
       }

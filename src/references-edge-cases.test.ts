@@ -253,3 +253,31 @@ test('incoming references through a symlinked workspace root keep the workspace 
       ['top.crv 2:7'], order.join(' then '))
   }
 })
+
+test('references on a citation in a document with lone carriage returns answer its group', () => {
+  const source = 'Title\r\rSee :cite[doe] and :cite[doe].\r'
+  assert.deepEqual(both(source, { line: 2, character: 11 }), { at: ['2:10', '2:25'], request: ['2:10', '2:25'] })
+})
+
+test('a plus-prefixed legacy citation key stays in its group', () => {
+  const source = '[@doe]: Doe.\n\nSee [+@doe; -@doe].\n'
+  const group = ['0:2', '2:7', '2:14']
+  assert.deepEqual(both(source, { line: 2, character: 8 }), { at: group, request: group })
+})
+
+test('a citation key that opens with a nested citation belongs to the outer citation (#776)', () => {
+  const source = 'A :cite[:cite[doe] suffix] and :cite[doe].\n'
+  const outer = both(source, { line: 0, character: 20 })
+  const inner = both(source, { line: 0, character: 15 })
+  assert.deepEqual(inner, { at: ['0:14', '0:37'], request: ['0:14', '0:37'] })
+  assert.notDeepEqual(outer.request, [])
+  for (let character = 2; character <= 7; character += 1) assert.deepEqual(both(source, { line: 0, character }), outer, `outer prefix at ${character}`)
+  for (let character = 8; character <= 13; character += 1) assert.deepEqual(both(source, { line: 0, character }), inner, `inner prefix at ${character}`)
+})
+
+test('every line of a wrapped references term answers its group', () => {
+  const source = 'See :cite[foo bar].\n\n::: references\n:: foo\n   bar\n: Entry.\n:::\n'
+  const on = both(source, { line: 3, character: 3 })
+  assert.deepEqual(on.request?.length, 2)
+  assert.deepEqual(both(source, { line: 4, character: 4 }), on)
+})

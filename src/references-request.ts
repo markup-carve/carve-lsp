@@ -3,6 +3,8 @@ import { citationKeyAt, documentReferences, referencesFromIncluder, referencesIn
 import { citationInUsage, collapsedReferenceAt, crossrefUsageAt, inVerbatim, referenceModel, type ReferenceModel } from './reference-sites.js'
 import { type IndexedToken, type WorkspaceIndex } from './workspace-index.js'
 import { type IncludeOptions } from './includes.js'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 /**
  * `textDocument/references`: the workspace index groups an id across files, and inside the open document that
@@ -77,8 +79,10 @@ export function referencesRequest(
 
 
 // The index holds a usage by its id only: anywhere else inside the usage (`</#`, a link's text) asks for that id (#774).
+// Lines break as the index reads them: a lone carriage return is a line break too.
 function rangeSource(source: string, range: Range): string {
-  const lines = source.split('\n', range.end.line + 1).slice(range.start.line)
+  const lines = source.split(/\r\n|\r|\n/, range.end.line + 1).slice(range.start.line)
+  if (lines.length === 0) return ''
   lines[lines.length - 1] = lines.at(-1)!.slice(0, range.end.character)
   lines[0] = lines[0]!.slice(range.start.character)
   return lines.join('\n')
@@ -162,20 +166,23 @@ function includingReferences(index: WorkspaceIndex, uri: string, host: DeclaredH
 // A disk snapshot resolves relative includes from its real path, whichever alias the index read first (#778), inside
 // the widest root an alias gets that holds that path: a workspace opened through a symlink takes its root from the link.
 function diskIncludes(file: string, aliases: Set<string>, includesFor: (uri: string) => IncludeOptions | undefined): IncludeOptions | undefined {
-  const url = URL.canParse(file) ? new URL(file) : undefined
-  const real = url?.protocol === 'file:' ? decodeURIComponent(url.pathname) : undefined
+  const real = file.startsWith('file:') ? fileURLToPath(file) : undefined
   if (real === undefined) return includesFor(file)
   // Every root holding the real path is one of its ancestors, so the shortest is the widest.
   const span = (options: IncludeOptions): number => options.includeRoot?.length ?? Infinity
   let widest: IncludeOptions | undefined
   for (const alias of [...aliases].sort()) {
     const options = includesFor(alias)
-    const root = options?.includeRoot
-    if (!options || (root !== undefined && !real.startsWith(root.endsWith('/') ? root : `${root}/`))) continue
+    if (!options || (options.includeRoot !== undefined && !holds(options.includeRoot, real))) continue
     if (!widest || span(options) < span(widest)) widest = options
   }
   widest ??= includesFor(file)
   return widest && { ...widest, sourcePath: real }
+}
+
+function holds(root: string, file: string): boolean {
+  const relative = path.relative(root, file)
+  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative)
 }
 
 // Without a host's per-file options, the open document's resolver serves every file, each merged as its own root.

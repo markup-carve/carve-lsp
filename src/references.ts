@@ -605,12 +605,14 @@ export function citationKeyAt(model: ReferenceModel, position: Position): string
   const opener = model.text.lastIndexOf(':cite[', offset)
   const span = opener >= 0 && opener > paragraph ? citeSpanAt(model, offset) : null
   // A references entry's `::` term may sit in a container (`> :: key`).
-  if (!span && !line.includes('::') && !inLegacyGroup(line, position.character)) return undefined
+  // A references term starts at `::` and may wrap onto the lines after it.
+  if (!span && model.text.lastIndexOf('::', offset) <= paragraph && !inLegacyGroup(line, position.character)) return undefined
   // A usage written inside the citation's text navigates on its own; a heading the citation makes up does not.
   if (span && siteAt(model, position, (site) => !site.declaration && within(model, site.range, span))) return undefined
   // One citation can sit in another's text: inside a `:cite[...]`, only the keys it owns answer, not a nested one's.
   const tokens = documentCitations(model)
-  const owned = (token: IndexedToken): boolean => !span || citeSpanAt(model, model.offsetAt(token.range.start)) === span
+  const owned = (token: IndexedToken): boolean => !span
+    || citeSpanAt(model, model.offsetAt(token.range.start), model.offsetAt(token.range.end)) === span
   const under = tokens.filter((token) => contains(token.range, position) && owned(token))
     .sort((a, b) => model.offsetAt(a.range.end) - model.offsetAt(a.range.start) - (model.offsetAt(b.range.end) - model.offsetAt(b.range.start)))[0]
   if (under) return under.key
@@ -641,8 +643,8 @@ function inLegacyGroup(line: string, character: number): boolean {
 // The spans of the last document text asked about: requests repeat on one version, each with a fresh model.
 let citeSpans: { text: string, spans: Array<{ start: number, end: number }> } | undefined
 
-// The innermost `:cite[...]` holding the offset.
-function citeSpanAt(model: ReferenceModel, offset: number): { start: number, end: number } | null {
+// The innermost `:cite[...]` holding the text from `from` to `to` (one character by default).
+function citeSpanAt(model: ReferenceModel, from: number, to = from + 1): { start: number, end: number } | null {
   if (citeSpans?.text !== model.text) {
     const spans: Array<{ start: number, end: number }> = []
     if (model.doc) walkNodes(model.doc, (node) => {
@@ -654,7 +656,7 @@ function citeSpanAt(model: ReferenceModel, offset: number): { start: number, end
   }
   const spans = citeSpans.spans
   let best: { start: number, end: number } | null = null
-  for (const span of spans) if (offset >= span.start && offset < span.end && (!best || span.end - span.start < best.end - best.start)) best = span
+  for (const span of spans) if (from >= span.start && to <= span.end && (!best || span.end - span.start < best.end - best.start)) best = span
   return best
 }
 
