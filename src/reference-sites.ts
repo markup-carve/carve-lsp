@@ -213,7 +213,7 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
           const key = normalizeLabel(ref)
           // Which form it is comes from the parser (attributes may follow a collapsed `[label][]`).
           const collapsed = node.refForm === 'collapsed'
-          const label = referenceLabel(text, node, at.start, at.end)
+          const label = referenceLabel(text, lines, positionAt, node, at.start, at.end)
           const rawLabel = label ? text.slice(label.start, label.end) : ref
           const keyRange = label ? range(label.start, label.end) : null
           // The heading a collapsed reference reaches is the one a render links: a snippet in a heading moves ids.
@@ -414,12 +414,13 @@ function idRange(line: number, token: AttributeToken): Range {
  * Where the label of a reference is spelled: the bracket the parser's key reads, checked against that key, so an
  * attribute run after the reference or a bracket inside its text cannot move it. Null when no bracket spells the key.
  */
-function referenceLabel(text: string, node: AstNode, start: number, end: number): { start: number; end: number } | null {
+function referenceLabel(
+  text: string, lines: string[], positionAt: (index: number) => Position, node: AstNode, start: number, end: number,
+): { start: number; end: number } | null {
   const key = normalizeLabel(String(node.key))
   const from = start + (text[start] === '!' ? 2 : 1)
-  // A continuation line repeats the quote markers in front of the reference; any further `>` is label text.
-  const lineStart = text.lastIndexOf('\n', start - 1) + 1
-  const depth = quoteDepth(text.slice(lineStart, start))
+  // A continuation line repeats the quote markers of the reference's own line; any further `>` is label text.
+  const depth = () => (CONTAINER_PREFIX.exec(lines[positionAt(start).line] ?? '')?.[0].match(/>/g) ?? []).length
   const spells = (spanStart: number, spanEnd: number) => spelledAs(text, spanStart, spanEnd, key, depth)
   if (node.refForm === 'shortcut') return spells(from, end - 1)
   // The label closes the reference proper: at the node's end, or right before the attribute run that ends the node.
@@ -457,16 +458,56 @@ function attributeRunTo(text: string, from: number, end: number): boolean {
   return at === end
 }
 
-// The span when its text reads as `key`: as written, as a table cell reads it, or without the container
-// prefix (`depth` quote markers and indentation) of a continuation line.
-function spelledAs(text: string, start: number, end: number, key: string, depth: number): { start: number; end: number } | null {
+// The span when its text reads as `key`: as written, as a table cell reads it, or without the container prefix (the
+// quote markers of `depth` and indentation) of a continuation line.
+function spelledAs(
+  text: string, start: number, end: number, key: string, depth: () => number,
+): { start: number; end: number } | null {
   if (start > end) return null
   const raw = text.slice(start, end)
-  const prefix = new RegExp(`\\n(?:[ \\t]*>){0,${depth}}[ \\t]*`, 'g')
-  // A table cell unescapes `\|` outside code spans only.
-  const cell = raw.replace(/(`+)[^]*?\1|\\\|/g, (match) => match === '\\|' ? '|' : match)
-  const readings = [raw, cell, raw.replace(prefix, '\n')]
-  return readings.some((reading) => normalizeLabel(reading) === key) ? { start, end } : null
+  const reads = (reading: string) => normalizeLabel(reading) === key
+  if (reads(raw)) return { start, end }
+  if (raw.includes('\\|') && reads(cellText(raw))) return { start, end }
+  if (raw.includes('\n') && reads(raw.replace(new RegExp(`\\n(?:[ \\t]*>){0,${depth()}}[ \\t]*`, 'g'), '\n'))) return { start, end }
+  return null
+}
+
+// A container prefix: quote markers and list markers, each with its spacing.
+const CONTAINER_PREFIX = /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*/
+
+// A table cell's text as its parser reads it: `\|` unescaped outside code spans.
+function cellText(raw: string): string {
+  let out = ''
+  for (let at = 0; at < raw.length;) {
+    if (raw[at] === '\\') {
+      out += raw[at + 1] === '|' ? '|' : raw.slice(at, at + 2)
+      at += 2
+    } else if (raw[at] === '`') {
+      const after = codeSpanEnd(raw, at, raw.length)
+      out += raw.slice(at, after)
+      at = after
+    } else {
+      out += raw[at]
+      at += 1
+    }
+  }
+  return out
+}
+
+// Past the code span opened by the backtick run at `at`, or past that run when no run of its length closes it.
+function codeSpanEnd(text: string, at: number, end: number): number {
+  const runEnd = backtickRunEnd(text, at, end)
+  for (let scan = text.indexOf('`', runEnd); scan >= 0 && scan < end; scan = text.indexOf('`', scan)) {
+    const close = backtickRunEnd(text, scan, end)
+    if (close - scan === runEnd - at) return close
+    scan = close
+  }
+  return runEnd
+}
+
+function backtickRunEnd(text: string, at: number, end: number): number {
+  while (at < end && text[at] === '`') at += 1
+  return at
 }
 
 function escaped(text: string, at: number): boolean {

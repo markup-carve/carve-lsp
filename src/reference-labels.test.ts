@@ -79,3 +79,8 @@ test('a > after the quote markers of a continuation line is label text', () => {
 test('a table cell keeps an escaped pipe inside a code span of a collapsed label', () => {
   assert.deepEqual(renamed('| [a\\|b`\\|`][] |\n\n[a|b`\\|`]: /u', 2, 2, 'z'), ['0:3-0:11=z', '2:1-2:8=z'])
 })
+
+test('quote markers inside a list item and escaped backticks in a cell label keep the range', () => {
+  assert.deepEqual(renamed('- > [x][foo\n  > bar]\n\n[foo bar]: /u', 3, 2, 'baz'), ['0:8-1:7=baz', '3:1-3:8=baz'])
+  assert.deepEqual(renamed('| [a\\`\\|b\\`][] |\n\n[a\\`|b\\`]: /u', 2, 2, 'z'), ['0:3-0:11=z', '2:1-2:8=z'])
+})
