@@ -13,6 +13,7 @@ import type { IndexedToken } from './workspace-index.js'
 import { resolvedDocument } from './parse-cache.js'
 import type { IncludeOptions } from './includes.js'
 import { snippetCompletions } from './snippets.js'
+import { CrossrefModel } from './crossref-model.js'
 
 /** The eight canonical admonition kinds (grammar PART 9 §12, Tier 1). */
 const ADMONITIONS = ['note', 'tip', 'warning', 'danger', 'info', 'success', 'example', 'quote']
@@ -106,7 +107,7 @@ export function completionAt(source: string, position: Position, context: Comple
       ...headingIds(source).map((id) =>
         completion(id, CompletionItemKind.Reference, match![1], position, 'Heading id'),
       ),
-      ...resolvableCaptionIds(source).map(({ id, detail }) =>
+      ...resolvableCaptionIds(source, context.includes).map(({ id, detail }) =>
         completion(id, CompletionItemKind.Reference, match![1], position, detail),
       ),
       ...workspace,
@@ -262,14 +263,42 @@ function headingIds(source: string): string[] {
  * caption crossref targets). Every heading id this list offers resolves, and a
  * caption id that did not would be the one entry that quietly does not work.
  */
-function resolvableCaptionIds(source: string): Array<{ id: string; detail: string }> {
-  let targets: readonly CaptionTarget[]
+function resolvableCaptionIds(source: string, includes: IncludeOptions | undefined): Array<{ id: string; detail: string }> {
+  let root: Document
   try {
-    targets = captionTargets(resolvedDocument(source))
+    // Line endings normalized, as the merge reads them, so root nodes keep their merged twins.
+    root = resolvedDocument(source.replace(/\r\n?/g, '\n'))
   } catch {
     // Parsing may fail mid-edit; offer no ids rather than throwing.
     return []
   }
+  const targets = captionTargets(root)
+  const ids = captionedIds(root, targets)
+  // Only a root that declares a caption id pays for the merge.
+  const model = ids.size === 0 ? null : CrossrefModel.of(root, source, includes)
+  if (!model?.merged) return labelled(targets)
+  // Each root id labelled as hover and the render resolve it in the merged document (#745): an included host or
+  // heading may win the id, and includes may number a host, unnumbered standalone, or change its caption text.
+  const resolvable: Array<{ id: string; detail: string }> = []
+  for (const id of ids) {
+    const target = model.target(id, true)
+    if (target?.kind === 'caption') resolvable.push({ id, detail: `${target.node.text} (${target.node.kind})` })
+    else if (target?.kind === 'heading') resolvable.push({ id, detail: 'Heading id' })
+  }
+  return resolvable
+}
+
+// The ids of every captioned root host, numbered or not, in document order.
+function captionedIds(root: Document, targets: readonly CaptionTarget[]): Set<string> {
+  const ids = new Set(targets.map((target) => target.id))
+  walkNodes(root, (node) => {
+    const id = (node.attrs as { id?: string } | undefined)?.id
+    if (id !== undefined && node.caption !== undefined) ids.add(id)
+  })
+  return ids
+}
+
+function labelled(targets: readonly CaptionTarget[]): Array<{ id: string; detail: string }> {
   const resolvable: Array<{ id: string; detail: string }> = []
   for (const target of targets) {
     if (target.text === null) continue

@@ -147,13 +147,14 @@ export class SnippetGate {
         const at = this.afterBlankLine(children.slice(1))
         return at === undefined ? null : `${this.source.slice(0, at)}${probe}${this.source.slice(at)}`
       },
-      // Right after the frontmatter: a blank line changes only a following line that opens with `---`.
+      // Right after the frontmatter: a blank line changes only a following line that opens with `---`, and a caption
+      // line ends its block without one, so there the probe ends on its caption line (#749).
       (probe) => {
         const end = (children[0]!.pos as { endOffset?: number } | undefined)?.endOffset
         if (end === undefined) return null
         const at = astOffsetToIndex(this.source, end)
         const rest = this.source.slice(at).replace(/^[ \t]*\n/, '')
-        return rest.startsWith('---') ? null : `${this.source.slice(0, at)}\n\n${probe}${rest}`
+        return `${this.source.slice(0, at)}\n\n${rest.startsWith('---') ? probe.trimEnd() + '\n' : probe}${rest}`
       },
     ]
   }

@@ -217,3 +217,45 @@ test('a compact root with frontmatter and an unclosed fence still gets an answer
   const root = '---\ntitle: T\n---\n{$s}: Foo\n{{ child.crv #B }}\nSee </#x>.\n```\nopen\n'
   agrees(root, 'x', 'Foo 1', includesOf({ '/book/child.crv': child }))
 })
+
+function completionDetail(source: string, id: string, includes?: Includes): string | undefined {
+  const at = source.indexOf(`</#${id}>`) + 3
+  const lines = source.slice(0, at).split('\n')
+  const items = completionAt(source, { line: lines.length - 1, character: lines.at(-1)!.length }, { includes })
+  return items.find((item) => item.label === id)?.detail
+}
+
+function completionAgrees(source: string, id: string, label: string, detail: string, includes: Includes): void {
+  agrees(source, id, label, includes)
+  assert.equal(completionDetail(source, id, includes), detail)
+}
+
+test('crossref completion labels a caption through the included files (#745)', () => {
+  const root = '{$s}: Foo\n\n{{ child.crv }}\n\n{#x}\n> q\n^ {{ $s }} #: Test\n\nSee </#x>.\n'
+  completionAgrees(root, 'x', 'Foo 1', 'Foo 1 (quote)', includesOf({ '/book/child.crv': 'Text {{ $s }}.\n' }))
+})
+
+test('crossref completion labels the included host that shadows a root id (#745)', () => {
+  const root = '{{ child.crv }}\n\n{#x}\n> r\n^ Quote #: Root\n\nSee </#x>.\n'
+  const includes = includesOf({ '/book/child.crv': '{#x}\n| a |\n^ Table #: Child\n' })
+  completionAgrees(root, 'x', 'Table 1', 'Table 1 (table)', includes)
+})
+
+test('crossref completion offers a root host the merge numbers (#745)', () => {
+  const root = '{{ child.crv }}\n\n{#x}\n> q\n^ {{ $s }} #: Test\n\nSee </#x>.\n'
+  const includes = includesOf({ '/book/child.crv': '{$s}: Foo\n\nText {{ $s }}.\n' })
+  completionAgrees(root, 'x', 'Foo 1', 'Foo 1 (quote)', includes)
+})
+
+test('crossref completion offers a root id an included heading wins (#745)', () => {
+  const root = '{{ child.crv }}\n\n{#x}\n> q\n^ Quote #: Test\n\nSee </#x>.\n'
+  const includes = includesOf({ '/book/child.crv': '{#x}\n# Intro\n' })
+  assert.equal(linkText(root, 'x', includes), 'Intro')
+  assert.equal(completionDetail(root, 'x', includes), 'Heading id')
+})
+
+test('a compact root with frontmatter followed by a dash line gets the render answer (#749)', () => {
+  const child = '# A\n\nUse {{ $s }}.\n\n# B\n\n{#x}\n> q\n^ {{ $s }} #: Test\n'
+  const root = '---\ntitle: T\n---\n--- Introduction\n***\n{$s}: Foo\n{{ child.crv #B }}\nSee </#x>.\n```\nopen\n'
+  agrees(root, 'x', 'Foo 1', includesOf({ '/book/child.crv': child }))
+})
