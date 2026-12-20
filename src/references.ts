@@ -10,8 +10,8 @@ import { type IncludeOptions } from './includes.js'
 import {
   citationInUsage, contains, crossrefUsageAt, inVerbatim, normalizeLabel, referenceModel, siteAt, type ReferenceModel, type ReferenceSite,
 } from './reference-sites.js'
-import { citationTokens, type IndexedToken } from './workspace-index.js'
-import { astColumnToCharacter, astOffsetToIndex } from './position.js'
+import { citationNodes, citationTokens, type CitationNode, type IndexedToken } from './workspace-index.js'
+import { astColumnToCharacter } from './position.js'
 
 /**
  * Find-references for Carve constructs (same-document scope).
@@ -600,29 +600,46 @@ export function citationKeyAt(model: ReferenceModel, position: Position): string
   // A footnote reference navigates on its own, even one whose label holds an `@` or sits in a citation's text.
   // Half-open: the character after a footnote belongs to what follows it.
   if (siteAt(model, position, (site) => site.kind === 'footnote' && !endsAt(site.range, position))) return undefined
-  // The bracketed forms are read line by line; a `:cite[...]` is the parsed extension, which may wrap. The tree walk
-  // runs only when one opens earlier in the paragraph.
-  const paragraph = model.text.lastIndexOf('\n\n', offset)
-  const opener = model.text.lastIndexOf(':cite[', offset)
-  const span = opener >= 0 && opener > paragraph ? citeSpanAt(model, offset) : null
-  // A references entry's `::` term may sit in a container (`> :: key`).
-  // A references term starts at `::` and may wrap onto the lines after it.
-  if (!span && model.text.lastIndexOf('::', offset) <= paragraph && !inLegacyGroup(line, position.character)) return undefined
-  // A usage written inside the citation's text navigates on its own; a heading the citation makes up does not.
-  if (span && siteAt(model, position, (site) => !site.declaration && within(model, site.range, span) && !endsAt(site.range, position))) return undefined
-  // One citation can sit in another's text: inside a `:cite[...]`, only the keys it owns answer, not a nested one's.
+  // The parsed citation holding the cursor; the legacy bracketed form has no node of its own and is read by line.
+  const node = citationNodeAt(model, offset)
+  const legacy = inLegacyGroup(line, position.character)
+  if (!node && !legacy) return undefined
   const tokens = documentCitations(model)
-  const owned = (token: IndexedToken): boolean => !span || token.citeStart === span.start
-  const under = tokens.filter((token) => contains(token.range, position) && owned(token))
-    .sort((a, b) => model.offsetAt(a.range.end) - model.offsetAt(a.range.start) - (model.offsetAt(b.range.end) - model.offsetAt(b.range.start)))[0]
+  // A legacy key, or the `@`, `-@` or `+@` before it, answers its group, inside a references term's text too.
+  if (legacy) {
+    const key = smallest(model, tokens.filter((token) => token.citeStart === undefined && contains(token.range, position)))?.key ??
+      tokens.find((token) => token.citeStart === undefined && token.range.start.line === position.line &&
+        ['@', '-@', '+@'].includes(line.slice(position.character, token.range.start.character)))?.key
+    if (key !== undefined || !node) return key
+  }
+  if (!node) return undefined
+  // A usage written inside the citation's text navigates on its own; a heading the citation makes up does not.
+  if (siteAt(model, position, (site) => !site.declaration && within(model, site.range, node) && !endsAt(site.range, position))) return undefined
+  // A comment or other silent text shows no key.
+  if (node.quiet.some((quiet) => offset >= quiet.start && offset < quiet.end)) return undefined
+  // One citation can sit in another's text: inside a citation node, only the keys it owns answer, not a nested one's.
+  const owned = (token: IndexedToken): boolean => token.citeStart === node.start
+  const under = smallest(model, tokens.filter((token) => contains(token.range, position) && owned(token)))
   if (under) return under.key
-  // On the `@` or `-@` before a bracketed key.
-  const marked = tokens.find((token) => token.range.start.line === position.line &&
-    ['@', '-@'].includes(line.slice(position.character, token.range.start.character)))
-  if (marked) return marked.key
-  if (!span) return undefined
-  const inside = tokens.filter((token) => !token.declaration && within(model, token.range, span) && owned(token))
+  // A references term answers only on its key text.
+  if (node.role !== 'use') return undefined
+  const inside = tokens.filter((token) => !token.declaration && within(model, token.range, node) && owned(token))
   return inside.length === 1 ? inside[0]!.key : null
+}
+
+function smallest(model: ReferenceModel, tokens: IndexedToken[]): IndexedToken | undefined {
+  const size = (token: IndexedToken): number => model.offsetAt(token.range.end) - model.offsetAt(token.range.start)
+  return tokens.reduce<IndexedToken | undefined>((best, token) => !best || size(token) < size(best) ? token : best, undefined)
+}
+
+// The innermost parsed citation holding the offset.
+function citationNodeAt(model: ReferenceModel, offset: number): CitationNode | null {
+  let best: CitationNode | null = null
+  for (const node of citationNodes(model)) {
+    if (node.start > offset) break
+    if (offset < node.end && (!best || node.end - node.start < best.end - best.start)) best = node
+  }
+  return best
 }
 
 function endsAt(range: Range, position: Position): boolean {
@@ -642,26 +659,6 @@ function inLegacyGroup(line: string, character: number): boolean {
     if (character < group.index + group[0].length) return true
   }
   return false
-}
-
-// The spans of the last document text asked about: requests repeat on one version, each with a fresh model.
-let citeSpans: { text: string, spans: Array<{ start: number, end: number }> } | undefined
-
-// The innermost `:cite[...]` holding the offset.
-function citeSpanAt(model: ReferenceModel, offset: number): { start: number, end: number } | null {
-  if (citeSpans?.text !== model.text) {
-    const spans: Array<{ start: number, end: number }> = []
-    if (model.doc) walkNodes(model.doc, (node) => {
-      const pos = node.pos
-      if (node.type !== 'inline_extension' || node.name !== 'cite' || pos?.startOffset === undefined || pos.endOffset === undefined) return
-      spans.push({ start: astOffsetToIndex(model.text, pos.startOffset), end: astOffsetToIndex(model.text, pos.endOffset) })
-    })
-    citeSpans = { text: model.text, spans }
-  }
-  const spans = citeSpans.spans
-  let best: { start: number, end: number } | null = null
-  for (const span of spans) if (offset >= span.start && offset < span.end && (!best || span.end - span.start < best.end - best.start)) best = span
-  return best
 }
 
 // ---------------------------------------------------------------------------

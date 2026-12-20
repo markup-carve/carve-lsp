@@ -25,15 +25,16 @@ export function referencesRequest(
   const built = (): ReferenceModel => model ??= referenceModel(source, includes)
   const indexed = index.tokenAt(uri, position)
   // A citation answers its own group from anywhere on it, inside a link or a heading line too (#776).
-  // Only where the document's model is built anyway, or a link reference's label or a citation key holds a `:cite[`
-  // (whose prefix is the nested citation's own): a footnote or a plain link reference token answers by itself.
+  // Only where the document's model is built anyway, or a token's text can hold inline markup (a nested `:cite[`, a link
+  // in a references term, a comment): a footnote, a plain link reference or a plain key answers by itself.
   const text = indexed?.kind === 'linkref' || indexed?.kind === 'citation' ? rangeSource(source, indexed.range) : ''
   // A link label `@key` is the legacy citation's own bracket: `[@doe]: Entry` declares both.
-  const nests = text.includes(':cite[') || (indexed?.kind === 'linkref' && text.includes('@'))
+  const nests = (indexed?.kind === 'citation' && /[[\]{}<@]/.test(text)) || (indexed?.kind === 'linkref' && /:cite\[|@/.test(text))
   const key = indexed === null || indexed.kind === 'heading' || indexed.kind === 'caption' || nests ? citationKeyAt(built(), position) : undefined
   if (key === null) return []
   if (key !== undefined) return index.references('citation', key, context.includeDeclaration, uri)
-  const token = indexed ?? usageToken(index, uri, built(), position)
+  // A usage inside a citation's text answers its own id, not the citation around it.
+  const token = (nests && indexed?.kind === 'citation' ? null : indexed) ?? usageToken(index, uri, built(), position)
   if (!token) return referencesIn(uri, built(), position, context)
   // A usage the render does not write (an unreferenced footnote, a shadowed snippet body) reaches nothing, from any
   // column of it.

@@ -27,7 +27,7 @@ export interface IndexedToken {
   /** Text before a generated heading's `#`, i.e. its container prefix. */
   prefix?: string
   label?: string
-  /** The start offset of the `:cite[...]` whose key this is, which a nested citation with the same key range does not share. */
+  /** The start offset of the citation node (`:cite[...]` or references term) whose key this is. */
   citeStart?: number
   /** Source decorations inside this key cannot be preserved by one replacement edit. */
   unsafeRename?: boolean
@@ -397,14 +397,48 @@ export function citationTokens(uri: string, model: ReturnType<typeof referenceMo
 }
 
 function citationExtensionSpans(model: ReturnType<typeof referenceModel>): Array<{ start: number; end: number }> {
-  const spans: Array<{ start: number; end: number }> = []
-  if (!model.doc) return spans
-  walkNodes(model.doc, (node) => {
-    if (node.type !== 'inline_extension' || node.name !== 'cite'
-      || node.pos?.startOffset === undefined || node.pos.endOffset === undefined) return
-    spans.push({ start: astOffsetToIndex(model.text, node.pos.startOffset), end: astOffsetToIndex(model.text, node.pos.endOffset) })
+  return citationNodes(model).filter((node) => node.role === 'use')
+}
+
+/** A parsed citation: a `:cite[...]` use or a references term, with the descendants that show no key text. */
+export interface CitationNode {
+  start: number
+  end: number
+  role: 'use' | 'definition'
+  /** Comments and other silent inline nodes it owns, nested citations excluded. */
+  quiet: Array<{ start: number; end: number }>
+}
+
+let citationNodeCache: { text: string, doc: unknown, nodes: CitationNode[] } | undefined
+
+/** Every citation node of the document in source order. Requests repeat on one text, each with a fresh model. */
+export function citationNodes(model: ReturnType<typeof referenceModel>): CitationNode[] {
+  if (!model.doc) return []
+  if (citationNodeCache?.doc === model.doc || citationNodeCache?.text === model.text) return citationNodeCache.nodes
+  const nodes: CitationNode[] = []
+  const span = (node: AstNode): { start: number; end: number } | null =>
+    node.pos?.startOffset === undefined || node.pos.endOffset === undefined ? null
+      : { start: astOffsetToIndex(model.text, node.pos.startOffset), end: astOffsetToIndex(model.text, node.pos.endOffset) }
+  walkNodes(model.doc, (node, ancestors) => {
+    const role = citationRole(node, ancestors)
+    const at = role && span(node)
+    if (!role || !at) return
+    const quiet: Array<{ start: number; end: number }> = []
+    const visit = (children: unknown): void => {
+      if (!Array.isArray(children)) return
+      for (const child of children as AstNode[]) {
+        if (child.type === 'inline_extension' && child.name === 'cite') continue
+        const own = citationPlainText(child as CitationTextNode) === '' ? span(child) : null
+        if (own) quiet.push(own)
+        else visit(child.children)
+      }
+    }
+    visit(node.children)
+    nodes.push({ ...at, role, quiet })
   })
-  return spans.sort((a, b) => a.start - b.start)
+  nodes.sort((a, b) => a.start - b.start)
+  citationNodeCache = { text: model.text, doc: model.doc, nodes }
+  return nodes
 }
 
 /** Index the parsed 0.2 extension and its named definition lists by authored key spans. */
@@ -455,7 +489,7 @@ function addCitationTokens(
     const unsafeRename = citationKeyUnsafe(content, from, authoredEnd, model)
     const token: IndexedToken = { kind: 'citation', key, uri, range, declaration: role === 'definition' }
     if (unsafeRename) token.unsafeRename = true
-    if (role === 'use' && node.pos?.startOffset !== undefined) token.citeStart = astOffsetToIndex(model.text, node.pos.startOffset)
+    if (node.pos?.startOffset !== undefined) token.citeStart = astOffsetToIndex(model.text, node.pos.startOffset)
     tokens.push(token)
   }
 }

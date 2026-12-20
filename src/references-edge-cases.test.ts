@@ -309,3 +309,25 @@ test('an outer citation whose only content is a nested citation keeps the key (#
   assert.deepEqual(inner.request, ['0:14', '0:30'])
   for (let character = 2; character <= 13; character += 1) assert.deepEqual(both(source, { line: 0, character }), inner, `prefix at ${character}`)
 })
+
+test('a link in a references term answers its heading, the rest of the term its citation (#776)', () => {
+  const source = '# x\n\n::: references\n:: Prefix [go](#x)\n: Entry\n:::\n\nSee :cite[Prefix go].\n'
+  const citation = ['3:3', '7:10']
+  for (let character = 3; character <= 9; character += 1) assert.deepEqual(both(source, { line: 3, character }), { at: citation, request: citation }, `term at ${character}`)
+  const heading = ['0:0', '3:10']
+  for (let character = 10; character <= 17; character += 1) assert.deepEqual(both(source, { line: 3, character }), { at: heading, request: heading }, `link at ${character}`)
+})
+
+test('a comment inside a citation answers nothing (#776)', () => {
+  const source = 'See :cite[foo {% test %}] and :cite[foo].\n'
+  for (let character = 14; character <= 23; character += 1) assert.deepEqual(both(source, { line: 0, character }), { at: null, request: null }, `comment at ${character}`)
+  const group = ['0:10', '0:36']
+  assert.deepEqual(both(source, { line: 0, character: 11 }), { at: group, request: group })
+})
+
+test('the + marker of a legacy citation key answers the key like its @ (#776)', () => {
+  const source = '# See [+@doe]\n\n[@doe]: Doe.\n\nSee [@doe].\n'
+  const group = both(source, { line: 0, character: 9 })
+  assert.deepEqual(group.request, ['0:9', '2:2', '4:6'])
+  for (const character of [7, 8]) assert.deepEqual(both(source, { line: 0, character }), group, `marker at ${character}`)
+})
