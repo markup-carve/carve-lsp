@@ -739,15 +739,22 @@ connection.onRequest(FoldingRangeRequest.type, (params) => {
 
 connection.onRequest(PrepareRenameRequest.type, (params) => {
   const document = documents.get(params.textDocument.uri)
-  return document ? prepareRenameRequest(workspaceIndex, document.uri, document.getText(), params.position, includeOptions(document)) : null
+  if (!document) return null
+  const source = document.getText()
+  return prepareRenameRequest(workspaceIndex, document.uri, source, params.position, renameIncludeOptions(document, source))
 })
 
 connection.onRequest(RenameRequest.type, (params) => {
   const document = documents.get(params.textDocument.uri)
-  return document
-    ? renameRequest(workspaceIndex, params.textDocument.uri, document.getText(), params.position, params.newName, includeOptions(document))
-    : null
+  if (!document) return null
+  const source = document.getText()
+  return renameRequest(workspaceIndex, document.uri, source, params.position, params.newName, renameIncludeOptions(document, source))
 })
+
+// Rename merges includes only for text that holds a directive; skip collecting the open buffers otherwise.
+function renameIncludeOptions(document: TextDocument, source: string) {
+  return source.includes('{{') ? includeOptions(document) : undefined
+}
 
 connection.onRequest(CodeLensRequest.type, (params) => {
   const document = documents.get(params.textDocument.uri)
