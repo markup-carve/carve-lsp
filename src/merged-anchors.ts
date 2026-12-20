@@ -1,4 +1,4 @@
-import { codeOnly, incomingFiles, scanFileDependencies } from './incoming-files.js'
+import { directives, incomingFiles, scanFileDependencies } from './incoming-files.js'
 import { portableIncludePaths } from './include-paths.js'
 import { ActiveFiles } from './active-files.js'
 import { hostShape } from './host-shape.js'
@@ -112,14 +112,21 @@ export class MergedAnchors {
     const { chosen, aliases } = this.#active
     const sources = [...chosen.values()]
     if (!sources.some(doc => doc.source.includes('{{'))) return
-    const candidates = this.focus && incomingFiles(this.#active, this.focus, uri => this.file(uri))
+    const configs = new Map<string, IncludeOptions | undefined>()
+    const options = (uri: string) => {
+      if (!configs.has(uri)) configs.set(uri, this.includesFor(uri))
+      return configs.get(uri)
+    }
+    const candidates = this.focus && incomingFiles(this.index, this.#active, this.focus, uri => this.file(uri), options)
     if (candidates && !candidates.size) return
     for (const token of this.index.tokens()) if (this.#active.active(token)) this.add(token)
     for (const [file, { uri, source, disk }] of chosen) {
       if (!source.includes('{{') || (candidates && !candidates.has(file))) continue
-      if (codeOnly(source) && !this.index.tokens(uri).some(t => t.usageStart || t.hostLine !== undefined) &&
-        !(this.editing && scanFileDependencies(uri, source).some(edge => edge.kind === 'include' && edge.to && chosen.has(this.file(edge.to))))) continue
-      const roots = disk ? diskIncludes(file, aliases.get(file)!, this.includesFor) : [{ uri, includes: this.includesFor(uri) }]
+      const includes = directives(this.index, source)
+      if (!includes.length) continue
+      if (includes.every(item => item.code) && !this.index.tokens(uri).some(t => t.usageStart || t.hostLine !== undefined) &&
+        !(this.editing && scanFileDependencies(this.index, uri, source).some(edge => edge.kind === 'include' && edge.to && chosen.has(this.file(edge.to))))) continue
+      const roots = disk ? diskIncludes(file, aliases.get(file)!, options) : [{ uri, includes: options(uri) }]
       for (const root of roots) if (root.includes?.resolver) this.read(root.uri, source, root.includes, visit)
     }
     this.finish()
@@ -216,7 +223,7 @@ export class MergedAnchors {
     // A readable target outside the index supports navigation, never an edit.
     const address = place(this.file(at.uri), at.range.start)
     if (!this.#external.has(address)) this.#external.set(address, {
-      ...at, key: key!, kind: host.kind === 'heading' ? 'heading' : 'caption', declaration: true, unsafeRename: true,
+      ...at, key: key!, xref: !!usage.crossref, kind: host.kind === 'heading' ? 'heading' : 'caption', declaration: true, unsafeRename: true,
     })
     return this.answer(usage, this.#external.get(address)!)
   }

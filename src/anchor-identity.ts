@@ -70,12 +70,14 @@ export class AnchorIdentity {
     // A merge can disambiguate a generated id. The authored declaration still owns every mapped usage.
     const group = typeof target !== 'string' && !this.related(target)
       ? new AnchorIdentity(tokens, target.key, this.merged) : this
-    return tokens.filter(token => {
+    const matches = tokens.filter(token => {
       if (token.kind !== 'heading' && token.kind !== 'caption') return false
       if (token.declaration) return token === target
       const answer = this.merged?.target(token)
       if (answer !== undefined) return typeof target !== 'string' && this.merged!.reaches(token, target)
       return !token.locallyHidden && group.related(token) && group.resolve(token) === target
     })
+    if (typeof target !== 'string' && !matches.includes(target)) matches.unshift(target)
+    return matches
   }
 }

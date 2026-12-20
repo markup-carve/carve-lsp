@@ -63,3 +63,28 @@ test('unrelated code listings require no resolver calls during anchor requests',
   assert.ok(renameRequest(index, child, contents, pos, 'Z', undefined, includesFor))
   assert.equal(reads.length, 0)
 })
+
+test('nested fences do not hide an include after a code listing', () => {
+  const { graph, definition } = workspace('{{ example.ts @code }}\n\n- ~~~\n  foo\n  ~~~\n\n{{ child.crv }}\n\n{#X}\n| t |\n^ Table #: T')
+  assert.ok(graph().edges.some(edge => edge.kind === 'include' && edge.to === child))
+  assert.equal(definition()?.uri, root)
+})
+
+test('an unindexed Carve intermediate can contribute a parent definition', () => {
+  const { index } = workspace('{{ mid.crv }}\n\n{#X}\n| t |\n^ Table #: T')
+  const includesFor = (): IncludeOptions => ({
+    sourcePath: '/book/root.crv', includeRoot: '/book',
+    resolver: name => {
+      const source = name === 'mid.crv' ? '{{ child.crv }}' : contents
+      const id = '/book/' + name
+      return { ok: true, source, id, watch: id, bytes: Buffer.byteLength(source) }
+    },
+  })
+  assert.equal(definitionRequest(index, child, contents, pos, undefined, undefined, undefined, includesFor)?.uri, root)
+})
+
+test('references retain a read-only external target', () => {
+  const { index, includesFor } = workspace('{{ mid.txt }}')
+  const refs = referencesRequest(index, child, contents, pos, { includeDeclaration: true }, undefined, { includesFor })
+  assert.deepEqual(refs?.map(ref => ref.uri).sort(), [child, 'file:///book/notes.txt'])
+})

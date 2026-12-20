@@ -87,7 +87,7 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
         key: token.crossref && local.usage ? local.usage.key : token.key,
       })
     }
-    for (const dependency of scanFileDependencies(document.uri, document.source)) {
+    for (const dependency of scanFileDependencies(index, document.uri, document.source)) {
       const target = dependency.to && indexedUri(dependency.to)
       edges.push({ ...dependency, to: target && known.has(target) ? target : null })
     }
