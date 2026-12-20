@@ -252,13 +252,21 @@ function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: Gr
 
 function dependencies(index: WorkspaceIndex, doc: { uri: string, source: string }, bases: Set<string> | undefined,
   known: Set<string>, indexedUri: (uri: string) => string): WorkspaceGraphEdge[] {
+  if (!bases || bases.size < 2) return scanFileDependencies(index, doc.uri, doc.source, false, bases?.values().next().value)
   const edges = new Map<string, WorkspaceGraphEdge>()
+  const misses = new Map<string, WorkspaceGraphEdge>()
+  const resolved = new Set<string>()
   for (const base of bases ?? [doc.uri]) {
     for (const edge of scanFileDependencies(index, doc.uri, doc.source, false, base)) {
       const key = edge.kind + '\0' + edge.key
-      const previous = edges.get(key)
-      if (!previous?.to || !known.has(indexedUri(previous.to))) edges.set(key, edge)
+      const target = edge.to && indexedUri(edge.to)
+      if (!target || !known.has(target)) misses.set(key, edge)
+      else {
+        resolved.add(key)
+        edges.set(key + '\0' + target, edge)
+      }
     }
   }
+  for (const [key, edge] of misses) if (!resolved.has(key)) edges.set(key, edge)
   return [...edges.values()]
 }

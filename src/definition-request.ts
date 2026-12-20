@@ -20,6 +20,16 @@ export function definitionRequest(
   includesFor?: (uri: string) => IncludeOptions | undefined,
 ): Location | null {
   const local = definitionLookup(uri, source, position, includes)
+  const merged = includesFor && index.mayInclude ? new MergedAnchors(index, includesFor, canonical, false, openUris, undefined, uri) : undefined
+  if (local.verbatim && index.tokenAt(uri, position)?.kind !== 'citation') return null
+  if (merged && local.location && !local.usage) {
+    const candidate = incomingCandidate(index, uri, position)
+    const implicit = candidate && merged.implicitUsage(candidate)
+    if (implicit) {
+      const host = merged.target(implicit)
+      return host ? { uri: host.uri, range: host.range } : null
+    }
+  }
   const start = local.usage?.start
   const token = () => {
     const cursor = includesFor ? incomingCandidate(index, uri, position) ?? null : index.tokenAt(uri, position)
@@ -29,7 +39,7 @@ export function definitionRequest(
   }
   return workspaceDefinition(index, uri, local, token,
     canonical ? () => new ActiveFiles(index, canonical, openUris) : undefined,
-    includesFor ? new MergedAnchors(index, includesFor, canonical, false, openUris, undefined, uri) : undefined)
+    merged)
 }
 
 /**

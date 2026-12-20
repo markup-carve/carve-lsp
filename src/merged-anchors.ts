@@ -30,6 +30,7 @@ export class MergedAnchors {
   readonly #hosts = new Map<string, IndexedToken | null>()
   readonly #implicit = new Set<IndexedToken>()
   readonly #labels = new Map<string, IndexedToken>()
+  readonly #localLabels = new Map<string, Set<string>>()
   readonly #bound = new Set<string>()
   readonly #lines = new Map<string, string[]>()
   readonly #usages = new Map<string, IndexedToken>()
@@ -104,8 +105,15 @@ export class MergedAnchors {
   implicitUsage(token: IndexedToken): IndexedToken | undefined {
     if (token.declaration || token.citeStart !== undefined) return undefined
     if (token.kind !== 'citation' && !(token.kind === 'linkref' && token.usageStart)) return undefined
-    if (!this.#built && token.kind === 'linkref' && this.index.tokens(token.uri).some(item =>
-      item.kind === 'linkref' && item.declaration && item.key === token.key)) return undefined
+    if (!this.index.mayInclude) return undefined
+    if (!this.#built && token.kind === 'linkref') {
+      let keys = this.#localLabels.get(token.uri)
+      if (!keys) {
+        keys = new Set(this.index.tokens(token.uri).filter(item => item.kind === 'linkref' && item.declaration).map(item => item.key))
+        this.#localLabels.set(token.uri, keys)
+      }
+      if (keys.has(token.key)) return undefined
+    }
     if (!this.#built) this.build()
     const file = this.file(token.uri)
     if (token.kind === 'linkref') return this.#implicit.has(token) ? token : undefined

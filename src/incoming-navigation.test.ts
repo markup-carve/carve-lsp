@@ -360,3 +360,17 @@ test('literal inline code in link text has no workspace definition', () => {
   const { index } = workspace(source)
   assert.equal(definitionRequest(index, root, source, { line: 0, character: 6 }, undefined, undefined, undefined, () => undefined), null)
 })
+
+test('definition prefers the incoming heading across a legacy citation label', () => {
+  const { index } = workspace('{{ child.crv }}\n\n# see:@doe')
+  const source = '[see:@doe][]\n\n[@doe]: /u'
+  index.update(child, source, 2)
+  const id = '/book/child.crv'
+  const includesFor = (): IncludeOptions => ({
+    sourcePath: '/book/root.crv', includeRoot: '/book',
+    resolver: () => ({ ok: true, source, id, watch: id, bytes: source.length }),
+  })
+  for (const character of [1, 6]) {
+    assert.equal(definitionRequest(index, child, source, { line: 0, character }, undefined, undefined, undefined, includesFor)?.uri, root)
+  }
+})
