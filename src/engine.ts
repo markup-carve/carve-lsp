@@ -8,6 +8,7 @@
 export {
   parse,
   parseWithDiagnostics,
+  parseWithLayout,
   render,
   renderView,
   renderWithDiagnostics,

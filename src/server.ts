@@ -69,7 +69,7 @@ import { hoverAt } from './hover.js'
 import { migrationCodeActions } from './migration-actions.js'
 import { planUpgrade, reviewSummary, upgradeCodeAction, upgradeEdit, UPGRADE_COMMAND, UPGRADE_KIND, wantsUpgrade, type UpgradePlan } from './upgrade-action.js'
 import { lintCodeActions } from './lint-actions.js'
-import { prepareRename, renameEdits } from './rename.js'
+import { prepareRenameRequest, renameRequest } from './rename-request.js'
 import { DiagnosticScheduler } from './diagnostic-scheduler.js'
 import { DependencyIndex, watcherFor } from './dependencies.js'
 import {
@@ -740,19 +740,21 @@ connection.onRequest(FoldingRangeRequest.type, (params) => {
 connection.onRequest(PrepareRenameRequest.type, (params) => {
   const document = documents.get(params.textDocument.uri)
   if (!document) return null
-  const local = prepareRename(document.getText(), params.position)
-  if (local) return local
-  const token = workspaceIndex.tokenAt(document.uri, params.position)
-  return token && workspaceIndex.canRename(document.uri, params.position)
-    ? { range: token.range, placeholder: token.key } : null
+  const source = document.getText()
+  return prepareRenameRequest(workspaceIndex, document.uri, source, params.position, renameIncludeOptions(document, source))
 })
 
 connection.onRequest(RenameRequest.type, (params) => {
   const document = documents.get(params.textDocument.uri)
   if (!document) return null
-  return workspaceIndex.rename(document.uri, params.position, params.newName) ??
-    renameEdits(params.textDocument.uri, document.getText(), params.position, params.newName)
+  const source = document.getText()
+  return renameRequest(workspaceIndex, document.uri, source, params.position, params.newName, renameIncludeOptions(document, source))
 })
+
+// Rename merges includes only for text that holds a directive; skip collecting the open buffers otherwise.
+function renameIncludeOptions(document: TextDocument, source: string) {
+  return source.includes('{{') ? includeOptions(document) : undefined
+}
 
 connection.onRequest(CodeLensRequest.type, (params) => {
   const document = documents.get(params.textDocument.uri)

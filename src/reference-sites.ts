@@ -1,5 +1,5 @@
 import { type Position, type Range } from 'vscode-languageserver-types'
-import { parse, type Document, type Position as SourcePosition } from './engine.js'
+import { parse, parseWithLayout, utf8Length, type Document, type Position as SourcePosition } from './engine.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { CrossrefModel, declaresBlockId, rendersOwnId, VERBATIM, type CrossrefTarget } from './crossref-model.js'
 import { isPanel } from './captions.js'
@@ -113,6 +113,7 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
   // first in crossref scope order is the crossref's target.
   const numberedHosts = new Map<string, Array<{ host: SourcePosition, site?: ReferenceSite }>>()
   const claimedIds = new Set<string>()
+  const rawRefs = new RawReferences(text, lineStarts, positionAt)
   const visit = (node: AstNode, ancestors: readonly AstNode[]): boolean | void => {
     const at = span(node)
     // An unreferenced footnote renders nothing, so nothing in it declares an id.
@@ -236,11 +237,12 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
         const label = node.key
         if (typeof label !== 'string') return
         const lineIndex = node.pos ? ownStartLine(node.pos, lines) : positionAt(at.start).line
-        const lineText = lines[lineIndex] ?? ''
-        const column = lineText.indexOf(`[${label}]:`)
-        if (column < 0) return
-        const keyStart = lineStarts[lineIndex]! + column + 1
-        sites.push({ kind: 'linkref', key: normalizeLabel(label), declaration: true, node, range: range(at.start, at.end), keyRange: range(keyStart, keyStart + label.length) })
+        // The key is folded, so the label is read off its own brackets: it closes at the first unescaped `]`.
+        const lineStart = lineStarts[lineIndex]!
+        const open = text.indexOf('[', positionAt(at.start).line === lineIndex ? at.start : lineStart)
+        const close = open < 0 ? -1 : unescapedClose(text, open + 1, at.end)
+        if (close < 0 || text[close + 1] !== ':' || positionAt(open).line !== lineIndex) return
+        sites.push({ kind: 'linkref', key: normalizeLabel(label), declaration: true, node, range: range(at.start, at.end), keyRange: range(open + 1, close) })
         return
       }
       case 'link':
@@ -251,7 +253,7 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
         if (rawRef !== undefined && ref !== undefined) {
           const key = normalizeLabel(ref)
           // Which form it is comes from the parser (attributes may follow a collapsed `[label][]`).
-          const label = referenceLabel(text, lines, positionAt, node, at.start, at.end)
+          const label = referenceLabel(node, at.start, at.end, rawRefs)
           const rawLabel = label ? text.slice(label.start, label.end) : ref
           const keyRange = label ? range(label.start, label.end) : null
           // The heading an unbound reference reaches is the one a render links: a snippet in a heading moves ids. Every
@@ -312,7 +314,9 @@ export function crossrefUsageAt(model: ReferenceModel, position: Position): Refe
   // An implicit reference ends before its end position, which belongs to the text after it.
   const usage = siteAt(model, position, (site) => site.kind === 'heading' && !site.declaration &&
     !(site.implicit === true && samePosition(site.range.end, position)))
-  if (usage && siteAt(model, position, (site) => site !== usage && site.kind !== 'heading' && within(site.range, usage.range)) !== null) return null
+  // A construct that ends at the cursor leaves the next character, which is the usage's, under it.
+  if (usage && siteAt(model, position, (site) => site !== usage && site.kind !== 'heading' && within(site.range, usage.range) &&
+    !samePosition(site.range.end, position)) !== null) return null
   if (usage?.implicit && usage.node && inExtension(model, usage.node, model.offsetAt(position))) return null
   // On the boundary, a construct that starts there wins over the usage that ends there.
   const next = usage && samePosition(usage.range.end, position)
@@ -500,103 +504,170 @@ function idRange(line: number, token: AttributeToken): Range {
 }
 
 /**
- * Where the label of a reference is spelled: the bracket the parser's key reads, checked against that key, so an
- * attribute run after the reference or a bracket inside its text cannot move it. Null when no bracket spells the key.
+ * Where the label of a reference is written, as the parser read it. A link's text closes after its last child. An
+ * image has no child spans: its text closes where the source spells the parser's alt text, else the parser's layout
+ * record (`rawRef`) gives the label. Null when the source does not hold the bracket the parser read.
  */
-function referenceLabel(
-  text: string, lines: string[], positionAt: (index: number) => Position, node: AstNode, start: number, end: number,
-): { start: number; end: number } | null {
-  const key = normalizeLabel(String(node.key))
-  const from = start + (text[start] === '!' ? 2 : 1)
-  // A continuation line repeats the quote markers of the reference's own line; any further `>` is label text.
-  const depth = () => (CONTAINER_PREFIX.exec(lines[positionAt(start).line] ?? '')?.[0].match(/>/g) ?? []).length
-  const spells = (spanStart: number, spanEnd: number) => spelledAs(text, spanStart, spanEnd, key, depth)
-  if (node.refForm === 'shortcut') return spells(from, end - 1)
-  // The label closes the reference proper: at the node's end, or right before the attribute run that ends the node.
-  // Walking back from the end, every `]` passed lies inside that run, so a long run of them is refused, not rescanned.
-  let checks = 0
-  for (let close = text.lastIndexOf(']', end - 1); close >= from && checks < MAX_RUN_CHECKS; close = text.lastIndexOf(']', close - 1)) {
-    if (escaped(text, close) || (close + 1 < end && text[close + 1] !== '{')) continue
-    checks += 1
-    if (!attributeRunTo(text, close + 1, end)) continue
-    return node.refForm === 'collapsed'
-      ? text.startsWith('][]', close - 2) ? spells(from, close - 2) : null
-      : fullLabel(text, from, close, spells)
+function referenceLabel(node: AstNode, start: number, end: number, raw: RawReferences): Span | null {
+  const { text } = raw
+  const from = start + (node.type === 'image' ? 2 : 1)
+  const textClose = node.type === 'image' ? altClose(raw, from, typeof node.alt === 'string' ? node.alt : null, end) : linkTextClose(text, node, from, end)
+  if (textClose < 0) return node.type === 'image' ? raw.label(node, start) : null
+  if (node.refForm === 'shortcut') return { start: from, end: textClose }
+  if (node.refForm === 'collapsed') return text.startsWith('[]', textClose + 1) ? { start: from, end: textClose } : null
+  if (text[textClose + 1] !== '[') return null
+  const labelClose = unescapedClose(text, textClose + 2, end)
+  return labelClose < 0 ? null : { start: textClose + 2, end: labelClose }
+}
+
+function linkTextClose(text: string, node: AstNode, from: number, end: number): number {
+  const children = Array.isArray(node.children) ? node.children as AstNode[] : []
+  let last: number | undefined
+  for (let at = children.length - 1; last === undefined && at >= 0; at -= 1) last = children[at]!.pos?.endOffset
+  return unescapedClose(text, last === undefined ? from : astOffsetToIndex(text, last), end)
+}
+
+// The `]` closing an image's text: its alt text is the bracket content as written, a backslash before ASCII
+// punctuation removed (C2-I-074). A line break drops the next line's container prefix (blanks and `>`), so the last
+// alt line must follow such a prefix on the image's last text line, at exactly one place. Else -1: the parser decides.
+function altClose(raw: RawReferences, from: number, alt: string | null, end: number): number {
+  if (alt === null) return -1
+  const { text } = raw
+  const breakAt = alt.lastIndexOf('\n')
+  if (breakAt < 0) return closeAfter(text, from, alt, end)
+  const last = alt.slice(breakAt + 1)
+  const lineStart = raw.lineStart(raw.positionAt(from).line + alt.split('\n').length - 1)
+  if (lineStart === null || lineStart >= end) return -1
+  let found = -1
+  for (let at = lineStart; at <= lineStart + MAX_PREFIX; at += 1) {
+    const close = closeAfter(text, at, last, end)
+    if (close >= 0 && found >= 0) return -1
+    if (close >= 0) found = close
+    if (text[at] !== ' ' && text[at] !== '\t' && text[at] !== '>') return found
   }
-  return null
+  return -1
 }
 
-const MAX_RUN_CHECKS = 64
+const MAX_PREFIX = 64
 
-// The `[label]` closing at `close` of `[text][label]`: a label holds no unescaped bracket.
-function fullLabel(
-  text: string, from: number, close: number, spells: (start: number, end: number) => { start: number; end: number } | null,
-): { start: number; end: number } | null {
-  for (let at = close - 1; at > from; at -= 1) {
-    const char = text[at]
-    if ((char !== '[' && char !== ']') || escaped(text, at)) continue
-    return char === '[' && text[at - 1] === ']' ? spells(at + 1, close) : null
+// The unescaped `]` right after `value` as the source spells it from `at` (and any blanks), or -1.
+function closeAfter(text: string, at: number, value: string, end: number): number {
+  for (const char of value) {
+    if (text[at] === '\\' && ASCII_PUNCTUATION.test(text[at + 1] ?? '')) at += 1
+    if (!text.startsWith(char, at)) return -1
+    at += char.length
   }
-  return null
+  while (text[at] === ' ' || text[at] === '\t') at += 1
+  return at < end && text[at] === ']' && !escaped(text, at) ? at : -1
 }
 
-// Whether `[from, end)` is empty or a run of attribute blocks.
-function attributeRunTo(text: string, from: number, end: number): boolean {
-  let at = from
-  while (at < end && text[at] === '{') at = skipGroup(text, at, '}', end) + 1
-  return at === end
+const ASCII_PUNCTUATION = /^[!-/:-@[-`{-~]$/
+
+interface Span { start: number; end: number }
+
+// The first unescaped `]` in `[from, end)`: only blanks, breaks and container prefixes lie between a link's last child
+// and the bracket closing its text, and a label holds no unescaped bracket.
+function unescapedClose(text: string, from: number, end: number): number {
+  for (let at = text.indexOf(']', from); at >= 0 && at < end; at = text.indexOf(']', at + 1)) if (!escaped(text, at)) return at
+  return -1
 }
 
-// The span when its text reads as `key`: as written, as a table cell reads it, or without the container prefix (the
-// quote markers of `depth` and indentation) of a continuation line.
-function spelledAs(
-  text: string, start: number, end: number, key: string, depth: () => number,
-): { start: number; end: number } | null {
-  if (start > end) return null
-  const raw = text.slice(start, end)
-  const reads = (reading: string) => normalizeLabel(reading) === key
-  if (reads(raw)) return { start, end }
-  if (raw.includes('\\|') && reads(cellText(raw))) return { start, end }
-  if (raw.includes('\n') && reads(raw.replace(new RegExp(`\\n(?:[ \\t]*>){0,${depth()}}[ \\t]*`, 'g'), '\n'))) return { start, end }
-  return null
-}
+/**
+ * The `rawRef` of each image reference, from the parser's layout record. A layout parse costs more than `parse`, so it
+ * reads only the lines an image spans, and the whole document only when those lines alone do not yield the image.
+ */
+class RawReferences {
+  readonly #byLines = new Map<string, Map<number, string>>()
+  #whole: Map<number, string> | undefined
 
-// A container prefix: quote markers and list markers, each with its spacing.
-const CONTAINER_PREFIX = /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*/
+  constructor(
+    readonly text: string, private readonly lineStarts: readonly number[], readonly positionAt: (index: number) => Position,
+  ) {}
 
-// A table cell's text as its parser reads it: `\|` unescaped outside code spans.
-function cellText(raw: string): string {
-  let out = ''
-  for (let at = 0; at < raw.length;) {
-    if (raw[at] === '\\') {
-      out += raw[at + 1] === '|' ? '|' : raw.slice(at, at + 2)
-      at += 2
-    } else if (raw[at] === '`') {
-      const after = codeSpanEnd(raw, at, raw.length)
-      out += raw.slice(at, after)
-      at = after
-    } else {
-      out += raw[at]
-      at += 1
+  lineStart(line: number): number | null {
+    return this.lineStarts[line] ?? null
+  }
+
+  /** The label span of an image reference, or for a collapsed or shortcut one the span of its text. */
+  label(node: AstNode, start: number): Span | null {
+    const raw = this.#rawRef(node, start)
+    if (raw === undefined || !raw.startsWith('[') || !raw.endsWith(']')) return null
+    const span = node.refForm === 'collapsed' ? raw.endsWith('][]') && !escaped(raw, raw.length - 3) ? { start: 1, end: raw.length - 3 } : null
+      : node.refForm === 'shortcut' ? { start: 1, end: raw.length - 1 }
+        : fullLabelSpan(raw)
+    if (!span) return null
+    const toSource = this.#mapper(raw, start + 1, this.positionAt(start).line)
+    const begin = toSource(span.start)
+    const close = toSource(span.end)
+    return begin !== null && close !== null && this.text[close] === ']' ? { start: begin, end: close } : null
+  }
+
+  #lineEnd(line: number): number {
+    const next = this.lineStarts[line + 1]
+    return next === undefined ? this.text.length : next - 1
+  }
+
+  #rawRef(node: AstNode, start: number): string | undefined {
+    const pos = node.pos
+    if (pos?.startLine === undefined || pos.endLine === undefined || pos.startOffset === undefined) return undefined
+    const first = pos.startLine - 1
+    const sliceStart = this.lineStarts[first] ?? 0
+    const key = `${first}:${pos.endLine - 1}`
+    let refs = this.#byLines.get(key)
+    if (!refs) {
+      refs = rawRefsOf(this.text.slice(sliceStart, this.#lineEnd(pos.endLine - 1)))
+      this.#byLines.set(key, refs)
+    }
+    const local = refs.get(utf8Length(this.text.slice(sliceStart, start)))
+    if (local !== undefined) return local
+    this.#whole ??= rawRefsOf(this.text)
+    return this.#whole.get(pos.startOffset)
+  }
+
+  // A `rawRef` index to the source: a continuation line lost its container prefix at its start only, so an index maps
+  // back from its line's end, and the last line ends at the label close. Null when the source does not hold that line.
+  #mapper(raw: string, rawStart: number, firstLine: number): (index: number) => number | null {
+    const rawLines = raw.split('\n')
+    const lastLine = rawLines.length - 1
+    let closeEnd = rawStart + raw.length
+    if (lastLine > 0) {
+      const tail = rawLines[lastLine]!.trimStart()
+      const line = firstLine + lastLine
+      const lineStart = this.lineStarts[line]
+      const at = lineStart === undefined ? -1 : this.text.slice(lineStart, this.#lineEnd(line)).indexOf(tail)
+      closeEnd = at < 0 ? -1 : lineStart! + at + tail.length
+    }
+    return (index) => {
+      if (closeEnd < 0) return null
+      let line = 0
+      let lineStart = 0
+      for (let next = raw.indexOf('\n'); next >= 0 && next < index; next = raw.indexOf('\n', next + 1)) {
+        line += 1
+        lineStart = next + 1
+      }
+      const anchor = line === lastLine ? closeEnd : this.#lineEnd(firstLine + line)
+      return anchor - (rawLines[line]!.length - (index - lineStart))
     }
   }
-  return out
 }
 
-// Past the code span opened by the backtick run at `at`, or past that run when no run of its length closes it.
-function codeSpanEnd(text: string, at: number, end: number): number {
-  const runEnd = backtickRunEnd(text, at, end)
-  for (let scan = text.indexOf('`', runEnd); scan >= 0 && scan < end; scan = text.indexOf('`', scan)) {
-    const close = backtickRunEnd(text, scan, end)
-    if (close - scan === runEnd - at) return close
-    scan = close
+function rawRefsOf(source: string): Map<number, string> {
+  const refs = new Map<number, string>()
+  try {
+    for (const entry of parseWithLayout(source).layout.nodes) if (entry.rawRef !== undefined) refs.set(entry.startOffset, entry.rawRef)
+  } catch {
+    // A source the parser refuses yields no labels.
   }
-  return runEnd
+  return refs
 }
 
-function backtickRunEnd(text: string, at: number, end: number): number {
-  while (at < end && text[at] === '`') at += 1
-  return at
+// The `[label]` closing `[text][label]`: a label holds no unescaped `]`, so the last one before it closes the text.
+function fullLabelSpan(raw: string): Span | null {
+  for (let at = raw.length - 2; at > 0; at -= 1) {
+    if (raw[at] !== ']' || escaped(raw, at)) continue
+    return raw[at + 1] === '[' ? { start: at + 2, end: raw.length - 1 } : null
+  }
+  return null
 }
 
 function escaped(text: string, at: number): boolean {
