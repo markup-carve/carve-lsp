@@ -69,10 +69,10 @@ export interface IncomingOptions {
   /** One identity per file, so a file opened through a symlink is its real path. */
   canonical?(uri: string): string
   /**
-   * The text of the buffer the editor holds open for a file (by its canonical uri), the same one the include resolver
-   * reads: an unsaved edit, opened through a link, beats the disk snapshot the index may hold under the real path.
+   * The buffer the editor holds open for a file (by its canonical uri), the same one the include resolver reads, under
+   * the uri it was opened as: an unsaved edit opened through a link beats the disk snapshot under the real path.
    */
-  buffer?(canonical: string): string | undefined
+  buffer?(canonical: string): { uri: string, source: string } | undefined
 }
 
 // Each file that writes an include directive merges once; one whose merge reads this file resolves its own usages.
@@ -80,13 +80,13 @@ export interface IncomingOptions {
 // it (which can renumber its ids); a usage in any other file counts by each merge that reads it.
 function includingReferences(index: WorkspaceIndex, uri: string, host: DeclaredHost, answered: Set<string>,
   canonical: (uri: string) => string, includesFor: (uri: string) => IncludeOptions | undefined,
-  buffer: (canonical: string) => string | undefined): Location[] {
+  buffer: (canonical: string) => { uri: string, source: string } | undefined): Location[] {
   const target = canonical(uri)
   // One source per file: the index can hold a disk snapshot under the real path beside a buffer open under a link.
   const files = new Map<string, { uri: string, source: string }>()
   for (const document of index.sources()) {
     const file = canonical(document.uri)
-    if (!files.has(file)) files.set(file, { uri: document.uri, source: buffer(file) ?? document.source })
+    if (!files.has(file)) files.set(file, buffer(file) ?? { uri: document.uri, source: document.source })
   }
   const readers = new Map<string, Location[]>()
   for (const [file, document] of files) {

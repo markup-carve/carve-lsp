@@ -98,42 +98,45 @@ function unrenderedUsages(model: ReferenceModel): Set<string> {
 }
 
 /**
- * A host by its own first line, its block type and the column it starts at: two hosts can start on one line (a quote
- * opening with a listing, a list whose item carries its own id). Where its span starts is left out, since a line
- * selection can cut its attribute line without dropping its id.
+ * A host by its own first line, its block type and how deep it sits in its own file: two hosts can start on one line
+ * (a quote opening with a listing, a list whose item carries its own id, a quote nested in a quote). Where its span
+ * starts and the column there are left out, since a line selection can cut its attribute line without dropping its id.
  */
-export interface DeclaredHost { line: number, kind: string, column: number | undefined }
+export interface DeclaredHost { line: number, kind: string }
 
-// The host's block type: a line selection that drops a listing's caption turns its target from a caption into a block.
+// The host's block type and depth: a line selection that drops a listing's caption turns its target from a caption
+// into a block, so a caption's kind would not do.
 function hostKind(crossref: CrossrefModel, target: CrossrefTarget): string {
   if (target.kind === 'heading') return 'heading'
-  if (target.kind === 'block') return target.node.type ?? ''
-  let types = blockTypes.get(crossref.targets)
-  if (!types) {
+  let shapes = blockShapes.get(crossref.targets)
+  if (!shapes) {
     const found = new Map<object, string>()
-    walkNodes(crossref.targets, (node) => {
-      if (node.pos && node.type && !found.has(node.pos)) found.set(node.pos, node.type)
+    walkNodes(crossref.targets, (node, ancestors) => {
+      if (!node.pos || !node.type || found.has(node.pos)) return
+      // Only containers written in the same file count; an include directive's place in its parent does not.
+      const depth = ancestors.filter((ancestor) => ancestor.pos !== undefined && fileOf(ancestor) === fileOf(node)).length
+      found.set(node.pos, `${node.type}/${depth}`)
     })
-    types = found
-    blockTypes.set(crossref.targets, types)
+    shapes = found
+    blockShapes.set(crossref.targets, shapes)
   }
-  return types.get(target.pos) ?? target.node.kind
+  return shapes.get(target.pos) ?? ''
 }
 
-const blockTypes = new WeakMap<Document, Map<object, string>>()
+const blockShapes = new WeakMap<Document, Map<object, string>>()
 
 function declaredHostAt(model: ReferenceModel, position: Position): DeclaredHost | undefined {
   const heading = model.sites.find((site) =>
     site.kind === 'heading' && site.declaration && site.node?.pos !== undefined &&
     (ownStartLine(site.node.pos, model.lines) === position.line || (site.keyRange !== null && contains(site.keyRange, position))))
   const pos = heading?.node?.pos
-  if (pos) return { line: ownStartLine(pos, model.lines), kind: 'heading', column: pos.startColumn }
+  if (pos) return { line: ownStartLine(pos, model.lines), kind: 'heading' }
   const caption = captionIdDeclaredAt(model, position) ?? listingDeclaredAt(model, position.line)
   const crossref = model.crossref
   if (!caption || !crossref) return undefined
   const target = [crossref.target(caption.id, false), crossref.target(caption.id, true)]
     .find((found) => found !== null && crossref.hostPos(found.pos) === caption.host)
-  return target ? { line: caption.line, kind: hostKind(crossref, target), column: crossref.hostPos(target.pos).startColumn } : undefined
+  return target ? { line: caption.line, kind: hostKind(crossref, target) } : undefined
 }
 
 /**
@@ -150,7 +153,7 @@ export function referencesFromIncluder(includer: string, source: string, include
   const isHost = (found: CrossrefTarget): boolean => {
     const file = crossref.fileOf(found.pos)
     return file != null && canonical(file.uri) === target && ownStartLine(found.pos, file.lines) === host.line &&
-      hostKind(crossref, found) === host.kind && crossref.hostPos(found.pos).startColumn === host.column
+      hostKind(crossref, found) === host.kind
   }
   // A host the merge copies several times answers under each id it gave a copy; one pass collects them all.
   const declarations = new Map<string, Declaration>()

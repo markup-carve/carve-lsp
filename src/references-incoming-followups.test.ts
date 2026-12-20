@@ -39,8 +39,12 @@ test('the buffer open under a link is the file, not the disk snapshot under its 
   const book = { 'b.crv': 'b\n', 'middle.crv': '= Middle\n\n{{ b.crv }}\n', 'top.crv': '{{ middle.crv }}\n\nSee [Middle][].\n' }
   // The editor has removed the include in the buffer it opened through `linked.crv`.
   const indexed = { ...book, 'linked.crv': 'See [Middle][].\n' }
-  const extra = { canonical: (file: string) => file.replace('/linked.crv', '/top.crv'), buffer: (file: string) => file.endsWith('/top.crv') ? indexed['linked.crv'] : undefined }
+  const extra = { canonical: (file: string) => file.replace('/linked.crv', '/top.crv'), buffer: (file: string) => file.endsWith('/top.crv') ? { uri: uri('linked.crv'), source: indexed['linked.crv'] } : undefined }
   assert.deepEqual(references(book, { line: 0, character: 3 }, indexed, extra), [])
+  // An unsaved line the buffer adds is reported in the buffer, not at that line of the disk file.
+  const edited = { ...indexed, 'linked.crv': '{{ middle.crv }}\n\nx\n\nSee [Middle][].\n' }
+  const editedExtra = { ...extra, buffer: (file: string) => file.endsWith('/top.crv') ? { uri: uri('linked.crv'), source: edited['linked.crv'] } : undefined }
+  assert.deepEqual(references(book, { line: 0, character: 3 }, edited, editedExtra), ['linked.crv 4:4'])
   assert.deepEqual(references(book, { line: 0, character: 3 }, indexed, { canonical: extra.canonical }), ['top.crv 2:4'])
 })
 
@@ -51,4 +55,10 @@ test('a line selection that drops a listing\'s caption keeps its fragment links'
     'top.crv': '{{ middle.crv @lines:3-6 }}\n\n[See](#one)\n',
   }
   assert.deepEqual(references(book, { line: 2, character: 2 }), ['top.crv 2:7'])
+})
+
+test('a quote nested in a quote keeps its own usages', () => {
+  const book = { 'b.crv': 'b\n', 'middle.crv': '{{ b.crv }}\n\n  {#x}\n> {#y}\n> > item\n', 'top.crv': '{{ middle.crv }}\n\n[go](#x) [go](#y)\n' }
+  assert.deepEqual(references(book, { line: 2, character: 4 }), ['top.crv 2:6'])
+  assert.deepEqual(references(book, { line: 3, character: 4 }), ['top.crv 2:15'])
 })

@@ -769,9 +769,12 @@ connection.onRequest(ReferencesRequest.type, (params) => {
   const document = documents.get(params.textDocument.uri)
   if (!document) return null
   // One snapshot of the open buffers serves every file the request merges; the last buffer for a path wins, as in
-  // the include resolver.
+  // the include resolver (`openDocumentsByPath`).
   const gate = includeGate()
-  const buffers = new Map(gate.openDocuments.map((open) => [pathToFileURL(open.path).toString(), open.source]))
+  const buffers = new Map<string, { uri: string, source: string }>()
+  if (gate.openDocuments.length > 0) {
+    for (const open of documents.all()) buffers.set(canonicalUri(open.uri), { uri: open.uri, source: open.getText() })
+  }
   return referencesRequest(workspaceIndex, document.uri, document.getText(), params.position, params.context, includeOptions(document), {
     includesFor: (uri) => jobIncludeOptions(uri, gate, mainCaches, false),
     canonical: canonicalUri,
