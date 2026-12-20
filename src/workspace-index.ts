@@ -40,6 +40,21 @@ export interface IndexedToken {
    * around it, and no query sees it otherwise. Its label is heading text, not an id, so it has nothing to rename.
    */
   opaque?: boolean
+  /** A `</#id>` usage, which reaches only what `crossrefReaches` accepts. */
+  crossref?: boolean
+  /** A caption declaration that spells a number its own document may not give it, which an including document can. */
+  numberable?: boolean
+}
+
+/** Where a references query starts: a declaration or a usage, and whether that usage is a crossref. */
+export type ReferenceOrigin = Pick<IndexedToken, 'kind' | 'declaration' | 'xref' | 'crossref' | 'numberable'>
+
+/**
+ * Whether a `</#id>` reaches a declaration: a heading or a numbered host, never a bare block id (carve-js
+ * `numberedXrefAnchors`). A caption that spells a number counts: a document including its file may number it.
+ */
+export function crossrefReaches(declaration: ReferenceOrigin): boolean {
+  return declaration.kind === 'heading' || declaration.xref === true || declaration.numberable === true
 }
 
 interface IndexedDocument {
@@ -166,15 +181,23 @@ export class WorkspaceIndex {
   }
 
   /** `from` scopes the file-local namespaces (footnotes, link references) to one document. */
-  definitions(kind: IndexedKind, key: string, from?: string): IndexedToken[] {
-    return this.tokens().filter((token) => token.declaration && sameIdentity(token, kind, key, from))
+  definitions(kind: IndexedKind, key: string, from?: string, crossref = false): IndexedToken[] {
+    return this.tokens().filter((token) => token.declaration && sameIdentity(token, kind, key, from, crossref))
   }
 
-  /** A declaration its own document's render drops is left out: only a merged document can tell whether it renders. */
-  references(kind: IndexedKind, key: string, includeDeclaration = false, from?: string): Location[] {
-    return this.tokens()
-      .filter((token) => (includeDeclaration || !token.declaration) && sameIdentity(token, kind, key, from) &&
-        !token.localDrop)
+  /**
+   * A declaration its own document's render drops is left out: only a merged document can tell whether it renders.
+   * Asked from a crossref, only declarations it reaches count, and nothing when there is none; asked from a
+   * declaration, crossref usages count when it is one they reach; otherwise when any declaration is.
+   */
+  references(kind: IndexedKind, key: string, includeDeclaration = false, from?: string, origin?: ReferenceOrigin): Location[] {
+    const matches = this.tokens().filter((token) => sameIdentity(token, kind, key, from, origin?.crossref) && !token.localDrop)
+    const reached = matches.some((token) => token.declaration && crossrefReaches(token))
+    if (origin?.crossref && !reached) return []
+    const crossrefsCount = origin?.declaration ? crossrefReaches(origin) : reached
+    return matches
+      .filter((token) => (includeDeclaration || !token.declaration) && (!token.crossref || crossrefsCount) &&
+        !(origin?.crossref && token.declaration && !crossrefReaches(token)))
       .map(({ uri, range }) => ({ uri, range }))
   }
 
@@ -196,7 +219,7 @@ export class WorkspaceIndex {
     for (const token of tokens) {
       // The engine reports snippet findings over the expanded tree (C2-N-090, C2-N-093).
       if (token.kind === 'snippet') continue
-      if (!token.declaration && this.definitions(token.kind, token.key, uri).length === 0) {
+      if (!token.declaration && this.definitions(token.kind, token.key, uri, token.crossref).length === 0) {
         diagnostics.push({
           range: token.range,
           severity: DiagnosticSeverity.Warning,
@@ -228,7 +251,7 @@ export class WorkspaceIndex {
     const target = this.#renameTarget(uri, position)
     if (target?.kind === 'snippet' && newName.startsWith('$')) newName = newName.slice(1)
     if (!target) return null
-    const matches = this.tokens().filter((token) => sameIdentity(token, target.kind, target.key, uri))
+    const matches = this.tokens().filter((token) => sameIdentity(token, target.kind, target.key, uri, target.crossref))
     if (matches.some((token) => token.unsafeRename)) return null
     const legacyCitation = target.kind === 'citation' && matches.some((token) =>
       isLegacyCitation(this.#documents.get(token.uri)?.source, token.range))
@@ -307,6 +330,8 @@ function scanTokens(uri: string, source: string): IndexedToken[] {
     if (site.localDrop) token.localDrop = true
     if (site.xref) token.xref = true
     if (site.fragment) token.fragment = true
+    if (site.node?.type === 'xref') token.crossref = true
+    if (site.numberable) token.numberable = true
     if (site.prefix) token.prefix = site.prefix
     if (site.kind === 'heading' && site.declaration && site.label) token.label = site.label
     if (site.kind === 'snippet' && site.declaration) token.label = `$${site.key}`
@@ -559,9 +584,14 @@ function dedupe(tokens: IndexedToken[]): IndexedToken[] {
   })
 }
 
-function sameIdentity(token: IndexedToken, kind: IndexedKind, key: string, from?: string): boolean {
+/**
+ * Whether a token is the queried identifier. A crossref matches an id by its NFC form, as the engine does, on either
+ * side; a fragment link matches only as spelled.
+ */
+function sameIdentity(token: IndexedToken, kind: IndexedKind, key: string, from?: string, crossref = false): boolean {
   const sameKind = token.kind === kind || (anchorKind(token.kind) && anchorKind(kind))
-  if (!sameKind || token.key !== key) return false
+  const nfc = anchorKind(kind) && (token.crossref === true || (crossref && token.declaration))
+  if (!sameKind || (token.key !== key && !(nfc && token.key.normalize('NFC') === key.normalize('NFC')))) return false
   return from === undefined || !fileLocal(kind) || token.uri === from
 }
 

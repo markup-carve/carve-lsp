@@ -52,10 +52,12 @@ export function documentReferences(
   const locations = usage ? usageGroup(uri, model, position, context) : groupAt(uri, model, position, context)
   // The id of a crossref usage under the cursor: the index may read it as a link reference (a collapsed reference
   // only the merge resolves) or not at all (a reference inside a heading, whose line the index gives the heading).
+  const site = crossrefUsageAt(model, position)
   return {
     locations,
     merged: model.crossref?.merged ?? false,
-    usage: crossrefUsageAt(model, position)?.key,
+    usage: site?.key,
+    crossref: site?.node?.type === 'xref',
     mergedUris: model.crossref?.mergedUris() ?? [],
     unanchored: unanchoredDeclarationAt(model, position),
     unrendered: unrenderedUsages(model),
@@ -67,6 +69,8 @@ export interface DocumentReferences {
   locations: Location[] | null
   merged: boolean
   usage: string | undefined
+  /** The usage under the cursor is a `</#id>` crossref. */
+  crossref: boolean
   mergedUris: string[]
   /** The cursor is on a host's id that an earlier host takes for both fragment links and crossrefs. */
   unanchored: boolean

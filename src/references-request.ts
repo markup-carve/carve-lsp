@@ -45,7 +45,7 @@ export function referencesRequest(
   // Unmerged, an id this document's render drops, or one an earlier host takes, has no usages here; files that include
   // it (only part of it, say) may still reach it.
   if (token.localDrop || (token.declaration && local.unanchored)) {
-    const elsewhere = index.references(token.kind, token.key, context.includeDeclaration, uri).filter((found) => found.uri !== uri)
+    const elsewhere = index.references(token.kind, token.key, context.includeDeclaration, uri, token).filter((found) => found.uri !== uri)
     return context.includeDeclaration ? [{ uri, range: token.range }, ...elsewhere] : elsewhere
   }
   if (!crossrefToken) return index.references(token.kind, token.key, context.includeDeclaration, uri)
@@ -53,8 +53,8 @@ export function referencesRequest(
   const inner = token.declaration && local.usage !== undefined
   // Grouped by spelling, but in this document only usages the render writes.
   const workspace = (inner
-    ? index.references('heading', local.usage!, context.includeDeclaration, uri)
-    : index.references(token.kind, token.key, context.includeDeclaration, uri))
+    ? index.references('heading', local.usage!, context.includeDeclaration, uri, { kind: 'heading', declaration: false, crossref: local.crossref })
+    : index.references(token.kind, token.key, context.includeDeclaration, uri, token))
     .filter((found) => found.uri !== uri || !local.unrendered.has(`${found.range.start.line}:${found.range.start.character}`))
   const declaration = token.declaration && !inner
   if (local.locations === null || (!declaration && local.locations.length === 0)) return workspace
