@@ -3,6 +3,7 @@ import { type Document, type Position as SourcePosition } from './engine.js'
 import { type AstNode, walkNodes } from './ast-walk.js'
 import { captionTargets, crossrefTargetById, type CaptionTarget } from './captions.js'
 import { anchorHeadingId, crossrefScopeNodes, inCrossrefScope, markComplete, reachedCount, rendersNotes, resolvedNode } from './crossref-scope.js'
+import { ResolverRecord, SnippetGate, withResolver } from './snippet-gate.js'
 import { resolveIncludes, type IncludeOptions, type IncludeResolution } from './includes.js'
 import { portableIncludePaths } from './include-paths.js'
 import { astColumnToCharacter, sourceLines } from './position.js'
@@ -36,9 +37,13 @@ export class CrossrefModel {
   /** `root` is the standalone parse of `source`. */
   static of(root: Document, source: string, includes: IncludeOptions | undefined): CrossrefModel {
     if (!includes?.resolver || !holdsInclude(root)) return new CrossrefModel(root, null)
-    const resolution = resolveIncludes(source, includes)
+    const record = new ResolverRecord(includes.resolver)
+    // Both passes read the options captured here once.
+    const captured = withResolver(includes, record.recording)
+    const resolution = resolveIncludes(source, captured)
     const tree = resolution.expanded
-    if (tree) markComplete(tree)
+    // The probe replays the reads this merge made, so it sees the same files under the same budget.
+    if (tree) markComplete(tree, new SnippetGate(tree, source.replace(/\r\n?/g, '\n'), captured, record))
     return new CrossrefModel(root, tree ? { tree, resolution, includes } : null)
   }
 
