@@ -373,7 +373,7 @@ export function citationTokens(uri: string, model: ReturnType<typeof referenceMo
   // Keep the older bracketed citation forms available for existing documents.
   const { lines } = model
   // A bracket the parser reads as a `:cite[...]` or a references term's key is that citation's, not a legacy group.
-  const extensionSpans = [...citationExtensionSpans(model), ...citationNodes(model).filter((node) => node.role === 'definition')]
+  const extensionSpans = [...citationExtensionSpans(model), ...definitionSpans(model)]
     .sort((a, b) => a.start - b.start)
   let spanAt = 0
   let offset = 0
@@ -413,6 +413,16 @@ function citationExtensionSpans(model: ReturnType<typeof referenceModel>): Array
   return spans.sort((a, b) => a.start - b.start)
 }
 
+// The references terms that define keys, without the silent-text spans only a request needs.
+function definitionSpans(model: ReturnType<typeof referenceModel>): Array<{ start: number; end: number }> {
+  const spans: Array<{ start: number; end: number }> = []
+  for (const { node, role } of parsedCitations(model)) {
+    if (role !== 'definition' || node.pos?.startOffset === undefined || node.pos.endOffset === undefined) continue
+    spans.push({ start: astOffsetToIndex(model.text, node.pos.startOffset), end: astOffsetToIndex(model.text, node.pos.endOffset) })
+  }
+  return spans
+}
+
 /** A parsed citation: a `:cite[...]` use or a references term, with the descendants that show no key text. */
 export interface CitationNode {
   start: number
@@ -422,20 +432,35 @@ export interface CitationNode {
   quiet: Array<{ start: number; end: number }>
 }
 
-let citationNodeCache: { text: string, doc: unknown, nodes: CitationNode[] } | undefined
+interface ParsedCitation { node: AstNode, role: 'use' | 'definition' }
+
+let citationCache: { text: string, doc: unknown, parsed: ParsedCitation[], nodes?: CitationNode[] } | undefined
+
+// One AST walk per document text: the index and every request on that text share it.
+function parsedCitations(model: ReturnType<typeof referenceModel>): ParsedCitation[] {
+  if (!model.doc) return []
+  if (citationCache?.doc === model.doc || citationCache?.text === model.text) return citationCache.parsed
+  const parsed: ParsedCitation[] = []
+  const eligible = new WeakMap<readonly AstNode[], Set<AstNode>>()
+  walkNodes(model.doc, (node, ancestors) => {
+    const role = citationRole(node, ancestors, eligible)
+    if (role) parsed.push({ node, role })
+  })
+  citationCache = { text: model.text, doc: model.doc, parsed }
+  return parsed
+}
 
 /** Every citation node of the document in source order. Requests repeat on one text, each with a fresh model. */
 export function citationNodes(model: ReturnType<typeof referenceModel>): CitationNode[] {
-  if (!model.doc) return []
-  if (citationNodeCache?.doc === model.doc || citationNodeCache?.text === model.text) return citationNodeCache.nodes
+  const parsed = parsedCitations(model)
+  if (citationCache?.nodes && citationCache.parsed === parsed) return citationCache.nodes
   const nodes: CitationNode[] = []
   const span = (node: AstNode): { start: number; end: number } | null =>
     node.pos?.startOffset === undefined || node.pos.endOffset === undefined ? null
       : { start: astOffsetToIndex(model.text, node.pos.startOffset), end: astOffsetToIndex(model.text, node.pos.endOffset) }
-  walkNodes(model.doc, (node, ancestors) => {
-    const role = citationRole(node, ancestors)
-    const at = role && span(node)
-    if (!role || !at) return
+  for (const { node, role } of parsed) {
+    const at = span(node)
+    if (!at) continue
     const quiet: Array<{ start: number; end: number }> = []
     const visit = (children: unknown): void => {
       if (!Array.isArray(children)) return
@@ -448,22 +473,21 @@ export function citationNodes(model: ReturnType<typeof referenceModel>): Citatio
     }
     visit(node.children)
     nodes.push({ ...at, role, quiet })
-  })
+  }
   nodes.sort((a, b) => a.start - b.start)
-  citationNodeCache = { text: model.text, doc: model.doc, nodes }
+  if (citationCache?.parsed === parsed) citationCache.nodes = nodes
   return nodes
 }
 
 /** Index the parsed 0.2 extension and its named definition lists by authored key spans. */
 function scanExtensionCitations(tokens: IndexedToken[], uri: string, model: ReturnType<typeof referenceModel>): void {
-  if (!model.doc) return
-  walkNodes(model.doc, (node, ancestors) => {
-    const role = citationRole(node, ancestors)
-    if (role) addCitationTokens(tokens, uri, model, node, role)
-  })
+  for (const { node, role } of parsedCitations(model)) addCitationTokens(tokens, uri, model, node, role)
 }
 
-function citationRole(node: AstNode, ancestors: readonly AstNode[]): 'use' | 'definition' | null {
+// A references term defines a key when a description follows it in its list; each list is read once, back to front.
+function citationRole(
+  node: AstNode, ancestors: readonly AstNode[], eligible: WeakMap<readonly AstNode[], Set<AstNode>>,
+): 'use' | 'definition' | null {
   const insideReferences = ancestors.some((parent) => parent.type === 'directive'
     && (parent.kind === 'references' || parent.kind === 'bibliography'))
   if (node.type === 'inline_extension' && node.name === 'cite') return insideReferences ? null : 'use'
@@ -471,8 +495,19 @@ function citationRole(node: AstNode, ancestors: readonly AstNode[]): 'use' | 'de
   if (node.type !== 'definition_term' || ancestors.at(-1)?.type !== 'definition_list'
     || directive?.type !== 'directive' || (directive.kind !== 'references' && directive.kind !== 'bibliography')) return null
   const siblings = ancestors.at(-1)?.children
-  return Array.isArray(siblings) && siblings.slice(siblings.indexOf(node) + 1).some((item) => item.type === 'definition_description')
-    ? 'definition' : null
+  if (!Array.isArray(siblings)) return null
+  let terms = eligible.get(siblings)
+  if (!terms) {
+    terms = new Set()
+    let described = false
+    for (let at = siblings.length - 1; at >= 0; at -= 1) {
+      const item = siblings[at] as AstNode
+      if (item.type === 'definition_description') described = true
+      else if (described) terms.add(item)
+    }
+    eligible.set(siblings, terms)
+  }
+  return terms.has(node) ? 'definition' : null
 }
 
 function addCitationTokens(
