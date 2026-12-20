@@ -1,4 +1,4 @@
-import { incomingFiles } from './incoming-files.js'
+import { codeOnly, incomingFiles, scanFileDependencies } from './incoming-files.js'
 import { portableIncludePaths } from './include-paths.js'
 import { ActiveFiles } from './active-files.js'
 import { hostShape } from './host-shape.js'
@@ -23,6 +23,7 @@ function place(uri: string, position: Position): string {
 
 /** One request's merged resolutions, including the usages contributed by children. */
 export class MergedAnchors {
+  readonly #external = new Map<string, IndexedToken>()
   readonly #hosts = new Map<string, IndexedToken | null>()
   readonly #usages = new Map<string, IndexedToken>()
   readonly #answers = new Map<IndexedToken, Set<IndexedToken | null>>()
@@ -116,6 +117,8 @@ export class MergedAnchors {
     for (const token of this.index.tokens()) if (this.#active.active(token)) this.add(token)
     for (const [file, { uri, source, disk }] of chosen) {
       if (!source.includes('{{') || (candidates && !candidates.has(file))) continue
+      if (codeOnly(source) && !this.index.tokens(uri).some(t => t.usageStart || t.hostLine !== undefined) &&
+        !(this.editing && scanFileDependencies(uri, source).some(edge => edge.kind === 'include' && edge.to && chosen.has(this.file(edge.to))))) continue
       const roots = disk ? diskIncludes(file, aliases.get(file)!, this.includesFor) : [{ uri, includes: this.includesFor(uri) }]
       for (const root of roots) if (root.includes?.resolver) this.read(root.uri, source, root.includes, visit)
     }
@@ -209,7 +212,13 @@ export class MergedAnchors {
     const kind = host.kind === 'heading' ? 'heading' : hostShape(tree, tree.rootLines(source), host.pos)
     const target = this.#hosts.get(`${line}\0${kind}\0${key}`) ??
       (host.kind === 'heading' ? this.#generated.get(line) : undefined)
-    return this.answer(usage, target ?? null)
+    if (target || this.editing || this.#active!.chosen.has(this.file(at.uri))) return this.answer(usage, target ?? null)
+    // A readable target outside the index supports navigation, never an edit.
+    const address = place(this.file(at.uri), at.range.start)
+    if (!this.#external.has(address)) this.#external.set(address, {
+      ...at, key: key!, kind: host.kind === 'heading' ? 'heading' : 'caption', declaration: true, unsafeRename: true,
+    })
+    return this.answer(usage, this.#external.get(address)!)
   }
 
   private answer(usage: IndexedToken, target: IndexedToken | null): IndexedToken | null {

@@ -1,8 +1,18 @@
-import { findDirectives } from './include-directive.js'
+import { findDirectives, type Directive } from './include-directive.js'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { ActiveFiles } from './active-files.js'
 import type { WorkspaceGraphEdge, WorkspaceEdgeKind } from './workspace-graph.js'
+
+function directives(source: string): Directive[] {
+  return findDirectives(source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'))
+}
+
+/** Code cannot supply child markup. An edit to the source of a code selection still requires replay. */
+export function codeOnly(source: string): boolean {
+  const found = directives(source)
+  return found.length > 0 && found.every(item => item.code)
+}
 
 /** Only candidate parents need a full merge for a single definition request. */
 export function incomingFiles(active: ActiveFiles, focus: string, canonical: (uri: string) => string): Set<string> {
@@ -15,19 +25,15 @@ export function incomingFiles(active: ActiveFiles, focus: string, canonical: (ur
       for (const edge of scanFileDependencies(base, doc.source, true)) {
         if (!edge.to) continue
         const child = canonical(edge.to)
-        if (!active.chosen.has(child)) uncertain.add(file)
+        if (!active.chosen.has(child) && !child.endsWith('.crv')) uncertain.add(file)
         parents.set(child, (parents.get(child) ?? new Set()).add(file))
       }
     }
   }
   const roots = new Set<string>()
   const target = canonical(focus)
-  // An unindexed intermediate can reach the child indirectly. A bare forwarding directive
-  // cannot add an anchor of its own to a known path.
-  for (const file of uncertain) {
-    const source = active.chosen.get(file)!.source.trim()
-    if (!parents.has(target) || !findDirectives(source).some(d => d.raw === source)) roots.add(file)
-  }
+  // The workspace inventory covers Carve documents. Other extensions may carry nested includes too.
+  for (const file of uncertain) roots.add(file)
   const pending = [target, ...roots]
   while (pending.length) {
     for (const parent of parents.get(pending.pop()!) ?? []) {
@@ -51,6 +57,8 @@ export function scanFileDependencies(uri: string, source: string, includesOnly =
   }
   if (!includesOnly) for (const match of source.matchAll(/!\[[^\]]*\]\(([^\s)]+)(?:\s+[^)]*)?\)/g)) add('asset', match[1]!)
   if (!includesOnly) for (const match of source.matchAll(/(?<!!)\[[^\]]*\]\(([^\s)]+)(?:\s+[^)]*)?\)/g)) add('document-link', match[1]!)
-  if (source.includes('{{')) for (const directive of findDirectives(source)) add('include', directive.path)
+  if (source.includes('{{')) {
+    for (const directive of directives(source)) if (!includesOnly || !directive.code) add('include', directive.path)
+  }
   return edges
 }

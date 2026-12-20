@@ -68,7 +68,9 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
   const cache = lookupCache(index, known)
   const edges: WorkspaceGraphEdge[] = []
 
+  const selected = active?.().chosen
   for (const document of documents) {
+    if (selected && selected.get(canonical!(document.uri))?.uri !== document.uri) continue
     const usages = document.tokens.filter((item) => !item.declaration)
     // A crossref or fragment link resolves in its own document first, as go to definition does.
     const hasBraces = document.source.includes('{{')
