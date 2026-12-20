@@ -59,7 +59,7 @@ export function documentReferences(
     mergedUris: model.crossref?.mergedUris() ?? [],
     unanchored: unanchoredDeclarationAt(model, position),
     unrendered: unrenderedUsages(model),
-    declaredLine: declaredLineAt(model, position),
+    declared: declaredHostAt(model, position),
   }
 }
 
@@ -72,8 +72,8 @@ export interface DocumentReferences {
   unanchored: boolean
   /** Where the crossref usages the render does not write start (`line:character` of the index range). */
   unrendered: Set<string>
-  /** The line of the host whose id the cursor declares, if it is on one. */
-  declaredLine: number | undefined
+  /** The host whose id the cursor declares, if it is on one: its own first line and its column there. */
+  declared: DeclaredHost | undefined
 }
 
 // A host whose id an earlier host took renders no anchor that any usage reaches.
@@ -97,27 +97,33 @@ function unrenderedUsages(model: ReferenceModel): Set<string> {
   return unrendered
 }
 
-function declaredLineAt(model: ReferenceModel, position: Position): number | undefined {
+/** Two hosts can start on one line (a quote opening with a listing): the column tells them apart. */
+export interface DeclaredHost { line: number, column: number | undefined }
+
+function declaredHostAt(model: ReferenceModel, position: Position): DeclaredHost | undefined {
   const heading = model.sites.find((site) =>
     site.kind === 'heading' && site.declaration && site.node?.pos !== undefined &&
     (ownStartLine(site.node.pos, model.lines) === position.line || (site.keyRange !== null && contains(site.keyRange, position))))
-  if (heading) return ownStartLine(heading.node!.pos!, model.lines)
-  return captionIdDeclaredAt(model, position)?.line ?? listingDeclaredAt(model, position.line)?.line
+  const pos = heading?.node?.pos
+  if (pos) return { line: ownStartLine(pos, model.lines), column: pos.startColumn }
+  const caption = captionIdDeclaredAt(model, position) ?? listingDeclaredAt(model, position.line)
+  return caption ? { line: caption.line, column: (caption.host as SourcePosition | undefined)?.startColumn } : undefined
 }
 
 /**
- * The usages that `includer`'s own merged resolution sends to the host on `line` of `target`, a file its merge reads:
+ * The usages that `includer`'s own merged resolution sends to `host` in `target`, a file its merge reads:
  * the root's usages under their authored id range, and those in its other included files. A usage counts by where it
  * resolves, whatever id the merge gave the host (§19 I5) and whatever other file spells that id too.
  */
-export function referencesFromIncluder(includer: string, source: string, includes: IncludeOptions, target: string, line: number,
+export function referencesFromIncluder(includer: string, source: string, includes: IncludeOptions, target: string, host: DeclaredHost,
   canonical: (uri: string) => string): Location[] {
   const model = referenceModel(source, includes)
   const crossref = model.crossref
   if (!crossref?.merged || !crossref.mergedUris().some((merged) => canonical(merged) === target)) return []
   const isHost = (pos: SourcePosition): boolean => {
     const file = crossref.fileOf(pos)
-    return file != null && canonical(file.uri) === target && ownStartLine(pos, file.lines) === line
+    return file != null && canonical(file.uri) === target && ownStartLine(pos, file.lines) === host.line &&
+      (host.column === undefined || crossref.hostPos(pos).startColumn === host.column)
   }
   const locations: Location[] = []
   for (const id of usedIds(model, crossref)) {

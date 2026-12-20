@@ -8,14 +8,17 @@ import type { IncludeResolved, IncludeResolver } from './include-path.js'
 // #759: a usage in a file that includes this one counts only where that file's own merged resolution reaches here.
 const uri = (name: string): string => pathToFileURL(`/book/${name}`).toString()
 
-function references(book: Record<string, string>, at: { line: number, character: number }, canonical?: (uri: string) => string, aliases: Record<string, string> = {}) {
-  const resolver: IncludeResolver = (includePath): IncludeResolved => {
+function references(book: Record<string, string>, at: { line: number, character: number }, canonical?: (uri: string) => string,
+  aliases: Record<string, string> = {}, links: Record<string, string> = {}, unindexed: string[] = []) {
+  const resolver: IncludeResolver = (written): IncludeResolved => {
+    // A link resolves to the file it points at, as a real path.
+    const includePath = links[written] ?? written
     const source = book[includePath]
     const id = `/book/${includePath}`
     return source === undefined ? { ok: false, id, denial: 'not-found' } : { ok: true, id, watch: id, source, bytes: Buffer.byteLength(source, 'utf8') }
   }
   const index = new WorkspaceIndex()
-  for (const [name, source] of Object.entries(book)) index.update(uri(aliases[name] ?? name), source, 1)
+  for (const [name, source] of Object.entries(book)) if (!unindexed.includes(name)) index.update(uri(aliases[name] ?? name), source, 1)
   const includes = { resolver, sourcePath: '/book/middle.crv', includeRoot: '/book' }
   const found = referencesRequest(index, uri('middle.crv'), book['middle.crv']!, at, { includeDeclaration: true }, includes,
     { includesFor: (at) => ({ ...includes, sourcePath: new URL(at).pathname }), ...(canonical ? { canonical } : {}) })
@@ -68,4 +71,27 @@ test('a file opened through a symlink is the same file as its real path', () => 
   }
   const canonical = (at: string): string => at.replace('/linked-bottom.crv', '/bottom.crv')
   assert.deepEqual(references(book, { line: 0, character: 3 }, canonical, { 'bottom.crv': 'linked-bottom.crv' }), ['bottom.crv 0:4-0:14', 'middle.crv 0:0-0:8'])
+})
+
+test('a file including this one under another name, or through a file the index does not hold, counts', () => {
+  const middle = '= Middle\n\nm\n'
+  assert.deepEqual(references({ 'middle.crv': middle, 'top.crv': '{{ alias.crv }}\n\nSee </#Middle>.\n' }, { line: 0, character: 3 },
+    undefined, {}, { 'alias.crv': 'middle.crv' }), ['middle.crv 0:0-0:8', 'top.crv 2:7-2:13'])
+  assert.deepEqual(references({ 'middle.crv': middle, 'part.txt': '{{ middle.crv }}\n', 'top.crv': '{{ part.txt }}\n\nSee </#Middle>.\n' },
+    { line: 0, character: 3 }, undefined, {}, {}, ['part.txt']), ['middle.crv 0:0-0:8', 'top.crv 2:7-2:13'])
+})
+
+test('two hosts starting on one line keep their own usages across files', () => {
+  const book = {
+    'bottom.crv': 'b\n',
+    'middle.crv': '{{ bottom.crv }}\n\n{#g}\n::: figure\n{#q}\n> ```js {#l}\n> x\n> ```\n> ^ Listing #: L\n^ (a) Q\n:::\n^ Figure #: G\n',
+    'top.crv': '{{ middle.crv }}\n\nSee </#q> and </#l>.\n',
+  }
+  assert.deepEqual(references(book, { line: 5, character: 10 }).filter((found) => found.startsWith('top')), ['top.crv 2:17-2:18'])
+  assert.deepEqual(references(book, { line: 4, character: 2 }).filter((found) => found.startsWith('top')), ['top.crv 2:7-2:8'])
+})
+
+test('a usage on the declaration\'s own line is kept beside the declaration', () => {
+  const book = { 'bottom.crv': 'b\n', 'middle.crv': '{{ bottom.crv }}\n\n{#x}\nSee [go](#x).\n' }
+  assert.deepEqual(references(book, { line: 2, character: 2 }), ['middle.crv 3:0-3:13', 'middle.crv 3:4-3:12'])
 })

@@ -1,5 +1,5 @@
 import { type Location, type Position, type Range, type ReferenceContext } from 'vscode-languageserver-types'
-import { documentReferences, referencesAt, referencesFromIncluder } from './references.js'
+import { documentReferences, referencesAt, referencesFromIncluder, type DeclaredHost } from './references.js'
 import { collapsedReferenceAt, referenceModel } from './reference-sites.js'
 import { type WorkspaceIndex } from './workspace-index.js'
 import { type IncludeOptions } from './includes.js'
@@ -37,9 +37,9 @@ export function referencesRequest(
     // declaration, and only the index sees that file (#757). Its own merge decides which of its usages do.
     const canonical = incoming?.canonical ?? ((at: string) => at)
     const answered = new Set([uri, ...local.mergedUris].map(canonical))
-    const including = local.declaredLine === undefined ? []
-      : includingReferences(index, uri, local.declaredLine, answered, canonical, incoming?.includesFor ?? sameResolver(includes))
-    return distinct([...local.locations, ...including], canonical)
+    const including = local.declared === undefined ? []
+      : includingReferences(index, uri, local.declared, answered, canonical, incoming?.includesFor ?? sameResolver(includes))
+    return [...local.locations, ...including]
   }
   // Unmerged, an id this document's render drops, or one an earlier host takes, has no usages here; files that include
   // it (only part of it, say) may still reach it.
@@ -69,40 +69,22 @@ export interface IncomingOptions {
   canonical?(uri: string): string
 }
 
-// Only a file that names this one, or names a file that does, can include it; each of those resolves its own usages.
-function includingReferences(index: WorkspaceIndex, uri: string, line: number, answered: Set<string>,
+// Each file that writes an include directive merges once; one whose merge reads this file resolves its own usages.
+function includingReferences(index: WorkspaceIndex, uri: string, host: DeclaredHost, answered: Set<string>,
   canonical: (uri: string) => string, includesFor: (uri: string) => IncludeOptions | undefined): Location[] {
   const target = canonical(uri)
-  let rest = index.sources().filter((document) => document.source.includes('{{') && !answered.has(canonical(document.uri)))
-  const names = new Set([basename(target)])
   const found: Location[] = []
-  for (let named = rest.filter((document) => mentions(document.source, names)); named.length > 0; named = rest.filter((document) => mentions(document.source, names))) {
-    rest = rest.filter((document) => !named.includes(document))
-    for (const document of named) {
-      names.add(basename(canonical(document.uri)))
-      const includes = includesFor(document.uri)
-      if (includes?.resolver) found.push(...referencesFromIncluder(document.uri, document.source, includes, target, line, canonical))
-    }
+  for (const document of index.sources()) {
+    if (!document.source.includes('{{') || answered.has(canonical(document.uri))) continue
+    const includes = includesFor(document.uri)
+    if (includes?.resolver) found.push(...referencesFromIncluder(document.uri, document.source, includes, target, host, canonical))
   }
-  return found
+  // The merge of this file already answered for it and the files it includes.
+  return distinct(found.filter((location) => !answered.has(canonical(location.uri))), canonical)
 }
 
-function mentions(source: string, names: ReadonlySet<string>): boolean {
-  for (const name of names) if (source.includes(name)) return true
-  return false
-}
-
-function basename(uri: string): string {
-  const last = uri.split('/').at(-1) ?? uri
-  try {
-    return decodeURIComponent(last)
-  } catch {
-    return last
-  }
-}
-
-// One location per usage: an including file's merge also reaches usages this merge already answered, under another
-// range (the whole link) or another path to the same file.
+// One location per usage: two including files can both reach a usage, one under its id range and one under the whole
+// link, or under another path to the same file. Distinct usages never overlap.
 function distinct(locations: Location[], canonical: (uri: string) => string): Location[] {
   const kept: Location[] = []
   // Keyed by file and start line: a usage spans one line, and a declaration starts its own.
