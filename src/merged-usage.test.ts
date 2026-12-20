@@ -535,3 +535,42 @@ test('incoming navigation uses the indexed first-line BOM offset and refuses sta
   index.update(child, '\uFEFFSee </#Y>.', 2)
   assert.equal(destination(), other)
 })
+
+test('a new local winner cannot capture a child usage supplied by a parent', () => {
+  const contents = '{id="Café"}\n# First\n\nSee </#Z>.'
+  const { includes } = book('', contents)
+  const index = new WorkspaceIndex()
+  index.update(child, contents, 1)
+  index.update(root, '{{ child.crv @lines:4-4 }}\n\n# Z', 1)
+  const other = 'file:///other.crv'
+  const source = 'See </#Cafe\u0301>.'
+  index.update(other, source, 1)
+  assert.equal(renameRequest(index, other, source, { line: 0, character: 7 }, 'Z', undefined,
+    uri => uri === root ? includes : undefined), null)
+})
+
+test('the root merge owns both usages when an include shifts a generated heading', () => {
+  const { index, includes, source } = book('# A\n\nSee </#A> and </#A-2>.', '# A')
+  const edits = renameRequest(index, root, source, { line: 4, character: 17 }, 'Z', includes)
+  assert.deepEqual(edits?.changes?.[root]?.map(edit => edit.range.start.line), [2, 4])
+})
+
+test('the selected duplicate heading owns only its partial include references', () => {
+  const contents = '{id="Café"}\n# One\n\n{id="Café"}\n# Two'
+  const { index, includes } = book('', contents)
+  index.update(root, '{{ child.crv @lines:4-5 }}\n\nSee </#Cafe\u0301>.', 2)
+  index.update('file:///other.crv', 'See </#Café>.', 1)
+  const incoming = { includesFor: (uri: string) => uri === root ? includes : undefined }
+  const found = referencesRequest(index, child, contents, { line: 3, character: 5 }, { includeDeclaration: false }, undefined, incoming)
+  assert.deepEqual(found?.map(location => location.uri), [root])
+})
+
+test('a definition miss skips unrelated include resolvers', () => {
+  const { index, includes } = book('# X', 'See </#X>.')
+  for (let i = 0; i < 500; i++) index.update(`file:///book/doc${i}.crv`, '{{ unrelated.crv }}', 1)
+  const reads: string[] = []
+  const includesFor = (uri: string) => { reads.push(uri); return includes }
+  const found = definitionRequest(index, child, 'See </#X>.', { line: 0, character: 7 }, undefined, undefined, undefined, includesFor)
+  assert.equal(found?.uri, root)
+  assert.deepEqual(reads, [root])
+})

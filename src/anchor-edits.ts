@@ -36,8 +36,11 @@ export class AnchorEdits {
       if (!group) continue
       const before = changed ? declaration : group.before.resolve(usage)
       const after = changed ? next.resolve({ ...usage, key: newName }) : group.after.resolve(usage)
-      if (this.merged.target(usage) !== undefined) {
+      const merged = this.merged.target(usage)
+      if (merged !== undefined) {
+        if (this.merged.own(usage)) continue
         if (!changed) {
+          if (typeof after !== 'string' && after.uri === usage.uri && merged && after !== (this.#after.get(merged) ?? merged)) return false
           if (before && typeof before !== 'string' && before.uri === usage.uri && (this.#after.get(before) ?? before) !== after) return false
           continue
         }

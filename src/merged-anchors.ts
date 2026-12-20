@@ -1,3 +1,4 @@
+import { incomingFiles } from './incoming-files.js'
 import { portableIncludePaths } from './include-paths.js'
 import { ActiveFiles } from './active-files.js'
 import { hostShape } from './host-shape.js'
@@ -40,7 +41,8 @@ export class MergedAnchors {
   constructor(private readonly index: WorkspaceIndex,
     private readonly includesFor: (uri: string) => IncludeOptions | undefined,
     private readonly canonical: (uri: string) => string = uri => uri, private readonly editing = false,
-    private readonly openUris?: readonly string[], private readonly buffer?: (file: string) => { uri: string } | undefined) {}
+    private readonly openUris?: readonly string[], private readonly buffer?: (file: string) => { uri: string } | undefined,
+    private readonly focus?: string) {}
 
   active(token: IndexedToken): boolean {
     if (!this.#built) this.build()
@@ -72,6 +74,17 @@ export class MergedAnchors {
     return this.#answers.get(usage)?.has(target) ?? false
   }
 
+  own(usage: IndexedToken): boolean {
+    return this.#own.has(usage)
+  }
+
+  included(uri: string): boolean {
+    if (!this.#built) this.build()
+    const file = this.file(uri)
+    for (const [root, reads] of this.#reads) if (root !== file && reads.has(file)) return true
+    return false
+  }
+
   unsafe(token: IndexedToken): boolean {
     return this.#unsafe.has(token) || this.#stale.has(this.file(token.uri))
   }
@@ -94,9 +107,11 @@ export class MergedAnchors {
     const { chosen, aliases } = this.#active
     const sources = [...chosen.values()]
     if (!sources.some(doc => doc.source.includes('{{'))) return
+    const candidates = this.focus && incomingFiles(this.#active, this.focus, uri => this.file(uri))
+    if (candidates && !candidates.size) return
     for (const token of this.index.tokens()) if (this.#active.active(token)) this.add(token)
     for (const [file, { uri, source, disk }] of chosen) {
-      if (!source.includes('{{')) continue
+      if (!source.includes('{{') || (candidates && !candidates.has(file))) continue
       const roots = disk ? diskIncludes(file, aliases.get(file)!, this.includesFor) : [{ uri, includes: this.includesFor(uri) }]
       for (const root of roots) if (root.includes?.resolver) this.read(root.uri, source, root.includes)
     }

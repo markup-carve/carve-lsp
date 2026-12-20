@@ -28,7 +28,7 @@ export function definitionRequest(
   }
   return workspaceDefinition(index, uri, local, token,
     canonical ? () => new ActiveFiles(index, canonical, openUris) : undefined,
-    includesFor ? new MergedAnchors(index, includesFor, canonical, false, openUris) : undefined)
+    includesFor ? new MergedAnchors(index, includesFor, canonical, false, openUris, undefined, uri) : undefined)
 }
 
 /**

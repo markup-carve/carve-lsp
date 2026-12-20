@@ -1,7 +1,6 @@
 import { MergedAnchors } from './merged-anchors.js'
 import { ActiveFiles } from './active-files.js'
-import path from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { scanFileDependencies } from './incoming-files.js'
 import { type Position } from 'vscode-languageserver-types'
 import { usageDefinitions, type DefinitionLookup } from './definition.js'
 import { workspaceDefinition } from './definition-request.js'
@@ -199,22 +198,6 @@ function lookupsByPosition(usages: Array<{ position: Position, lookup: Definitio
 
 function positionKey(position: Position): string {
   return `${position.line}:${position.character}`
-}
-
-function scanFileDependencies(uri: string, source: string): WorkspaceGraphEdge[] {
-  let directory: string
-  try { directory = path.dirname(fileURLToPath(uri)) } catch { return [] }
-  const edges: WorkspaceGraphEdge[] = []
-  const add = (kind: WorkspaceEdgeKind, target: string): void => {
-    if (/^(?:[a-z][a-z\d+.-]*:|#)/i.test(target)) return
-    const clean = target.split('#', 1)[0]!
-    if (clean.length === 0) return
-    edges.push({ kind, from: uri, to: pathToFileURL(path.resolve(directory, clean)).toString(), key: target })
-  }
-  for (const match of source.matchAll(/!\[[^\]]*\]\(([^\s)]+)(?:\s+[^)]*)?\)/g)) add('asset', match[1]!)
-  for (const match of source.matchAll(/(?<!!)\[[^\]]*\]\(([^\s)]+)(?:\s+[^)]*)?\)/g)) add('document-link', match[1]!)
-  for (const match of source.matchAll(/\{\{\s*(?:"([^"]+)"|'([^']+)'|([^\s}|]+))/g)) add('include', match[1] ?? match[2] ?? match[3]!)
-  return edges
 }
 
 function dedupeEdges(edges: WorkspaceGraphEdge[]): WorkspaceGraphEdge[] {

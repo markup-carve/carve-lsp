@@ -61,17 +61,17 @@ export function referencesRequest(
         incoming?.buffer ?? (() => undefined))
     return [...local.locations, ...including]
   }
+  const merged = new MergedAnchors(index, incoming?.includesFor ?? sameResolver(includes), incoming?.canonical, false, undefined, incoming?.buffer)
   // Unmerged, an id this document's render drops, or one an earlier host takes, has no usages here; files that include
   // it (only part of it, say) may still reach it.
   if (token.localDrop || (token.declaration && local.unanchored)) {
-    const elsewhere = index.references(token.kind, token.key, context.includeDeclaration, uri, token).filter((found) => found.uri !== uri)
+    const elsewhere = index.references(token.kind, token.key, context.includeDeclaration, uri, token, merged).filter((found) => found.uri !== uri)
     return context.includeDeclaration ? [{ uri, range: token.range }, ...elsewhere] : elsewhere
   }
   if (!crossrefToken) return index.references(token.kind, token.key, context.includeDeclaration, uri)
   // A usage inside a heading groups other files by its own id, not by the heading the index found around it.
   const inner = token.declaration && local.usage !== undefined
   // Grouped by spelling, but in this document only usages the render writes.
-  const merged = new MergedAnchors(index, incoming?.includesFor ?? sameResolver(includes), incoming?.canonical, false, undefined, incoming?.buffer)
   const workspace = (inner
     ? index.references('heading', local.usage!, context.includeDeclaration, uri,
       usageToken(index, uri, built(), position) ?? { kind: 'heading', declaration: false, crossref: local.crossref }, merged)

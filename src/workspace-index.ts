@@ -234,7 +234,7 @@ export class WorkspaceIndex {
     const tokens = this.tokens()
     // A shadowed or dropped declaration can still be the target of a partial include.
     // Without that parent's merge the only available evidence is the authored spelling.
-    const needsParent = origin?.declaration && !origin.xref && !origin.fragment
+    const needsParent = origin?.declaration && !origin.xref && !origin.fragment && !(from && merged?.included(from))
     const matches = (anchorKind(kind) && origin && !needsParent && from !== undefined
       ? new AnchorIdentity(tokens, key, merged).matches(tokens, from, key, origin)
       : tokens.filter(token => sameIdentity(token, kind, key, from))).filter(token => !token.localDrop)
