@@ -29,6 +29,8 @@ export interface IndexedToken {
   label?: string
   /** Source decorations inside this key cannot be preserved by one replacement edit. */
   unsafeRename?: boolean
+  /** A declaration its own document's render drops: it answers only files that include that document. */
+  localDrop?: boolean
 }
 
 interface IndexedDocument {
@@ -268,6 +270,7 @@ export function scanDocument(uri: string, source: string): IndexedToken[] {
     if (!range) continue
     const token: IndexedToken = { kind: site.kind, key: site.key, uri, declaration: site.declaration, range }
     if (site.generated) token.generated = true
+    if (site.localDrop) token.localDrop = true
     if (site.prefix) token.prefix = site.prefix
     if (site.kind === 'heading' && site.declaration && site.label) token.label = site.label
     if (site.kind === 'snippet' && site.declaration) token.label = `$${site.key}`

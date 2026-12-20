@@ -17,6 +17,6 @@ export function definitionRequest(
   const local = definitionLookup(uri, source, position, includes)
   if (local.location || local.final) return local.location
   const token = index.tokenAt(uri, position)
-  const target = token ? index.definitions(token.kind, token.key, uri)[0] : undefined
+  const target = token ? index.definitions(token.kind, token.key, uri).find((found) => !(found.localDrop && found.uri === uri)) : undefined
   return target ? { uri: target.uri, range: target.range } : null
 }

@@ -155,3 +155,17 @@ test('the workspace index keeps an id a snippet decides, since an including file
   index.update('file:///d.crv', source, 1)
   assert.equal(index.definitions('caption', 'x').length, 1)
 })
+
+test('a snippet-dropped id answers no request in its own document', () => {
+  const uri = 'file:///d.crv'
+  const alone = '{#x}\n{% hidden %}{{ $s }}\n\nSee [go](#x).\n\n{$s}: {% hi %}\n'
+  const later = '{#x}\n{% hidden %}{{ $s }}\n\n{#x}\n# H\n\nSee [go](#x).\n\n{$s}: {% hi %}\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, alone, 1)
+  assert.equal(definitionRequest(index, uri, alone, { line: 3, character: 10 }), null)
+  assert.deepEqual(referencesRequest(index, uri, alone, { line: 0, character: 2 }, { includeDeclaration: false }), [])
+  index.update(uri, later, 2)
+  assert.equal(definitionRequest(index, uri, later, { line: 6, character: 10 })?.range.start.line, 4)
+  assert.deepEqual(referencesRequest(index, uri, later, { line: 0, character: 2 }, { includeDeclaration: false }), [])
+  assert.deepEqual(referencesRequest(index, uri, later, { line: 3, character: 2 }, { includeDeclaration: false })?.map((l) => l.range.start.line), [6])
+})

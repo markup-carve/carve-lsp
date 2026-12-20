@@ -19,6 +19,8 @@ export function referencesRequest(
 ): Location[] | null {
   const token = index.tokenAt(uri, position)
   if (!token) return referencesAt(uri, source, position, context, includes)
+  // An id this document's render drops has no usages here; files that include it resolve it themselves.
+  if (token.localDrop) return context.includeDeclaration ? [{ uri, range: token.range }] : []
   const crossrefToken = token.kind === 'heading' || token.kind === 'caption'
   // The standalone index reads a collapsed reference only a merge resolves as a link reference.
   const collapsed = token.kind === 'linkref' && includes?.resolver !== undefined &&

@@ -30,6 +30,8 @@ export interface ReferenceSite {
   prefix?: string
   label?: string
   node?: AstNode
+  /** An id this document's own render drops, which a file including it may still render (a snippet decides). */
+  localDrop?: boolean
 }
 
 export interface ReferenceModel {
@@ -107,7 +109,8 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
     // Unmerged, a snippet's value is the including file's to decide: only an authored drop is certain.
     if (at && attrId && declaresBlockId(node, ancestors) && rendersOwnId(crossref.merged ? crossref.resolved(node) : node)) {
       const authored = blockIdRange(lines, node, attrId, positionAt(at.start))
-      if (authored) sites.push({ kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored })
+      const localDrop = !crossref.merged && !rendersOwnId(crossref.resolved(node))
+      if (authored) sites.push({ kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored, ...(localDrop ? { localDrop } : {}) })
     }
     if (VERBATIM.has(node.type!)) {
       // A listing's caption is markup: only the code above it is verbatim.
