@@ -116,6 +116,15 @@ The same index exposes `carve.workspaceGraph`, `carve.backlinks`,
 usage, document links, includes, and local asset dependencies; unresolved edges
 are reported separately for migration and build tooling.
 
+`carve.workspaceGraph` returns `{ documents, edges, unresolved }`.
+Each edge in either list and each result of `carve.backlinks` has
+`{ kind, from, to, key, range }`. Open the `from` URI at `range` to navigate
+to the first use of that edge. The LSP range uses zero-based lines and UTF-16
+characters with an exclusive end. It selects the indexed reference or citation
+key, or the full inline link, image, or include directive. Repeated uses with
+the same kind, source, target, and key share one edge. An unresolved edge has
+`to: null` and still carries its source range.
+
 ## On-type continuation
 
 The server answers `textDocument/onTypeFormatting` for Enter. VS Code sends

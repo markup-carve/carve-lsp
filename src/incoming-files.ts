@@ -1,3 +1,6 @@
+import { TextDocument } from 'vscode-languageserver-textdocument'
+import type { Range } from 'vscode-languageserver-types'
+import { astOffsetToIndex } from './position.js'
 import { findDirectives } from './include-directive.js'
 import { walkNodes } from './ast-walk.js'
 import { parse } from './engine.js'
@@ -8,13 +11,18 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { ActiveFiles } from './active-files.js'
 import type { WorkspaceGraphEdge, WorkspaceEdgeKind } from './workspace-graph.js'
 
-interface Directive { path: string, code: boolean, dependencyOnly?: boolean, partial?: boolean }
+interface Dependency { path: string, range: Range }
+interface Directive extends Dependency { code: boolean, dependencyOnly?: boolean, partial?: boolean }
+interface Inventory { assets: Dependency[], links: Dependency[], includes: Directive[] }
 
-const inventories = new WeakMap<WorkspaceIndex, { generation: number, sources: Map<string, Directive[]> }>()
+const inventories = new WeakMap<WorkspaceIndex, { generation: number, sources: Map<string, Inventory> }>()
 
-/** Keep paths, never syntax trees, for the current inventory. */
 export function directives(index: WorkspaceIndex, source: string): Directive[] {
-  if (!source.includes('{{')) return []
+  return source.includes('{{') ? inventory(index, source).includes : []
+}
+
+/** Keep paths and source ranges, never syntax trees, for the current inventory. */
+function inventory(index: WorkspaceIndex, source: string): Inventory {
   let cache = inventories.get(index)
   if (cache?.generation !== index.generation) {
     const sources = cache?.sources ?? new Map<string, Directive[]>()
@@ -27,28 +35,56 @@ export function directives(index: WorkspaceIndex, source: string): Directive[] {
   }
   const known = cache.sources.get(source)
   if (known) return known
-  const result: Directive[] = []
-  try {
-    const normalized = source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
-    const lines = normalized.split('\n')
-    walkNodes(parse(normalized), node => {
-      // The dependency graph also reports directives on paragraph continuation lines.
-      // These paths cannot contribute markup to a merge.
-      if (node.type === 'paragraph' && node.pos?.startLine && node.pos.endLine) {
-        const text = lines.slice(node.pos.startLine - 1, node.pos.endLine).join('\n')
-        if (text.includes('{{')) {
-          for (const item of findDirectives(text)) result.push({ path: item.path, code: false, dependencyOnly: true })
-        }
-      }
-      if (node.type !== 'include' || typeof node.path !== 'string') return
-      const options = node.options as { code?: boolean } | undefined
-      result.push({ path: node.path, code: !!options?.code, partial: !!node.section || !!options && ('lines' in options || 'region' in options) })
-    })
-  } catch {
-    // An unparseable root cannot merge.
-  }
+  const result: Inventory = { assets: [], links: [], includes: [] }
+  if (source.includes('](') || source.includes('{{')) collectDependencies(source, result)
   cache.sources.set(source, result)
   return result
+}
+
+function collectDependencies(source: string, result: Inventory): void {
+  const text = source.replace(/\r\n?/g, '\n')
+  const bom = text.startsWith('\uFEFF') ? 1 : 0
+  const normalized = text.slice(bom)
+  const document = TextDocument.create('', 'carve', 0, text)
+  const rangeAt = (start: number, end: number): Range => ({
+    start: document.positionAt(start + bom), end: document.positionAt(end + bom),
+  })
+  let root
+  try { root = parse(normalized) } catch { return }
+  const proseStarts = new Set<number>()
+  walkNodes(root, node => {
+    const pos = node.pos
+    if (pos?.startOffset === undefined || pos.endOffset === undefined) return
+    const start = astOffsetToIndex(normalized, pos.startOffset)
+    const end = astOffsetToIndex(normalized, pos.endOffset)
+    if (node.type === 'include' && typeof node.path === 'string') {
+      const options = node.options as { code?: boolean } | undefined
+      // A block position can also cover preceding attributes and a following caption.
+      const directive = findDirectives(normalized.slice(start, end)).find(item => item.path === node.path)
+      const range = directive ? rangeAt(start + directive.start, start + directive.end) : rangeAt(start, end)
+      result.includes.push({ path: node.path, range, code: !!options?.code,
+        partial: !!node.section || !!options && ('lines' in options || 'region' in options) })
+    } else if (node.type === 'image' || node.type === 'link') {
+      // Keep the authored key, including fragments and escapes, independently of the resolved URL.
+      const target = /^!?\[[^\]]*\]\(([^\s)]+)/.exec(normalized.slice(start, end))?.[1]
+      if (target) {
+        const group = node.type === 'image' ? result.assets : result.links
+        group.push({ path: target, range: rangeAt(start, end) })
+      }
+    } else if (node.type === 'paragraph') {
+      // Quotes can split a directive across several inline nodes. Scan the paragraph once,
+      // then accept only openers in prose, outside comments and verbatim spans.
+      const paragraph = normalized.slice(start, end)
+      if (!paragraph.includes('{{')) return
+      for (const item of findDirectives(paragraph)) {
+        result.includes.push({ path: item.path, range: rangeAt(start + item.start, start + item.end),
+          code: false, dependencyOnly: true })
+      }
+    } else if (node.type === 'text') {
+      for (const match of normalized.slice(start, end).matchAll(/\{\{/g)) proseStarts.add(start + match.index + bom)
+    }
+  })
+  result.includes = result.includes.filter(item => !item.dependencyOnly || proseStarts.has(document.offsetAt(item.range.start)))
 }
 
 /** Only candidate parents need a full merge for a single definition request. */
@@ -120,17 +156,20 @@ export function scanFileDependencies(index: WorkspaceIndex, uri: string, source:
   let directory: string
   try { directory = path.dirname(fileURLToPath(linkBase)) } catch { return [] }
   const edges: WorkspaceGraphEdge[] = []
-  const add = (kind: WorkspaceEdgeKind, target: string): void => {
+  const add = (kind: WorkspaceEdgeKind, { path: target, range }: Dependency): void => {
     if (/^[a-z][a-z\d+.-]*:/i.test(target)) return
     const clean = kind === 'include' ? target : target.split('#', 1)[0]!
     if (clean.length === 0) return
     const base = kind === 'include' && includeBase?.startsWith('file:') ? path.dirname(fileURLToPath(includeBase)) : directory
-    edges.push({ kind, from: uri, to: pathToFileURL(path.resolve(base, clean)).toString(), key: target })
+    edges.push({ kind, from: uri, to: pathToFileURL(path.resolve(base, clean)).toString(), key: target, range })
   }
-  if (!includesOnly) for (const match of source.matchAll(/!\[[^\]]*\]\(([^\s)]+)(?:\s+[^)]*)?\)/g)) add('asset', match[1]!)
-  if (!includesOnly) for (const match of source.matchAll(/(?<!!)\[[^\]]*\]\(([^\s)]+)(?:\s+[^)]*)?\)/g)) add('document-link', match[1]!)
-  if (source.includes('{{')) {
-    for (const directive of directives(index, source)) if (!includesOnly || (!directive.code && !directive.dependencyOnly)) add('include', directive.path)
+  const files = inventory(index, source)
+  if (!includesOnly) {
+    for (const asset of files.assets) add('asset', asset)
+    for (const link of files.links) add('document-link', link)
+  }
+  for (const directive of files.includes) {
+    if (!includesOnly || (!directive.code && !directive.dependencyOnly)) add('include', directive)
   }
   return edges
 }

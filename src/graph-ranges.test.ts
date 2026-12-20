@@ -1,0 +1,63 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { WorkspaceIndex } from './workspace-index.js'
+import { backlinks, workspaceGraph } from './workspace-graph.js'
+
+const from = 'file:///ws/source.crv'
+const to = 'file:///ws/a.crv'
+
+function graphIndex(source: string): WorkspaceIndex {
+  const index = new WorkspaceIndex()
+  index.update(to, '= Intro\n\n[@doe]: Source\n', 1)
+  index.update(from, source, 1)
+  return index
+}
+
+function span(line: number, start: number, end: number) {
+  return { start: { line, character: start }, end: { line, character: end } }
+}
+
+test('graph and backlinks retain the first source token per edge in existing order (#796)', () => {
+  const index = graphIndex([
+    '😀 </#Intro> [@doe].',
+    '[go](a.crv#Intro) ![p](a.crv)',
+    '{{ "a.crv" }}',
+    '',
+    '> {{ a.crv }}',
+    '',
+    '[again](a.crv#Intro) ![p](a.crv) </#Intro> [@doe].',
+  ].join('\r\n'))
+  const graph = workspaceGraph(index)
+  assert.deepEqual(graph.edges.map(({ kind, range }) => [kind, range]), [
+    ['reference', span(0, 6, 11)],
+    ['citation', span(0, 15, 18)],
+    ['asset', span(1, 18, 29)],
+    ['document-link', span(1, 0, 17)],
+    ['include', span(2, 0, 13)],
+  ])
+  assert.deepEqual(backlinks(index, to), graph.edges)
+})
+
+test('unresolved edges point into their source, including nested and quoted paths (#796)', () => {
+  const index = graphIndex('> {{ "a b.crv" }}\n\n😀 [x](b.crv "title")\n')
+  const graph = workspaceGraph(index)
+  assert.deepEqual(graph.unresolved.map(({ key, range }) => [key, range]), [
+    ['b.crv', span(2, 3, 21)],
+    ['a b.crv', span(0, 2, 17)],
+  ])
+})
+
+test('literal and comment examples do not contribute graph edges (#796)', () => {
+  const sample = '[x](a.crv) ![p](a.crv) </#Intro> [@doe] {{ a.crv }}'
+  for (const source of [
+    '```\n' + sample + '\n```', '`' + sample + '`', '%%%\n' + sample + '\n%%%',
+    'text %% ' + sample, 'text {% ' + sample + ' %}', '---\ntitle: ' + sample + '\n---',
+  ]) {
+    assert.deepEqual(workspaceGraph(graphIndex(source)).edges, [], source)
+  }
+})
+
+test('a code include selects the directive without attributes or caption (#796)', () => {
+  const index = graphIndex('{#listing}\n{{ a.js @code:js }}\n^ Example\n')
+  assert.deepEqual(workspaceGraph(index).edges.map(edge => edge.range), [span(1, 0, 19)])
+})

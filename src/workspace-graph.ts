@@ -3,7 +3,7 @@ import { portableIncludePaths } from './include-paths.js'
 import { MergedAnchors } from './merged-anchors.js'
 import { ActiveFiles } from './active-files.js'
 import { scanFileDependencies } from './incoming-files.js'
-import { type Position } from 'vscode-languageserver-types'
+import { type Position, type Range } from 'vscode-languageserver-types'
 import { modelDefinitions, usageDefinitions, type DefinitionLookup } from './definition.js'
 import { walkNodes } from './ast-walk.js'
 import type { Position as SourcePosition } from './engine.js'
@@ -18,6 +18,7 @@ export interface WorkspaceGraphEdge {
   from: string
   to: string | null
   key: string
+  range: Range
 }
 
 export interface WorkspaceGraphSnapshot {
@@ -77,6 +78,7 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
       edges.push({
         kind: token.kind === 'citation' ? 'citation' : 'reference',
         from: document.uri,
+        range: token.range,
         to: definition ? indexedUri(definition.uri) : null,
         key: token.crossref && local.usage ? local.usage.key : token.key,
       })
