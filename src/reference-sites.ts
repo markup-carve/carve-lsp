@@ -312,7 +312,9 @@ export function crossrefUsageAt(model: ReferenceModel, position: Position): Refe
   // An implicit reference ends before its end position, which belongs to the text after it.
   const usage = siteAt(model, position, (site) => site.kind === 'heading' && !site.declaration &&
     !(site.implicit === true && samePosition(site.range.end, position)))
-  if (usage && siteAt(model, position, (site) => site !== usage && site.kind !== 'heading' && within(site.range, usage.range)) !== null) return null
+  // A construct that ends at the cursor leaves the next character, which is the usage's, under it.
+  if (usage && siteAt(model, position, (site) => site !== usage && site.kind !== 'heading' && within(site.range, usage.range) &&
+    !samePosition(site.range.end, position)) !== null) return null
   if (usage?.implicit && usage.node && inExtension(model, usage.node, model.offsetAt(position))) return null
   // On the boundary, a construct that starts there wins over the usage that ends there.
   const next = usage && samePosition(usage.range.end, position)

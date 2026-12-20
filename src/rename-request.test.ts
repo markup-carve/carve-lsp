@@ -83,3 +83,25 @@ test('rename away from a reference does not merge the includes (#772)', () => {
   assert.ok(renameRequest(index, ROOT, source, { line: 2, character: 16 }, 'B', counting))
   assert.equal(calls, 0)
 })
+
+test('an image rename leaves a label the include resolves to a heading alone (#772)', () => {
+  for (const tail of ['', '{title=][other]{x}']) {
+    const source = `{{ child.crv }}\n\n![pic][A] and [go][A]${tail}\n`
+    const server = served(source, { '/book/child.crv': '# A\n' })
+    assert.equal(server.prepare(2, 7)?.placeholder, 'A')
+    const edits = server.rename(2, 7)?.changes?.[ROOT] ?? []
+    assert.deepEqual(edits.map((edit) => edit.range.start.character), [7], source)
+  }
+})
+
+test('the footnote brackets and the text right after a footnote inside an include-resolved reference does not rename the heading (#772)', () => {
+  const source = '{{ child.crv }}\n\n# See [go [^n]now][A]\n\n[^n]: note\n'
+  const server = served(source, { '/book/child.crv': '# A\n' })
+  const line = source.split('\n')[2]!
+  for (const character of [line.indexOf('now'), line.indexOf('[^'), line.indexOf('^')]) {
+    assert.equal(server.prepare(2, character), null, `@${character}`)
+    assert.equal(server.rename(2, character), null, `@${character}`)
+  }
+  const character = line.indexOf('now')
+  assert.equal(server.rename(2, character - 2)?.changes?.[ROOT]?.length, 2)
+})

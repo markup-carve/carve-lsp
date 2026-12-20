@@ -15,8 +15,8 @@ function labelAt(model: ReferenceModel, position: Position): ReferenceSite | nul
 export function prepareRename(
   source: string,
   position: Position,
+  model = referenceModel(source),
 ): { range: Range; placeholder: string } | null {
-  const model = referenceModel(source)
   const site = labelAt(model, position)
   if (!site) return null
   const range = site.keyRange!
@@ -30,8 +30,8 @@ export function renameEdits(
   source: string,
   position: Position,
   newName: string,
+  model = referenceModel(source),
 ): WorkspaceEdit | null {
-  const model = referenceModel(source)
   const target = labelAt(model, position)
   if (!target) return null
   const trimmed = newName.trim()
