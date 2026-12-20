@@ -34,6 +34,8 @@ export interface ReferenceSite {
   localDrop?: boolean
   /** A block id a `</#id>` reaches: a numbered caption host. Any other block id is a fragment anchor only. */
   xref?: boolean
+  /** A block id whose host a fragment link to it reaches: the first element the render gives the id. */
+  fragment?: boolean
 }
 
 export interface ReferenceModel {
@@ -117,10 +119,11 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
       const numberable = node.caption !== undefined || node.type === 'include' || ancestors.some((ancestor) => ancestor.type === 'figure_group')
       const host = crossref.twin(node)?.pos as SourcePosition | undefined
       const xref = numberable && ((host !== undefined && crossref.target(attrId, true)?.pos === crossref.hostPos(host)) || numberedInclude(node))
+      const fragment = host !== undefined && crossref.target(attrId, false)?.pos === crossref.hostPos(host)
       if (authored) {
         sites.push({
           kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored,
-          ...(localDrop ? { localDrop } : {}), ...(xref ? { xref } : {}),
+          ...(localDrop ? { localDrop } : {}), ...(xref ? { xref } : {}), ...(fragment ? { fragment } : {}),
         })
       }
     }

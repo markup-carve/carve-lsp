@@ -19,11 +19,11 @@ export function definitionRequest(
   const token = index.tokenAt(uri, position)
   // A usage is looked up by its own id, not as the heading whose line holds it, and only in other files: the open
   // document's resolution already found nothing here that it reaches. A citation or footnote written inside the link
-  // text is its own token. A crossref reaches a heading or a numbered host, never a bare block id.
+  // text is its own token. A crossref reaches a heading or the numbered host, a fragment link the host the render gives the id first.
   const usage = local.usage
   if (usage !== undefined && (token === null || token.kind === 'heading' || token.kind === 'caption')) {
     const target = index.definitions('heading', usage.key, uri).find((found) => found.uri !== uri && !found.localDrop &&
-      (!usage.xref || found.kind === 'heading' || found.xref === true))
+      (found.kind === 'heading' || (usage.xref ? found.xref : found.fragment) === true))
     return target ? { uri: target.uri, range: target.range } : null
   }
   // Unmerged, a usage never reaches a declaration its own document's render drops; on a declaration, a merge may.

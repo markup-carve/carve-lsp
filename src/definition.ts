@@ -59,6 +59,8 @@ export function definitionLookup(
   // 2. Cross-reference </#id>, fragment link [text](#id), or a collapsed
   //    [Heading][] with no matching definition
   if (crossref) {
+    // A usage the render drops (an unreferenced footnote, a shadowed snippet body) reaches nothing anywhere.
+    if (model.crossref && crossref.node && !model.crossref.anchored(crossref.node)) return { location: null, final: true }
     const location = crossrefDefinition(uri, source, model, crossref)
     // The column right after the link is the text that follows it.
     const end = crossref.range.end

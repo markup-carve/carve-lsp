@@ -87,3 +87,12 @@ test('the text right after an unresolved link in a heading still answers the hea
   assert.deepEqual(definition('# A [go](#y)text\n', 0, 12, '# y\n'), [uri, 0])
   assert.deepEqual(definition('# A [go](#y)text\n', 0, 8, '# y\n'), [other, 0])
 })
+
+test('a link the render drops reaches no other file either', () => {
+  for (const character of [8, 12]) assert.equal(definition('x\n\n[^n]: [go](#y)\n', 2, character, '# y\n'), null)
+})
+
+test('a fragment link falls back to the host the render gives the id first', () => {
+  const notes = 'Text[^a]\n\n[^a]: {#y}\n    Note\n\n{#y}\nBody\n'
+  for (const character of [2, 6]) assert.deepEqual(definition('[go](#y)\n', 0, character, notes), [other, 5])
+})
