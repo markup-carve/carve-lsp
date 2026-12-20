@@ -188,7 +188,8 @@ function diskIncludes(file: string, indexed: Set<string>, includesFor: (uri: str
   if (real === undefined) return [{ uri: named, includes: includesFor(named) }]
   const own = includesFor(file)
   const covers = (options: IncludeOptions): boolean => options.includeRoot === undefined || holds(options.includeRoot, real)
-  if (own && !own.rootFromDirectory && covers(own)) return [{ uri: named, includes: own }]
+  // Resolved from the real path, so reported under it.
+  if (own && !own.rootFromDirectory && covers(own)) return [{ uri: file, includes: own }]
   // Every root holding the real path is one of its ancestors, so the shortest is the widest.
   const span = (options: IncludeOptions): number => options.includeRoot?.length ?? Infinity
   const declared = [...indexed].sort().map((uri) => ({ uri, options: includesFor(uri) }))

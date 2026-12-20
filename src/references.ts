@@ -655,7 +655,8 @@ function within(model: ReferenceModel, range: Range, span: { start: number, end:
   return model.offsetAt(range.start) >= span.start && model.offsetAt(range.end) <= span.end
 }
 
-const LEGACY_GROUP = /\[[^[\]]*@[^[\]]*\]/g
+// The first run stops at the first `@`, so an unclosed group of many `@` does not backtrack.
+const LEGACY_GROUP = /\[[^[\]@]*@[^[\]]*\]/g
 
 // Whether the character sits in a bracketed `[...@...]` group: only there does the document's citation scan pay off.
 function inLegacyGroup(line: string, character: number): boolean {

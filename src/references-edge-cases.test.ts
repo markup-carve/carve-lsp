@@ -3,7 +3,8 @@ import test from 'node:test'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Location, Position } from 'vscode-languageserver-types'
-import { referencesAt } from './references.js'
+import { citationKeyAt, referencesAt } from './references.js'
+import { referenceModel } from './reference-sites.js'
 import { referencesRequest } from './references-request.js'
 import { WorkspaceIndex } from './workspace-index.js'
 import type { IncludeResolved, IncludeResolver } from './include-path.js'
@@ -540,4 +541,49 @@ test('two links to one outside file: a link whose root cannot resolve the includ
   for (const order of [['/book/z.crv', '/book/other/a.crv'], ['/book/other/a.crv', '/book/z.crv']]) {
     assert.deepEqual(run(order), ['z.crv 2:7'], order.join(' then '))
   }
+})
+
+test('an escaped @ in link text is literal text: the link answers its heading', () => {
+  const source = '# x\n\n[\\@doe](#x) and [go \\@doe](#x) and [\\\\@doe](#x) and [@doe].\n'
+  const link = ['0:0', '2:0', '2:16', '2:35']
+  for (const character of [2, 3, 22]) assert.deepEqual(both(source, { line: 2, character }), { at: link, request: link }, `column ${character}`)
+  // An escaped backslash leaves the @ a citation marker.
+  assert.deepEqual(both(source, { line: 2, character: 39 }).request, ['2:39', '2:54'])
+})
+
+test('the citation lookup on an unclosed bracket full of @ stays linear', () => {
+  const model = referenceModel(`# x\n\nSee </#x> [${'@'.repeat(60000)}\n`)
+  const started = performance.now()
+  assert.equal(citationKeyAt(model, { line: 2, character: 6 }), undefined)
+  assert.ok(performance.now() - started < 500, `${Math.round(performance.now() - started)} ms`)
+})
+
+test('a disk snapshot read only through a link reports under the real path whose includes it resolved (#778)', () => {
+  const book: Record<string, string> = {
+    '/book/top.txt': '{{ middle.crv }}\n\nSee </#A>.\n',
+    '/book/middle.crv': '{{ b.crv }}\n\n# A\n',
+    '/book/sub/middle.crv': '{{ b.crv }}\n\n# A\n',
+    '/book/b.crv': 'b\n',
+    '/book/sub/b.crv': 'b\n',
+  }
+  const real = (file: string): string => file === '/book/sub/alias.crv' ? '/book/top.txt' : file
+  const uri = (file: string): string => pathToFileURL(file).toString()
+  const canonical = (at: string): string => uri(real(new URL(at).pathname))
+  const includesFor = (at: string): IncludeOptions => {
+    const file = new URL(at).pathname
+    const resolver: IncludeResolver = (written, context): IncludeResolved => {
+      const from = context.stack.at(-1) ?? context.sourcePath ?? file
+      const id = real(path.posix.join(path.posix.dirname(from), written))
+      const source = book[id]
+      return source === undefined ? { ok: false, id, denial: 'not-found' } : { ok: true, id, watch: id, source, bytes: Buffer.byteLength(source, 'utf8') }
+    }
+    return { resolver, sourcePath: file, includeRoot: '/book' }
+  }
+  const index = new WorkspaceIndex()
+  index.update(uri('/book/sub/alias.crv'), book['/book/top.txt']!, 'disk:1')
+  index.update(uri('/book/middle.crv'), book['/book/middle.crv']!, 'disk:1')
+  const found = referencesRequest(index, uri('/book/middle.crv'), book['/book/middle.crv']!, { line: 2, character: 2 }, { includeDeclaration: false },
+    includesFor(uri('/book/middle.crv')), { includesFor, canonical })
+  assert.deepEqual((found ?? []).map((location) => `${new URL(location.uri).pathname} ${location.range.start.line}:${location.range.start.character}`),
+    ['/book/top.txt 2:7'])
 })
