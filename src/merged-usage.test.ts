@@ -146,3 +146,64 @@ test('the open buffer wins over a disk alias of the included heading (#769)', ()
     uri => uri.replace('/link/', '/book/'))
   assert.deepEqual(Object.keys(edit?.changes ?? {}).sort(), [root, alias])
 })
+
+test('a shadowed child snippet keeps its valid standalone reference (#769)', () => {
+  const contents = '# A\n\n{$s}: See </#A>.\n\nUse {{ $s }}.'
+  const { index, includes } = book('', contents)
+  index.update(root, '{$s}: First\n\n{{ child.crv }}', 2)
+  const edit = renameRequest(index, child, contents, { line: 0, character: 2 }, 'B', undefined,
+    uri => uri === root ? includes : undefined)
+  assert.equal(edit?.changes?.[child]?.length, 2)
+})
+
+test('the open declaration wins over stale disk ranges without includes (#769)', () => {
+  const index = new WorkspaceIndex()
+  const alias = 'file:///link/child.crv'
+  index.update(child, '# X', 'disk:1')
+  index.update(alias, 'Text\n\n# X', 1)
+  index.update(root, 'See </#X>.', 1)
+  const edit = renameRequest(index, root, 'See </#X>.', { line: 0, character: 7 }, 'B', undefined, undefined,
+    uri => uri.replace('/link/', '/book/'))
+  assert.deepEqual(Object.keys(edit?.changes ?? {}).sort(), [root, alias])
+  assert.equal(edit?.changes?.[alias]?.[0]?.range.start.line, 2)
+})
+
+test('nested hosts on one line retain separate incoming usages (#769)', () => {
+  const { index, includes, source } = book('See </#X> and [g](#X).', '{#X}\n> {#X}\n> # X')
+  for (const [character, line] of [[7, 1], [19, 0]] as const) {
+    const edit = renameRequest(index, root, source, { line: 2, character }, 'B', includes)
+    assert.equal(edit?.changes?.[child]?.[0]?.range.start.line, line)
+    assert.equal(edit?.changes?.[root]?.length, 1)
+  }
+})
+
+test('every column in a heading usage sees the same merged group (#769)', () => {
+  const contents = '# See </#X>.'
+  const { index, includes } = book('{#X}\n| t |\n^ Table #: T', contents)
+  index.update('file:///book/unrelated.crv', '# X', 1)
+  const incoming = { includesFor: (file: string) => file === root ? includes : undefined }
+  for (const character of [6, 7, 8, 9]) {
+    const found = referencesRequest(index, child, contents, { line: 0, character }, { includeDeclaration: true }, undefined, incoming)
+    assert.deepEqual(found?.map(hit => hit.uri).sort(), [child, root])
+  }
+})
+
+test('a nested includer resolves through its own merge before standalone lookup (#769)', () => {
+  const main = '{{ mid.crv }}'
+  const middle = '{{ child.crv }}\n\n# X\n\nSee </#X>.'
+  const mid = 'file:///book/mid.crv'
+  const index = new WorkspaceIndex()
+  index.update(root, main, 1)
+  index.update(mid, middle, 1)
+  index.update(child, '# X', 1)
+  const includesFor = (file: string): IncludeOptions => ({
+    sourcePath: new URL(file).pathname, includeRoot: '/book',
+    resolver: path => {
+      const id = '/book/' + path
+      const source = path === 'mid.crv' ? middle : '# X'
+      return { ok: true, id, watch: id, source, bytes: Buffer.byteLength(source) }
+    },
+  })
+  const edit = renameRequest(index, child, '# X', { line: 0, character: 2 }, 'B', undefined, includesFor)
+  assert.deepEqual(edit?.changes?.[mid]?.map(change => change.range.start.line), [4])
+})

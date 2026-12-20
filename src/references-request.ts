@@ -74,7 +74,8 @@ export function referencesRequest(
   // Grouped by spelling, but in this document only usages the render writes.
   const merged = new MergedAnchors(index, incoming?.includesFor ?? sameResolver(includes), incoming?.canonical)
   const workspace = (inner
-    ? index.references('heading', local.usage!, context.includeDeclaration, uri, { kind: 'heading', declaration: false, crossref: local.crossref }, merged)
+    ? index.references('heading', local.usage!, context.includeDeclaration, uri,
+      usageToken(index, uri, built(), position) ?? { kind: 'heading', declaration: false, crossref: local.crossref }, merged)
     : index.references(token.kind, token.key, context.includeDeclaration, uri, token, merged))
     .filter((found) => found.uri !== uri || !local.unrendered.has(`${found.range.start.line}:${found.range.start.character}`))
   const declaration = token.declaration && !inner

@@ -55,6 +55,7 @@ export interface IndexedToken {
   numberable?: boolean
   hostLine?: number
   usageStart?: Position
+  locallyHidden?: boolean
 }
 
 /** Where a references query starts: a declaration or a usage, and whether that usage is a crossref. */
@@ -71,11 +72,6 @@ export function crossrefReaches(declaration: ReferenceOrigin): boolean {
 /** A declaration a `</#id>` reaches in its own document's render: a heading or the numbered host. */
 export function crossrefTarget(declaration: ReferenceOrigin): boolean {
   return declaration.kind === 'heading' || declaration.xref === true
-}
-
-/** The declaration a crossref goes to: one its own document's render reaches, else one an including document may number. */
-export function crossrefDeclaration<T extends ReferenceOrigin>(candidates: T[]): T | undefined {
-  return candidates.find(crossrefTarget) ?? candidates.find(crossrefReaches)
 }
 
 interface IndexedDocument {
@@ -338,7 +334,10 @@ function scanTokens(uri: string, source: string, model = referenceModel(source),
     const range = site.keyRange ?? (site.generated ? site.range : null)
     if (!range || (position && !contains(range, position))) continue
     const token: IndexedToken = { kind: site.kind, key: site.key, uri, declaration: site.declaration, range }
-    if (site.kind === 'heading' && !site.declaration) token.usageStart = site.range.start
+    if (site.kind === 'heading' && !site.declaration) {
+      token.usageStart = site.range.start
+      if (!position && site.node && model.crossref && !model.crossref.anchored(site.node)) token.locallyHidden = true
+    }
     if (site.declaration && anchorKind(site.kind) && site.node?.pos) token.hostLine = ownStartLine(site.node.pos, model.lines)
     if (site.generated) token.generated = true
     if (site.localDrop) token.localDrop = true

@@ -17,7 +17,8 @@ export class MergedAnchors {
   readonly #answers = new Map<IndexedToken, Set<IndexedToken | null>>()
   readonly #ignored = new Set<string>()
   readonly #generated = new Map<string, IndexedToken>()
-  readonly #dropped = new Set<IndexedToken>()
+  readonly #children = new Set<IndexedToken>()
+  readonly #merged = new Set<string>()
   readonly #local = new Map<string, IndexedToken>()
   readonly #files = new Map<string, string>()
   readonly #unsafe = new Set<IndexedToken>()
@@ -35,7 +36,7 @@ export class MergedAnchors {
   target(token: IndexedToken): IndexedToken | null | undefined {
     if (!this.active(token)) return null
     const answers = this.#answers.get(token)
-    if (!answers) return this.#dropped.has(token) ? null : undefined
+    if (!answers) return this.#children.has(token) ? null : undefined
     return answers.size === 1 ? answers.values().next().value : null
   }
 
@@ -52,7 +53,6 @@ export class MergedAnchors {
   private build(): void {
     this.#built = true
     const sources = this.index.sources()
-    if (!sources.some(doc => doc.source.includes('{{'))) return
     const chosen = new Map<string, typeof sources[number]>()
     for (const doc of sources) {
       const file = this.file(doc.uri)
@@ -60,11 +60,24 @@ export class MergedAnchors {
       if (!prior || (prior.disk !== doc.disk ? prior.disk : prior.read < doc.read)) chosen.set(file, doc)
     }
     for (const doc of sources) if (chosen.get(this.file(doc.uri)) !== doc) this.#ignored.add(doc.uri)
+    if (!sources.some(doc => doc.source.includes('{{'))) return
     for (const token of this.index.tokens()) if (!this.#ignored.has(token.uri)) this.add(token)
     for (const { uri, source } of chosen.values()) {
       if (!source.includes('{{')) continue
       const options = this.includesFor(uri)
       if (options?.resolver) this.read(uri, source, options)
+    }
+    this.finish()
+  }
+
+  private finish(): void {
+    // A child's own merge is authoritative. Otherwise preserve a real local resolution
+    // even if a parent shadows the snippet containing the usage.
+    for (const usage of this.#children) {
+      const file = this.file(usage.uri)
+      if (this.#merged.has(file) || usage.locallyHidden) continue
+      const local = this.#local.get(`${file}\0${!!usage.crossref}\0${usage.key}`)
+      if (local) this.answer(usage, local)
     }
     for (const [usage, answers] of this.#answers) {
       if (answers.size < 2) continue
@@ -78,8 +91,13 @@ export class MergedAnchors {
     if (token.usageStart) this.#usages.set(place(uri, token.usageStart), token)
     if (token.hostLine === undefined) return
     const line = `${uri}\0${token.hostLine}`
-    const key = `${line}\0${token.key}`
-    this.#hosts.set(key, this.#hosts.has(key) ? null : token)
+    const key = `${line}\0${token.kind}\0${token.key}`
+    const previous = this.#hosts.get(key)
+    if (previous !== undefined) {
+      if (previous) this.#unsafe.add(previous)
+      this.#unsafe.add(token)
+    }
+    this.#hosts.set(key, previous === undefined ? token : null)
     if (token.generated) this.#generated.set(line, token)
     if (token.xref) this.#local.set(`${uri}\0true\0${token.key}`, token)
     if (token.fragment) this.#local.set(`${uri}\0false\0${token.key}`, token)
@@ -90,6 +108,7 @@ export class MergedAnchors {
     const tree = model.crossref
     if (!tree?.merged) return
     const file = this.file(uri)
+    this.#merged.add(file)
     for (const site of model.sites) {
       if (site.kind !== 'heading' || site.declaration || site.implicit) continue
       const usage = this.#usages.get(place(file, site.range.start))
@@ -101,15 +120,11 @@ export class MergedAnchors {
       if (!at) return
       const usage = this.#usages.get(place(this.file(at.uri), at.range.start))
       if (!usage) return
-      if (!tree.rendered(node)) {
-        this.#dropped.add(usage)
-        return
-      }
+      this.#children.add(usage)
+      if (!tree.rendered(node)) return
       const href = tree.resolvedTarget(node).href
       const authored = usage.crossref && ancestors.some(parent => parent.type === 'snippet_definition')
       const id = typeof href === 'string' && href.startsWith('#') ? href.slice(1) : authored ? usage.key : undefined
-      const local = this.#local.get(`${this.file(usage.uri)}\0${!!usage.crossref}\0${usage.key}`)
-      if (local) this.answer(usage, local)
       this.record(usage, tree, uri, source, id)
     })
   }
@@ -120,7 +135,8 @@ export class MergedAnchors {
     const at = host && tree.locate(uri, host.pos, source)
     if (!at) return this.answer(usage, null)
     const line = `${this.file(at.uri)}\0${at.range.start.line}`
-    const target = this.#hosts.get(`${line}\0${key}`) ??
+    const kind = host.kind === 'heading' ? 'heading' : 'caption'
+    const target = this.#hosts.get(`${line}\0${kind}\0${key}`) ??
       (host.kind === 'heading' ? this.#generated.get(line) : undefined)
     this.answer(usage, target ?? null)
   }
