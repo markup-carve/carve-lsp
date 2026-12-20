@@ -148,3 +148,10 @@ test('a visible hard break keeps a comment paragraph and its id', () => {
   assert.match(render(source), /^<p id="x"><br>/)
   assert.equal(fragmentTarget(source), 1)
 })
+
+test('the workspace index keeps an id a snippet decides, since an including file may define it', () => {
+  const source = '{#x}\n{% hidden %}{{ $s }}\n\nSee [go](#x).\n\n{$s}: {% hi %}\n'
+  const index = new WorkspaceIndex()
+  index.update('file:///d.crv', source, 1)
+  assert.equal(index.definitions('caption', 'x').length, 1)
+})

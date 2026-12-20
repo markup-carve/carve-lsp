@@ -104,7 +104,8 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
     // An unreferenced footnote renders nothing, so nothing in it declares an id.
     const anchored = crossref.anchored(node)
     const attrId = anchored ? (node.attrs as { id?: string } | undefined)?.id : undefined
-    if (at && attrId && declaresBlockId(node, ancestors) && rendersOwnId(crossref.resolved(node))) {
+    // Unmerged, a snippet's value is the including file's to decide: only an authored drop is certain.
+    if (at && attrId && declaresBlockId(node, ancestors) && rendersOwnId(crossref.merged ? crossref.resolved(node) : node)) {
       const authored = blockIdRange(lines, node, attrId, positionAt(at.start))
       if (authored) sites.push({ kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored })
     }
