@@ -39,7 +39,16 @@ test('the buffer open under a link is the file, not the disk snapshot under its 
   const book = { 'b.crv': 'b\n', 'middle.crv': '= Middle\n\n{{ b.crv }}\n', 'top.crv': '{{ middle.crv }}\n\nSee [Middle][].\n' }
   // The editor has removed the include in the buffer it opened through `linked.crv`.
   const indexed = { ...book, 'linked.crv': 'See [Middle][].\n' }
-  const extra = { canonical: (file: string) => file.replace('/linked.crv', '/top.crv'), isOpen: (file: string) => file.endsWith('/linked.crv') }
+  const extra = { canonical: (file: string) => file.replace('/linked.crv', '/top.crv'), buffer: (file: string) => file.endsWith('/top.crv') ? indexed['linked.crv'] : undefined }
   assert.deepEqual(references(book, { line: 0, character: 3 }, indexed, extra), [])
   assert.deepEqual(references(book, { line: 0, character: 3 }, indexed, { canonical: extra.canonical }), ['top.crv 2:4'])
+})
+
+test('a line selection that drops a listing\'s caption keeps its fragment links', () => {
+  const book = {
+    'b.crv': 'b\n',
+    'middle.crv': '{{ b.crv }}\n\n{#one}\n```js\nx\n```\n^ Listing #: L\n',
+    'top.crv': '{{ middle.crv @lines:3-6 }}\n\n[See](#one)\n',
+  }
+  assert.deepEqual(references(book, { line: 2, character: 2 }), ['top.crv 2:7'])
 })

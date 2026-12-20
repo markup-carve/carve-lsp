@@ -768,12 +768,14 @@ connection.onRequest(DefinitionRequest.type, (params) => {
 connection.onRequest(ReferencesRequest.type, (params) => {
   const document = documents.get(params.textDocument.uri)
   if (!document) return null
-  // One snapshot of the open buffers serves every file the request merges.
+  // One snapshot of the open buffers serves every file the request merges; the last buffer for a path wins, as in
+  // the include resolver.
   const gate = includeGate()
+  const buffers = new Map(gate.openDocuments.map((open) => [pathToFileURL(open.path).toString(), open.source]))
   return referencesRequest(workspaceIndex, document.uri, document.getText(), params.position, params.context, includeOptions(document), {
     includesFor: (uri) => jobIncludeOptions(uri, gate, mainCaches, false),
     canonical: canonicalUri,
-    isOpen: (uri) => documents.get(uri) !== undefined,
+    buffer: (canonical) => buffers.get(canonical),
   })
 })
 

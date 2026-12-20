@@ -98,16 +98,29 @@ function unrenderedUsages(model: ReferenceModel): Set<string> {
 }
 
 /**
- * A host by its own first line, what it is and the column it starts at: two hosts can start on one line (a quote
+ * A host by its own first line, its block type and the column it starts at: two hosts can start on one line (a quote
  * opening with a listing, a list whose item carries its own id). Where its span starts is left out, since a line
  * selection can cut its attribute line without dropping its id.
  */
 export interface DeclaredHost { line: number, kind: string, column: number | undefined }
 
-function hostKind(target: CrossrefTarget): string {
+// The host's block type: a line selection that drops a listing's caption turns its target from a caption into a block.
+function hostKind(crossref: CrossrefModel, target: CrossrefTarget): string {
   if (target.kind === 'heading') return 'heading'
-  return target.kind === 'caption' ? `caption:${target.node.kind}` : `block:${target.node.type}`
+  if (target.kind === 'block') return target.node.type ?? ''
+  let types = blockTypes.get(crossref.targets)
+  if (!types) {
+    const found = new Map<object, string>()
+    walkNodes(crossref.targets, (node) => {
+      if (node.pos && node.type && !found.has(node.pos)) found.set(node.pos, node.type)
+    })
+    types = found
+    blockTypes.set(crossref.targets, types)
+  }
+  return types.get(target.pos) ?? target.node.kind
 }
+
+const blockTypes = new WeakMap<Document, Map<object, string>>()
 
 function declaredHostAt(model: ReferenceModel, position: Position): DeclaredHost | undefined {
   const heading = model.sites.find((site) =>
@@ -120,7 +133,7 @@ function declaredHostAt(model: ReferenceModel, position: Position): DeclaredHost
   if (!caption || !crossref) return undefined
   const target = [crossref.target(caption.id, false), crossref.target(caption.id, true)]
     .find((found) => found !== null && crossref.hostPos(found.pos) === caption.host)
-  return target ? { line: caption.line, kind: hostKind(target), column: crossref.hostPos(target.pos).startColumn } : undefined
+  return target ? { line: caption.line, kind: hostKind(crossref, target), column: crossref.hostPos(target.pos).startColumn } : undefined
 }
 
 /**
@@ -137,7 +150,7 @@ export function referencesFromIncluder(includer: string, source: string, include
   const isHost = (found: CrossrefTarget): boolean => {
     const file = crossref.fileOf(found.pos)
     return file != null && canonical(file.uri) === target && ownStartLine(found.pos, file.lines) === host.line &&
-      hostKind(found) === host.kind && crossref.hostPos(found.pos).startColumn === host.column
+      hostKind(crossref, found) === host.kind && crossref.hostPos(found.pos).startColumn === host.column
   }
   // A host the merge copies several times answers under each id it gave a copy; one pass collects them all.
   const declarations = new Map<string, Declaration>()
