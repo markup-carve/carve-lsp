@@ -202,3 +202,39 @@ test('a later failed alias cannot erase a successful disk merge', () => {
   } : undefined
   assert.deepEqual(workspaceGraph(index, { canonical, includesFor }).edges.map(edge => edge.to), [target, target])
 })
+
+test('a rename cannot activate a missing section and redirect the parent', () => {
+  const { index } = workspace('{{ child.crv #Z }}\n\n# Y\n\nSee </#Y>.')
+  const source = '# Café\n\n## Y'
+  index.update(child, source, 2)
+  const other = 'file:///book/other.crv'
+  const usage = 'See </#Cafe\u0301>.'
+  index.update(other, usage, 1)
+  const id = '/book/child.crv'
+  const includesFor = (): IncludeOptions => ({
+    sourcePath: '/book/root.crv', includeRoot: '/book',
+    resolver: () => ({ ok: true, source, id, watch: id, bytes: Buffer.byteLength(source) }),
+  })
+  assert.equal(renameRequest(index, other, usage, pos, 'Z', undefined, includesFor), null)
+})
+
+test('one materialized listing counts as one explicit ID', () => {
+  const source = '{#x}\n{{ example.ts @code:js }}\n^ Listing #: L\n\nSee </#x>.'
+  const { index, includesFor } = workspace(source)
+  assert.equal(renameRequest(index, root, source, { line: 0, character: 2 }, 'Z', includesFor(root))?.changes?.[root]?.length, 2)
+})
+
+test('a new explicit ID cannot collide with another workspace declaration', () => {
+  const { index } = workspace('# Café')
+  index.update('file:///book/other.crv', '{#Z}\n# Other', 1)
+  const usage = 'See </#Cafe\u0301>.'
+  index.update(child, usage, 2)
+  assert.equal(renameRequest(index, child, usage, pos, 'Z'), null)
+})
+
+test('graph keeps code dependencies without reading the listed files', () => {
+  const { index, reads, graph } = workspace('{{ example.ts @code }}')
+  index.remove(child)
+  assert.equal(graph().edges[0]?.key, 'example.ts')
+  assert.equal(reads.length, 0)
+})

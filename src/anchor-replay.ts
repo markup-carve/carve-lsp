@@ -100,9 +100,14 @@ function implicitReference(tree: CrossrefModel): (node: AstNode) => boolean {
 
 function explicitIds(tree: CrossrefModel): Map<string, number> {
   const counts = new Map<string, number>()
+  const seen = new Set<object>()
   for (const node of crossrefScopeNodes(tree.targets)) {
     const id = (node.attrs as { id?: string } | undefined)?.id
-    if (id && tree.rendered(node)) counts.set(id, (counts.get(id) ?? 0) + 1)
+    if (!id || !node.pos || !tree.rendered(node)) continue
+    const host = tree.hostPos(node.pos as SourcePosition)
+    if (seen.has(host)) continue
+    seen.add(host)
+    counts.set(id, (counts.get(id) ?? 0) + 1)
   }
   return counts
 }

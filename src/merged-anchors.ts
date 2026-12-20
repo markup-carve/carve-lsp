@@ -13,6 +13,8 @@ import type { IncludeOptions } from './includes.js'
 import { referenceModel } from './reference-sites.js'
 import type { IndexedToken, WorkspaceIndex } from './workspace-index.js'
 
+type MergeVisitor = (uri: string, source: string, model: ReturnType<typeof referenceModel> | null, options: IncludeOptions) => void
+
 function normalized(source: string): string {
   return source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
 }
@@ -108,11 +110,11 @@ export class MergedAnchors {
     return file
   }
 
-  collect(visit: (uri: string, source: string, model: ReturnType<typeof referenceModel>, options: IncludeOptions) => void): void {
+  collect(visit: MergeVisitor): void {
     this.build(visit)
   }
 
-  private build(visit?: (uri: string, source: string, model: ReturnType<typeof referenceModel>, options: IncludeOptions) => void): void {
+  private build(visit?: MergeVisitor): void {
     this.#built = true
     this.#active = new ActiveFiles(this.index, uri => this.file(uri), this.openUris, this.buffer)
     const { chosen, aliases } = this.#active
@@ -134,7 +136,10 @@ export class MergedAnchors {
       const listings = includes.every(item => item.code) && !this.index.tokens(uri).some(t => t.usageStart || t.hostLine !== undefined)
       for (const root of roots) {
         if (!root.includes?.resolver) continue
-        if (listings && !visit && !this.editsListing(root.uri, source, root.includes)) continue
+        if (listings && !this.editsListing(root.uri, source, root.includes)) {
+          visit?.(root.uri, source, null, root.includes)
+          continue
+        }
         this.read(root.uri, source, root.includes, visit)
       }
     }
@@ -182,12 +187,15 @@ export class MergedAnchors {
   }
 
   private read(uri: string, source: string, options: IncludeOptions,
-    visit?: (uri: string, source: string, model: ReturnType<typeof referenceModel>, options: IncludeOptions) => void): void {
+    visit?: MergeVisitor): void {
     const paths = options.paths ?? portableIncludePaths
+    const opened = new Set<string>()
     const check: NonNullable<IncludeOptions['resolver']> = (path, context) => {
       const result = options.resolver!(path, context)
       if (result.ok && result.watch) {
-        const child = this.file(paths.toUri(result.watch))
+        const address = paths.toUri(result.watch)
+        opened.add(address)
+        const child = this.file(address)
         const indexed = this.#active!.chosen.get(child)
         if (indexed && normalized(indexed.source) !== normalized(result.source)) this.#stale.add(child)
       }
@@ -200,7 +208,7 @@ export class MergedAnchors {
     if (!tree?.merged) return
     const file = this.file(uri)
     this.#reads.set(file, new Set([file, ...tree.mergedUris().map(child => this.file(child))]))
-    if (reads) this.#replays.push(new AnchorReplay(file, source, options, reads, tree.mergedUris(), uri => this.file(uri)))
+    if (reads) this.#replays.push(new AnchorReplay(file, source, options, reads, [...opened], uri => this.file(uri)))
     for (const site of model.sites) {
       if (site.kind !== 'heading' || site.declaration || site.implicit) continue
       const usage = this.#usages.get(place(file, site.range.start))
