@@ -110,25 +110,90 @@ test('a crossref and a fragment link to a heading in another file highlight toge
   assert.equal(documentHighlights(B, b, { line: 0, character: 24 }).length, 2)
 })
 
+test('a rendered numbered host wins an NFC form over a heading kept only as a fallback', () => {
+  const source = '{id="Café"}\n| t |\n^ Table #: T\n\n[^n]: {id="Cafe\u0301"}\n    # Hidden\n\n{{ child.crv }}\n\nSee </#Café>.\n'
+  const index = indexOf({ [A]: source })
+  assert.equal(definitionRequest(index, A, source, { line: 9, character: 8 })?.range.start.line, 1)
+})
+
+test('the crossref fallback prefers a rendered numbered host over a numbered include in an unreferenced note (#777)', () => {
+  const other = '[^n]: {#x}\n    {{ example.js @code:js }}\n    ^ Listing #: L\n\n{#x}\n| t |\n^ Table #: T\n\n{{ child.crv }}\n'
+  const usage = 'See </#x>.\n'
+  const index = indexOf({ [A]: other, [B]: usage })
+  assert.equal(definitionRequest(index, B, usage, { line: 0, character: 7 })?.range.start.line, 4)
+})
+
+test('a numbered include in the body still wins over a numbered host in an unreferenced note (#777)', () => {
+  const other = '{#x}\n{{ example.js @code:js }}\n^ Listing #: L\n\n[^n]: {#x}\n    | t |\n    ^ Table #: T\n'
+  const usage = 'See </#x>.\n'
+  const index = indexOf({ [A]: other, [B]: usage })
+  assert.equal(definitionRequest(index, B, usage, { line: 0, character: 7 })?.range.start.line, 0)
+})
+
+test('of two fallback notes, the numbered host first in scope order wins over a later numbered include (#777)', () => {
+  const other = 'Text.\n\n[^a]: {#x}\n    | t |\n    ^ Table #: T\n\n[^b]: {#x}\n    {{ example.js @code:js }}\n    ^ Listing #: L\n\n{{ child.crv }}\n'
+  const usage = 'See </#x>.\n'
+  const index = indexOf({ [A]: other, [B]: usage })
+  assert.equal(definitionRequest(index, B, usage, { line: 0, character: 7 })?.range.start.line, 2)
+})
+
+test('the numbered host that wins an id over a claiming include is the one a crossref completes (#777)', () => {
+  const other = 'Text.\n\n[^a]: {#x}\n    | t |\n    ^ Table #: T\n\n[^b]: {#x}\n    {{ example.js @code:js }}\n    ^ Listing #: L\n\n{{ child.crv }}\n'
+  const index = indexOf({ [A]: other })
+  const xrefs = index.tokens(A).filter((token) => token.xref).map((token) => token.range.start.line)
+  assert.deepEqual(xrefs, [2])
+  const labels = completionAt('See </#', { line: 0, character: 7 }, { workspaceTokens: index.tokens() }).map((item) => item.label)
+  assert.ok(labels.includes('x'), labels.join(' '))
+})
+
+test('a body code include written after a referenced note keeps the id over the table in the note (#777)', () => {
+  const other = 'Text[^a].\n\n[^a]: {#x}\n    | t |\n    ^ Table #: T\n\n{#x}\n{{ example.js @code:js }}\n^ Listing #: L\n'
+  const usage = 'See </#x>.\n'
+  const index = indexOf({ [A]: other, [B]: usage })
+  assert.equal(definitionRequest(index, B, usage, { line: 0, character: 7 })?.range.start.line, 6)
+})
+
+test('numbered hosts of NFC-equivalent ids compete in scope order (#777)', () => {
+  const other = 'Text[^a].\n\n[^a]: {id="Cafe\u0301"}\n    | t |\n    ^ Table #: T\n\n{id="Café"}\n{{ example.js @code:js }}\n^ Listing #: L\n'
+  const usage = 'See </#Café>.\n'
+  const index = indexOf({ [A]: other, [B]: usage })
+  assert.equal(definitionRequest(index, B, usage, { line: 0, character: 8 })?.range.start.line, 6)
+})
+
+test('a workspace graph crossref edge goes where go to definition goes (#779)', () => {
+  const b = '# Intro\n\nSee </#Intro>.\n'
+  const index = indexOf({ [A]: '# Intro\n', [B]: b })
+  assert.equal(definitionRequest(index, B, b, { line: 2, character: 8 })?.uri, B)
+  const edges = workspaceGraph(index).edges.filter((edge) => edge.kind === 'reference')
+  assert.deepEqual(edges.map(({ from, to }) => `${from} -> ${to}`), [`${B} -> ${B}`])
+})
+
+test('a crossref and a fragment link to a heading in another file highlight together', () => {
+  const b = 'See </#Intro> or [go](#Intro).\n'
+  assert.equal(documentHighlights(B, b, { line: 0, character: 8 }).length, 2)
+  assert.equal(documentHighlights(B, b, { line: 0, character: 24 }).length, 2)
+})
+
 test('the workspace graph stays linear in distinct crossref targets (#779)', () => {
   const filler = 'Lorem ipsum dolor sit amet, consectetur adipiscing elit. '.repeat(8)
   const timed = (count: number): number => {
     let source = ''
     for (let i = 0; i < count; i++) source += `# Heading ${i}\n\n${filler}See </#Heading-${i}>.\n\n`
-    const index = indexOf({ [A]: source })
-    workspaceGraph(index)
+    workspaceGraph(indexOf({ [A]: source }))
     let best = Infinity
-    for (let run = 0; run < 3; run++) {
+    // A fresh index per sample: a reused one answers from its lookup cache and never locates a target.
+    for (let run = 0; run < 5; run++) {
+      const index = indexOf({ [A]: source })
       const started = performance.now()
       workspaceGraph(index)
       best = Math.min(best, performance.now() - started)
     }
     return best
   }
-  const small = timed(300)
-  const large = timed(1200)
-  // Four times the targets: linear work grows about 4x, a source split per target about 16x.
-  assert.ok(large < small * 8, `300 targets ${small.toFixed(0)} ms, 1200 targets ${large.toFixed(0)} ms`)
+  const small = timed(250)
+  const large = timed(2000)
+  // Eight times the targets: linear work grows about 8x, a source split per target about 64x.
+  assert.ok(large < small * 16, `250 targets ${small.toFixed(0)} ms, 2000 targets ${large.toFixed(0)} ms`)
 })
 
 test('a rendered numbered host wins its id over a heading in an unreferenced note, as the engine links', () => {
@@ -247,7 +312,7 @@ test('a graph parses an unchanged document without a merge once, not on every re
   // An edited source is read again; a merge reads other files, so it is never reused.
   usageLookups(lookupCache(index, known), { uri: A, source: `${source}\nAgain </#Intro>.\n` }, undefined, compute)
   const resolver: IncludeResolver = (includePath) => ({ ok: false, id: includePath, denial: 'not-found' })
-  const merged = { uri: A, source }
+  const merged = { uri: A, source: `{{ child.crv }}\n\n${source}` }
   usageLookups(lookupCache(index, known), merged, { resolver, sourcePath: '/ws/a.crv', includeRoot: '/ws' }, compute)
   usageLookups(lookupCache(index, known), merged, { resolver, sourcePath: '/ws/a.crv', includeRoot: '/ws' }, compute)
   assert.deepEqual(parsed, [A, A, A, A])
@@ -255,4 +320,21 @@ test('a graph parses an unchanged document without a merge once, not on every re
   // A document the index dropped leaves the cache.
   const cache = lookupCache(index, new Set())
   assert.equal(cache.size, 0)
+})
+
+test('a graph reuses lookups of a document whose braces are no include, with includes configured', () => {
+  const parsed: string[] = []
+  const compute: typeof usageDefinitions = (uri, source, includes) => { parsed.push(uri); return usageDefinitions(uri, source, includes) }
+  const resolver: IncludeResolver = (includePath) => ({ ok: false, id: includePath, denial: 'not-found' })
+  const includes = { resolver, sourcePath: '/ws/a.crv', includeRoot: '/ws' }
+  const index = indexOf({ [A]: '', [B]: '' })
+  const known = new Set([A, B])
+  // A snippet use and literal braces in code hold `{{` but no include node, so no merge reads another file.
+  const snippet = { uri: A, source: '{$m}: See </#Intro>.\n\n{{ $m }}\n\n# Intro\n' }
+  const code = { uri: B, source: '# Intro\n\nUse `{{ x }}` and </#Intro>.\n' }
+  for (let round = 0; round < 2; round++) {
+    usageLookups(lookupCache(index, known), snippet, includes, compute)
+    usageLookups(lookupCache(index, known), code, includes, compute)
+  }
+  assert.deepEqual(parsed, [A, B])
 })

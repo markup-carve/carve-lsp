@@ -133,7 +133,7 @@ function includesOf(document: { uri: string, source: string }, options: GraphOpt
 }
 
 type UsageCompute = typeof usageDefinitions
-type LookupCache = Map<string, { source: string, lookups: Map<string, DefinitionLookup> }>
+type LookupCache = Map<string, { source: string, includes: boolean, lookups: Map<string, DefinitionLookup> }>
 
 // Per index, each document's standalone lookups with the source they were read from.
 const standalone = new WeakMap<WorkspaceIndex, LookupCache>()
@@ -147,8 +147,9 @@ export function lookupCache(index: WorkspaceIndex, known: ReadonlySet<string>): 
 }
 
 /**
- * A document's heading usage lookups by position. Without a resolver they depend on its source alone, so an unchanged
- * document is not parsed again on the next request; a merge reads other files and is always recomputed.
+ * A document's heading usage lookups by position. Unless its parse holds an include a resolver merges, they depend on
+ * its source alone, so an unchanged document is not parsed again on the next request; a merge reads other files and
+ * is always recomputed.
  */
 export function usageLookups(
   cache: LookupCache,
@@ -156,11 +157,12 @@ export function usageLookups(
   includes: IncludeOptions | undefined,
   compute: UsageCompute = usageDefinitions,
 ): Map<string, DefinitionLookup> {
-  if (includes?.resolver) return lookupsByPosition(compute(document.uri, document.source, includes))
+  const merges = (entry: { includes: boolean }): boolean => entry.includes && includes?.resolver !== undefined
   const cached = cache.get(document.uri)
-  if (cached?.source === document.source) return cached.lookups
-  const lookups = lookupsByPosition(compute(document.uri, document.source, undefined))
-  cache.set(document.uri, { source: document.source, lookups })
+  if (cached?.source === document.source && !merges(cached)) return cached.lookups
+  const result = compute(document.uri, document.source, includes)
+  const lookups = lookupsByPosition(result.usages)
+  if (!merges(result)) cache.set(document.uri, { source: document.source, includes: result.includes, lookups })
   return lookups
 }
 

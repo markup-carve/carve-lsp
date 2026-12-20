@@ -8,6 +8,7 @@ import { resolveIncludes, v2IncludeConfig, type IncludeOptions } from './include
 import { portableIncludePaths } from './include-paths.js'
 import { walkNodes } from './ast-walk.js'
 import { crossrefScopeNodes } from './crossref-scope.js'
+import { holdsInclude } from './crossref-model.js'
 import { citationInUsage, collapsedReferenceAt, crossrefUsageAt, inVerbatim, referenceModel, siteAt, type ReferenceModel, type ReferenceSite } from './reference-sites.js'
 
 /**
@@ -81,15 +82,21 @@ export interface DefinitionLookup {
   usage?: { key: string, xref: boolean }
 }
 
+/** A document's heading usage lookups, and whether its parse holds an include a resolver would merge. */
+export interface UsageDefinitions {
+  includes: boolean
+  usages: Array<{ position: Position, lookup: DefinitionLookup }>
+}
+
 /**
  * The heading usages of a document, each with its lookup, from one model: the merged one when `includes` has a
  * resolver, as go to definition reads a crossref.
  */
-export function usageDefinitions(uri: string, source: string, includes?: IncludeOptions): Array<{ position: Position, lookup: DefinitionLookup }> {
+export function usageDefinitions(uri: string, source: string, includes?: IncludeOptions): UsageDefinitions {
   const model = referenceModel(source, includes?.resolver ? includes : undefined)
   // Many usages share a target: each distinct one is located once.
   const located = new Map<string, Location | null>()
-  return model.sites.filter((site) => site.kind === 'heading' && !site.declaration && !site.implicit && site.keyRange)
+  const usages = model.sites.filter((site) => site.kind === 'heading' && !site.declaration && !site.implicit && site.keyRange)
     .map((site) => {
       const xref = site.node?.type === 'xref'
       // A usage the render drops (an unreferenced footnote, a shadowed snippet body) reaches nothing anywhere.
@@ -105,6 +112,7 @@ export function usageDefinitions(uri: string, source: string, includes?: Include
       const lookup: DefinitionLookup = { location, final: model.crossref?.merged ?? false, usage: { key: site.key, xref } }
       return { position: site.keyRange!.start, lookup }
     })
+  return { includes: model.doc !== null && holdsInclude(model.doc), usages }
 }
 
 /**

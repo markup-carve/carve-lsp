@@ -465,7 +465,8 @@ function placementDirective(doc: Document): AstNode | undefined {
 
 const holdsIncludeByDoc = new WeakMap<Document, boolean>()
 
-function holdsInclude(doc: Document): boolean {
+/** Whether a parse holds an include node, the only thing a merge expands from another file. */
+export function holdsInclude(doc: Document): boolean {
   let found = holdsIncludeByDoc.get(doc)
   if (found === undefined) {
     found = false
