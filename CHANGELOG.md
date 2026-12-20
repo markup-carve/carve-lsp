@@ -16,7 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - With includes merged, definition, references, hover and collapsed references all resolve through the merged document, as the render does, instead of jumping to a standalone heading the render never produces (#731, #733).
 - The server's own `table-column-arity` check (a positional `aligns`, `valigns` or `widths` list with more entries than the table has columns) no longer raises an Error on every document. With carve-js 0.2.3 the eight style rules are opt-in, and this check now runs only when `severities` turns `table-column-arity` on. It also follows lint control comments (#717).
 - Fix All passes the lint settings to the engine, so it rewrites a style rule such as `plus-attach` only when the settings turn that rule on, and it respects enabled extensions (#717).
-- Fragment links `[text](#id)` go to the first element the render gives that id, for every block kind, and skip ids the render drops (#744, #748).
+- Fragment links `[text](#id)` go to the first element the render gives that id and skip ids the render drops (#744, #748). Raw blocks are not targets yet.
 - Hover and crossref completion show the caption label the render links with, including snippets the render leaves unexpanded in captions and captions numbered through includes (#743, #751).
 
 ### Improvements
