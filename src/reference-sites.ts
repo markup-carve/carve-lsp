@@ -275,12 +275,12 @@ export function crossrefUsageAt(model: ReferenceModel, position: Position): Refe
   return usage
 }
 
-// Whether the index lies in an inline extension (a citation) inside the link text, which navigates on its own.
+// Whether the index lies in a citation (`:cite[...]`) inside the link text, which navigates on its own.
 function inExtension(model: ReferenceModel, node: AstNode, index: number): boolean {
   let inside = false
   walkNodes(node, (child) => {
     const pos = child.pos
-    if (inside || child.type !== 'inline_extension' || pos?.startOffset === undefined || pos.endOffset === undefined) return
+    if (inside || child.type !== 'inline_extension' || child.name !== 'cite' || pos?.startOffset === undefined || pos.endOffset === undefined) return
     inside = index >= astOffsetToIndex(model.text, pos.startOffset) && index < astOffsetToIndex(model.text, pos.endOffset)
   })
   return inside

@@ -142,3 +142,9 @@ test('text right after an implicit reference and a citation inside its text are 
   assert.equal(definitionAt(URI, cited, { line: 2, character: 12 })?.range.start.line ?? null, definitionAt(URI, 'See :cite[doe].\n', { line: 0, character: 11 })?.range.start.line ?? null)
   assert.equal(definitionAt(URI, cited, { line: 2, character: 17 })?.range.start.line, 0)
 })
+
+test('another inline extension inside the text keeps the reference (#736)', async () => {
+  const { definitionAt } = await import('./definition.js')
+  const source = '# A\n\nSee [:spoiler[hello]][A].\n'
+  assert.equal(definitionAt(URI, source, { line: 2, character: 15 })?.range.start.line, 0)
+})
