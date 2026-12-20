@@ -61,3 +61,26 @@ test('a code include selects the directive without attributes or caption (#796)'
   const index = graphIndex('{#listing}\n{{ a.js @code:js }}\n^ Example\n')
   assert.deepEqual(workspaceGraph(index).edges.map(edge => edge.range), [span(1, 0, 19)])
 })
+
+test('a linked image keeps separate destinations and source ranges (#796)', () => {
+  const index = graphIndex('[![plot](plot.svg)](a.crv)')
+  assert.deepEqual(workspaceGraph(index).edges.map(({ key, range }) => [key, range]), [
+    ['plot.svg', span(0, 1, 18)],
+    ['a.crv', span(0, 0, 26)],
+  ])
+})
+
+test('a section selector stays inside the include range after attributes (#796)', () => {
+  const directive = '{{ a.js#section @code:js }}'
+  const index = graphIndex('> {#listing title="{{ a.js }}"}\n> ' + directive + '\n> ^ Example')
+  assert.deepEqual(workspaceGraph(index).edges.map(edge => edge.range), [span(1, 2, 2 + directive.length)])
+})
+
+test('editing one buffer refreshes its edges without changing another source (#796)', () => {
+  const index = graphIndex('[one](a.crv)')
+  const first = workspaceGraph(index).edges[0]!
+  index.update(to, '= Edited', 2)
+  assert.deepEqual(workspaceGraph(index).edges, [first])
+  index.update(from, '😀 [two](b.crv)', 2)
+  assert.deepEqual(workspaceGraph(index).edges.map(({ key, range }) => [key, range]), [['b.crv', span(0, 3, 15)]])
+})

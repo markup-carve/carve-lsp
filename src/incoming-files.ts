@@ -24,14 +24,13 @@ export function directives(index: WorkspaceIndex, source: string): Directive[] {
 /** Keep paths and source ranges, never syntax trees, for the current inventory. */
 function inventory(index: WorkspaceIndex, source: string): Inventory {
   let cache = inventories.get(index)
-  if (cache?.generation !== index.generation) {
-    const sources = cache?.sources ?? new Map<string, Directive[]>()
-    if (sources.size) {
-      const current = new Set(index.sources().map(doc => doc.source))
-      for (const text of sources.keys()) if (!current.has(text)) sources.delete(text)
-    }
-    cache = { generation: index.generation, sources }
+  if (!cache) {
+    cache = { generation: index.generation, sources: new Map() }
     inventories.set(index, cache)
+  } else if (cache.generation !== index.generation) {
+    const current = new Set(index.sources().map(doc => doc.source))
+    for (const previous of cache.sources.keys()) if (!current.has(previous)) cache.sources.delete(previous)
+    cache.generation = index.generation
   }
   const known = cache.sources.get(source)
   if (known) return known
@@ -49,7 +48,7 @@ function collectDependencies(source: string, result: Inventory): void {
   const rangeAt = (start: number, end: number): Range => ({
     start: document.positionAt(start + bom), end: document.positionAt(end + bom),
   })
-  let root
+  let root: ReturnType<typeof parse>
   try { root = parse(normalized) } catch { return }
   const proseStarts = new Set<number>()
   walkNodes(root, node => {
@@ -60,16 +59,20 @@ function collectDependencies(source: string, result: Inventory): void {
     if (node.type === 'include' && typeof node.path === 'string') {
       const options = node.options as { code?: boolean } | undefined
       // A block position can also cover preceding attributes and a following caption.
-      const directive = findDirectives(normalized.slice(start, end)).find(item => item.path === node.path)
-      const range = directive ? rangeAt(start + directive.start, start + directive.end) : rangeAt(start, end)
+      const block = normalized.slice(start, end)
+      const directive = /^[^{\n]*(\{\{.*\}\})/m.exec(block)
+      const after = directive ? start + directive.index + directive[0].length : end
+      const range = rangeAt(directive ? after - directive[1]!.length : start, after)
       result.includes.push({ path: node.path, range, code: !!options?.code,
         partial: !!node.section || !!options && ('lines' in options || 'region' in options) })
     } else if (node.type === 'image' || node.type === 'link') {
-      // Keep the authored key, including fragments and escapes, independently of the resolved URL.
-      const target = /^!?\[[^\]]*\]\(([^\s)]+)/.exec(normalized.slice(start, end))?.[1]
-      if (target) {
+      // A linked image has two destinations. Each node owns its own target.
+      const target = node.type === 'image' ? node.src : node.href
+      if (node.key === undefined && typeof target === 'string' && target) {
         const group = node.type === 'image' ? result.assets : result.links
-        group.push({ path: target, range: rangeAt(start, end) })
+        // Preserve the graph's authored spelling for simple labels, even if the parser unescapes it.
+        const raw = /^!?\[[^\[\]]*\]\(([^\s)]+)/.exec(normalized.slice(start, end))?.[1]
+        group.push({ path: raw ?? target, range: rangeAt(start, end) })
       }
     } else if (node.type === 'paragraph') {
       // Quotes can split a directive across several inline nodes. Scan the paragraph once,
