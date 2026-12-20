@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { crossrefDeclaration, type IndexedToken, type WorkspaceIndex } from './workspace-index.js'
+import { crossrefDeclaration, crossrefTarget, type IndexedToken, type WorkspaceIndex } from './workspace-index.js'
 
 export type WorkspaceEdgeKind = 'reference' | 'citation' | 'asset' | 'document-link' | 'include'
 
@@ -32,9 +32,12 @@ export function workspaceGraph(index: WorkspaceIndex): WorkspaceGraphSnapshot {
 
   for (const document of documents) {
     for (const token of document.tokens.filter((item) => !item.declaration)) {
-      // The declaration go to definition picks: a crossref reaches only a heading or a numbered host.
+      // The declaration go to definition picks: a crossref reaches only a heading or a numbered host, its own
+      // document's first, as its own resolution answers before the workspace.
       const candidates = index.definitions(token.kind, token.key, document.uri)
-      const definition = token.crossref ? crossrefDeclaration(candidates) : candidates[0]
+      const definition = token.crossref
+        ? candidates.find((found) => found.uri === document.uri && crossrefTarget(found)) ?? crossrefDeclaration(candidates)
+        : candidates[0]
       edges.push({
         kind: token.kind === 'citation' ? 'citation' : 'reference',
         from: document.uri,

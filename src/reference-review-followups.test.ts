@@ -46,6 +46,13 @@ test('the workspace graph links a crossref to the host go to definition picks', 
   const edge = workspaceGraph(index).edges.find((found) => found.from === uri && found.key === 'A')
   assert.equal(edge?.to, 'file:///shown.crv')
   assert.deepEqual(definitionRequest(index, uri, 'See </#A>.\n', { line: 0, character: 7 })?.uri, 'file:///shown.crv')
+  // The crossref's own document resolves first, a fallback heading there included.
+  const own = 'See </#x>.\n\n[^n]: {#x}\n    # N\n\n{{ child.crv }}\n'
+  index.update('file:///own.crv', own, 1)
+  index.update('file:///x.crv', '# x\n', 1)
+  const ownEdge = workspaceGraph(index).edges.find((found) => found.from === 'file:///own.crv' && found.key === 'x')
+  assert.equal(ownEdge?.to, 'file:///own.crv')
+  assert.equal(definitionRequest(index, 'file:///own.crv', own, { line: 0, character: 7 })?.uri, 'file:///own.crv')
 })
 
 test('a citation inside an unrendered fragment link keeps its own definition', () => {
