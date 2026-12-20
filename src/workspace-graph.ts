@@ -1,3 +1,4 @@
+import { MergedAnchors } from './merged-anchors.js'
 import { ActiveFiles } from './active-files.js'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -50,6 +51,13 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
   const canonical = options.canonical
   const active = canonical && (options.openUris || index.sources().some(doc => doc.disk))
     ? () => files ??= new ActiveFiles(index, canonical, options.openUris) : undefined
+  const configs = new Map<string, IncludeOptions | undefined>()
+  const includesFor = (uri: string) => {
+    if (!configs.has(uri)) configs.set(uri, options.includesFor?.(uri))
+    return configs.get(uri)
+  }
+  const merged = options.includesFor && documents.some(doc => doc.source.includes('{{'))
+    ? new MergedAnchors(index, includesFor, canonical, false, options.openUris) : undefined
   const cache = lookupCache(index, known)
   const edges: WorkspaceGraphEdge[] = []
 
@@ -58,11 +66,11 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
     // A crossref or fragment link resolves in its own document first, as go to definition does.
     const hasBraces = document.source.includes('{{')
     const lookups = usages.some((token) => token.kind === 'heading' || (token.kind === 'linkref' && hasBraces))
-      ? usageLookups(cache, document, includesOf(document, options))
+      ? usageLookups(cache, document, hasBraces ? includesFor(document.uri) : undefined)
       : new Map<string, DefinitionLookup>()
     for (const token of usages) {
       const local = lookups.get(positionKey(token.range.start)) ?? { location: null, final: false }
-      const definition = workspaceDefinition(index, document.uri, local, () => token, active)
+      const definition = workspaceDefinition(index, document.uri, local, () => token, active, merged)
       edges.push({
         kind: token.kind === 'citation' ? 'citation' : 'reference',
         from: document.uri,
@@ -149,11 +157,6 @@ function sameFile(uri: string, canonical?: (uri: string) => string): (target: st
     real ??= canonical(uri)
     return canonical(target) === real
   }
-}
-
-// Include options may touch the disk, so only a document that can hold an include asks for them.
-function includesOf(document: { uri: string, source: string }, options: GraphOptions): IncludeOptions | undefined {
-  return document.source.includes('{{') ? options.includesFor?.(document.uri) : undefined
 }
 
 type UsageCompute = typeof usageDefinitions

@@ -1,5 +1,6 @@
 import type { TextEdit } from 'vscode-languageserver-types'
 import { AnchorIdentity } from './anchor-identity.js'
+import { referenceModel } from './reference-sites.js'
 import { edited } from './anchor-replay.js'
 import type { MergedAnchors } from './merged-anchors.js'
 import { scanDocument, type IndexedToken, type WorkspaceIndex } from './workspace-index.js'
@@ -20,16 +21,25 @@ export class AnchorEdits {
     for (const [file, changes] of edits) {
       if (!this.pair(file, changes, declaration, newName)) return false
     }
-    const next = new AnchorIdentity(tokens.map(token => this.#after.get(token) ?? token), newName)
-    const old = new AnchorIdentity(tokens, newName)
+    const updated = tokens.map(token => this.#after.get(token) ?? token)
+    const forms = new Set([newName.normalize(), ...matches.map(token => token.key.normalize())])
+    const groups = new Map([...forms].map(key => [key, {
+      before: new AnchorIdentity(tokens, key), after: new AnchorIdentity(updated, key),
+    }]))
+    const next = groups.get(newName.normalize())!.after
     const renamed = new Set(matches)
     for (const usage of tokens) {
       if (usage.declaration || usage.locallyHidden) continue
       const changed = renamed.has(usage)
-      if (!changed && !old.related(usage)) continue
-      const before = changed ? declaration : old.resolve(usage)
-      const after = next.resolve(changed ? { ...usage, key: newName } : usage)
-      if (changed && this.merged.target(usage) !== undefined) {
+      const group = groups.get(usage.key.normalize())
+      if (!group) continue
+      const before = changed ? declaration : group.before.resolve(usage)
+      const after = changed ? next.resolve({ ...usage, key: newName }) : group.after.resolve(usage)
+      if (this.merged.target(usage) !== undefined) {
+        if (!changed) {
+          if (before && typeof before !== 'string' && before.uri === usage.uri && (this.#after.get(before) ?? before) !== after) return false
+          continue
+        }
         // An include may omit the child's local declaration. Never introduce a conflicting local winner.
         if (typeof after !== 'string' && after.uri === usage.uri &&
           (!declaration || after !== this.#after.get(declaration))) return false
@@ -44,7 +54,9 @@ export class AnchorEdits {
     const source = this.index.source(uri)
     if (source === undefined) return false
     const before = this.index.tokens(uri).filter(token => anchor(token) && token.declaration)
-    const after = scanDocument(uri, edited(source, changes)).filter(token => anchor(token) && token.declaration)
+    const text = edited(source, changes)
+    if (source.includes('][') && labelBindings(source) !== labelBindings(text)) return false
+    const after = scanDocument(uri, text).filter(token => anchor(token) && token.declaration)
     if (before.length !== after.length) return false
     return before.every((host, i) => {
       const updated = after[i]!
@@ -52,4 +64,10 @@ export class AnchorEdits {
       return host.kind === updated.kind && (host === declaration ? newName : host.key) === updated.key
     })
   }
+}
+
+function labelBindings(source: string): string {
+  const model = referenceModel(source)
+  return JSON.stringify(model.sites.filter(site => site.kind === 'linkref' && !site.declaration)
+    .map(site => site.node && model.crossref?.resolvedTarget(site.node).href))
 }

@@ -68,7 +68,7 @@ export function definitionLookup(
     // The column right after the link is the text that follows it.
     const end = crossref.range.end
     const inside = position.line < end.line || position.character < end.character
-    const usage = !crossref.implicit && inside ? { usage: { key: crossref.key, xref: crossref.node?.type === 'xref' } } : {}
+    const usage = !crossref.implicit && inside ? { usage: { start: crossref.range.start, key: crossref.key, xref: crossref.node?.type === 'xref' } } : {}
     return { location, final: model.crossref?.merged ?? false, ...usage }
   }
 
@@ -79,7 +79,7 @@ export function definitionLookup(
 export interface DefinitionLookup {
   location: Location | null
   final: boolean
-  usage?: { key: string, xref: boolean }
+  usage?: { key: string, xref: boolean, start?: Position }
 }
 
 /** A document's heading usage lookups, and whether its parse holds an include a resolver would merge. */

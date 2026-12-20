@@ -468,3 +468,36 @@ test('unresolved collapsed labels keep legacy citation references at both cursor
     assert.equal(found?.length, 2)
   }
 })
+
+test('navigation from a child uses the same parent table as rename', () => {
+  const contents = 'See </#X>.'
+  const { index, includes } = book('{#X}\n| t |\n^ Table #: T', contents)
+  index.update('file:///other.crv', '# X', 1)
+  const includesFor = (uri: string) => uri === root ? includes : undefined
+  assert.equal(definitionRequest(index, child, contents, { line: 0, character: 7 }, undefined, undefined, undefined, includesFor)?.uri, root)
+  assert.equal(workspaceGraph(index, { includesFor }).edges.find(edge => edge.kind === 'reference')?.to, root)
+})
+
+test('an anchor edit cannot unbind an enclosing external reference', () => {
+  const { index, includes } = book('', '# Intro')
+  const source = '# Intro\n\n{{ child.crv }}\n\n[go </#Intro-2>][]\n\n[go </#Intro-2>]: /url'
+  index.update(root, source, 2)
+  assert.equal(renameRequest(index, root, source, { line: 4, character: 7 }, 'Z', includes), null)
+})
+
+test('renaming cannot promote an old NFC duplicate over an existing target', () => {
+  const index = new WorkspaceIndex()
+  const source = '{id="Café"}\n# A\n\n{id="Cafe\u0301"}\n# B'
+  index.update(root, source, 1)
+  index.update(child, '{id="Cafe\u0301"}\n# Other', 1)
+  index.update('file:///other.crv', 'See </#Cafe\u0301>.', 1)
+  assert.equal(renameRequest(index, root, source, { line: 0, character: 5 }, 'Z'), null)
+})
+
+test('an NFC equivalent local heading cannot capture an edited crossref', () => {
+  const index = new WorkspaceIndex()
+  const source = '{id="K"}\n# Local\n\nSee </#Cafe\u0301>.'
+  index.update(root, source, 1)
+  index.update(child, '# Café', 1)
+  assert.equal(renameRequest(index, root, source, { line: 3, character: 7 }, 'K'), null)
+})

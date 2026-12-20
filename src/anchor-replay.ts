@@ -42,6 +42,7 @@ function bindings(tree: CrossrefModel, uri: string, source: string, inserted: Re
     if (node.type === 'code_block' && file && typeof node.value === 'string') return kind + '\0' + node.value
     if (node.type !== 'xref' && node.type !== 'link' && node.type !== 'image') return kind
     const href = tree.resolvedTarget(node).href
+    if (typeof href === 'string' && !href.startsWith('#')) return kind + '\0href\0' + href
     const id = typeof href === 'string' && href.startsWith('#') ? href.slice(1)
       : node.type === 'xref' && node.namespace === 'heading' && typeof node.key === 'string' ? node.key : undefined
     const host = id && tree.target(id, node.type === 'xref', node.namespace === 'link')

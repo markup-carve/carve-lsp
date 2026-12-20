@@ -1,3 +1,4 @@
+import { MergedAnchors } from './merged-anchors.js'
 import { ActiveFiles } from './active-files.js'
 import { type Location, type Position } from 'vscode-languageserver-types'
 import { definitionLookup, type DefinitionLookup } from './definition.js'
@@ -15,21 +16,31 @@ export function definitionRequest(
   source: string,
   position: Position,
   includes?: IncludeOptions, canonical?: (uri: string) => string, openUris?: readonly string[],
+  includesFor?: (uri: string) => IncludeOptions | undefined,
 ): Location | null {
-  return workspaceDefinition(index, uri, definitionLookup(uri, source, position, includes), () => index.tokenAt(uri, position),
-    canonical ? () => new ActiveFiles(index, canonical, openUris) : undefined)
+  const local = definitionLookup(uri, source, position, includes)
+  const start = local.usage?.start
+  const token = () => (start && index.tokens(uri).find(item => item.usageStart?.line === start.line &&
+    item.usageStart.character === start.character)) ?? index.tokenAt(uri, position)
+  return workspaceDefinition(index, uri, local, token,
+    canonical ? () => new ActiveFiles(index, canonical, openUris) : undefined,
+    includesFor ? new MergedAnchors(index, includesFor, canonical, false, openUris) : undefined)
 }
 
 /**
  * Where a usage goes when its own document's lookup gives `local`: that answer, else the workspace index's. The index
  * token is read only on a miss, since reading it may rescan the document.
  */
-export function workspaceDefinition(index: WorkspaceIndex, uri: string, local: DefinitionLookup, tokenAt: () => IndexedToken | null, active?: () => ActiveFiles): Location | null {
+export function workspaceDefinition(index: WorkspaceIndex, uri: string, local: DefinitionLookup, tokenAt: () => IndexedToken | null, active?: () => ActiveFiles, merged?: MergedAnchors): Location | null {
   if (local.location || local.final) return local.location
   const token = tokenAt()
   // A usage is looked up by its own id, not as the heading whose line holds it, and only in other files: the open
   // document's resolution already found nothing here that it reaches. A citation or footnote written inside the link
   // text is its own token. A crossref reaches a heading or the numbered host, a fragment link the host the render gives the id first.
+  if (token?.usageStart && merged) {
+    const host = merged.target(token)
+    if (host !== undefined) return host && { uri: host.uri, range: host.range }
+  }
   const usage = local.usage
   if (usage !== undefined && (token === null || token.kind === 'heading' || token.kind === 'caption')) {
     if (usage.xref) return crossrefLocation(index, uri, usage.key, active?.())

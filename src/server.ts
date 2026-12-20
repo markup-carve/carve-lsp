@@ -764,7 +764,9 @@ connection.onRequest(CodeLensRequest.type, (params) => {
 connection.onRequest(DefinitionRequest.type, (params) => {
   const document = documents.get(params.textDocument.uri)
   if (!document) return null
-  return definitionRequest(workspaceIndex, document.uri, document.getText(), params.position, includeOptions(document), canonicalUri, documents.keys())
+  const options = graphOptions()
+  return definitionRequest(workspaceIndex, document.uri, document.getText(), params.position, includeOptions(document),
+    options.canonical, options.openUris, options.includesFor)
 })
 
 connection.onRequest(ReferencesRequest.type, (params) => {
