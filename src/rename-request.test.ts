@@ -105,3 +105,26 @@ test('the footnote brackets and the text right after a footnote inside an includ
   const character = line.indexOf('now')
   assert.equal(server.rename(2, character - 2)?.changes?.[ROOT]?.length, 2)
 })
+
+test('a reference nested in the link text of an include-resolved reference renames on its own (#772)', () => {
+  const source = '{{ child.crv }}\n\n[![pic][X]][A] and ![pic][X]\n'
+  const server = served(source, { '/book/child.crv': '# A\n' })
+  for (const character of [8, 26]) {
+    assert.equal(server.prepare(2, character)?.placeholder, 'X', `@${character}`)
+    assert.deepEqual(server.rename(2, character)?.changes?.[ROOT]?.map((edit) => edit.range.start.character), [8, 26], `@${character}`)
+  }
+})
+
+test('a crossref inside an include-resolved reference still renames its heading (#772)', () => {
+  const server = served('{{ child.crv }}\n\n[</#X>][A]\n\n# X\n', { '/book/child.crv': '# A\n' })
+  assert.equal(server.prepare(2, 4)?.placeholder, 'X')
+  assert.equal(server.rename(2, 4)?.changes?.[ROOT]?.length, 2)
+})
+
+test('filtering many same-key labels stays linear (#772)', () => {
+  const source = `{{ child.crv }}\n\n${'[x][Y] '.repeat(5000)}\n`
+  const server = served(source, { '/book/child.crv': '# A\n' })
+  const started = performance.now()
+  assert.equal(server.rename(2, 4)?.changes?.[ROOT]?.length, 5000)
+  assert.ok(performance.now() - started < 1000, `${performance.now() - started} ms`)
+})

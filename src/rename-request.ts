@@ -13,6 +13,8 @@ import { type IncludeOptions } from './includes.js'
 class RenameContext {
   #plain: ReferenceModel | undefined
   #merged: ReferenceModel | null | undefined
+  #bound: Set<string> | undefined
+  #headingSpans: Set<string> | undefined
 
   private constructor(private readonly source: string, private readonly includes: IncludeOptions) {}
 
@@ -34,52 +36,57 @@ class RenameContext {
     return this.#merged
   }
 
-  /** A full or collapsed reference whose label no definition in this file binds. */
-  unboundLabelAt(position: Position): ReferenceSite | null {
-    const label = siteAt(this.plain, position, (site) => site.kind === 'linkref' && !site.declaration && site.node?.refForm !== 'shortcut')
-    return label && !this.bound(label.key) ? label : null
-  }
-
-  bound(key: string): boolean {
-    return this.plain.sites.some((site) => site.kind === 'linkref' && site.declaration && site.key === key)
+  /** Labels a definition in this file binds: whatever an include adds, those stay link labels. */
+  get bound(): Set<string> {
+    this.#bound ??= new Set(this.plain.sites.filter((site) => site.kind === 'linkref' && site.declaration).map((site) => site.key))
+    return this.#bound
   }
 
   /**
-   * Whether the merge resolves the reference holding the position to a heading; an empty key marks one it leaves
-   * literal. A construct inside the link text does not hide it: the index token decides what renames there.
+   * Whether the merge reads this reference as a heading reference: the merged model holds an implicit heading usage
+   * over exactly its span (the merge keeps the root's offsets). An empty key marks one it leaves literal.
    */
-  headingAt(position: Position): boolean {
-    return this.merged?.sites.some((site) => site.kind === 'heading' && !site.declaration && site.implicit === true &&
-      site.key !== '' && contains(site.range, position) && !samePosition(site.range.end, position)) ?? false
+  readsAsHeading(site: ReferenceSite): boolean {
+    if (site.kind !== 'linkref' || site.declaration || site.node?.refForm === 'shortcut' || this.bound.has(site.key)) return false
+    this.#headingSpans ??= new Set((this.merged?.sites ?? [])
+      .filter((usage) => usage.kind === 'heading' && !usage.declaration && usage.implicit === true && usage.key !== '')
+      .map((usage) => spanKey(usage.range)))
+    return this.#headingSpans.has(spanKey(site.range))
+  }
+
+  /** The innermost link reference holding the position; one that ends there leaves the next character to its host. */
+  referenceAt(position: Position): ReferenceSite | null {
+    return siteAt(this.plain, position, (site) => site.kind === 'linkref' && !site.declaration && !samePosition(site.range.end, position))
   }
 }
 
 function includeResolvedHeadingAt(context: RenameContext | null, index: WorkspaceIndex, uri: string, position: Position): boolean {
-  if (!context || !context.unboundLabelAt(position) || !context.headingAt(position)) return false
-  // A citation written inside the link text renames on its own.
+  const reference = context?.referenceAt(position)
+  if (!reference || !context!.readsAsHeading(reference)) return false
+  // A footnote, citation or crossref written inside the link text renames on its own; the heading around it does not.
   const token = index.tokenAt(uri, position)
-  return !token || token.kind === 'linkref' || token.kind === 'heading'
+  return !token || token.kind === 'linkref' || (token.kind === 'heading' && token.declaration)
 }
 
 /** A link label rename leaves out the same-key labels the merge reads as heading text. */
 function withoutHeadingLabels(context: RenameContext | null, uri: string, position: Position, edit: WorkspaceEdit): WorkspaceEdit {
-  if (!context) return edit
-  const target = siteAt(context.plain, position, (site) => site.kind === 'linkref' && site.keyRange !== null && contains(site.keyRange, position))
   const edits = edit.changes?.[uri]
-  if (!target || !edits || context.bound(target.key)) return edit
-  const headings = context.plain.sites.filter((site) => site !== target && site.kind === 'linkref' && site.key === target.key &&
-    site.keyRange !== null && context.unboundLabelAt(site.keyRange.start) === site && context.headingAt(site.keyRange.start))
-  if (headings.length === 0) return edit
-  const kept = edits.filter((change) => !headings.some((site) => sameRange(site.keyRange!, change.range)))
-  return { ...edit, changes: { ...edit.changes, [uri]: kept } }
+  if (!context || !edits) return edit
+  const target = siteAt(context.plain, position, (site) => site.kind === 'linkref' && site.keyRange !== null && contains(site.keyRange, position))
+  if (!target || context.bound.has(target.key)) return edit
+  const headings = new Set(context.plain.sites
+    .filter((site) => site !== target && site.key === target.key && site.keyRange !== null && context.readsAsHeading(site))
+    .map((site) => spanKey(site.keyRange!)))
+  if (headings.size === 0) return edit
+  return { ...edit, changes: { ...edit.changes, [uri]: edits.filter((change) => !headings.has(spanKey(change.range))) } }
 }
 
 function samePosition(a: Position, b: Position): boolean {
   return a.line === b.line && a.character === b.character
 }
 
-function sameRange(a: Range, b: Range): boolean {
-  return samePosition(a.start, b.start) && samePosition(a.end, b.end)
+function spanKey(range: Range): string {
+  return `${range.start.line}:${range.start.character}-${range.end.line}:${range.end.character}`
 }
 
 /** `textDocument/prepareRename`: the open document's label, else the index's token. */
