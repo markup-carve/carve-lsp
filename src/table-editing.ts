@@ -16,7 +16,11 @@ import { citationPlainText, type CitationTextNode } from './workspace-index.js'
 
 type Alignment = 'left' | 'center' | 'right'
 
-interface RawRow { cells: string[]; tail: string }
+/**
+ * `tail` is the row attribute and `comment` the trailing `%%` comment with the blanks before it. The formatter moves
+ * a trailing comment onto its own line, so it stays out of what is formatted and goes back in as written (#756).
+ */
+interface RawRow { cells: string[]; tail: string; comment: string }
 
 interface PipeTable {
   /** 0-based lines: the table's span, attribute line included, and its own first row. */
@@ -53,6 +57,8 @@ const QUOTED = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g
 const ATTRIBUTE_LINE = /^\{.*\}[ \t]*$/
 const ATTRIBUTE_BLOCKS = /^(?:\{(?:[^}"']|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*\})+/
 const SEPARATOR_CELL = /^\s*:?-+:?\s*$/
+/** A trailing comment: blanks, then `%%`. */
+const TRAILING_COMMENT = /[ \t]+%%/
 const NUMBER = /^([+-]?)(\d*)(?:\.(\d*))?$/
 const MARK_KEY: Record<Alignment, string> = { left: '<', center: '~', right: '>' }
 /** Building every edit formats the table once per action; clients that resolve lazily have no such bound. */
@@ -82,7 +88,10 @@ function readRows(texts: readonly string[]): RawRow[] | null {
   for (const text of texts) {
     const row = splitRow(text)
     if (!row || row.marker !== '|') return null
-    rows.push({ cells: row.cells, tail: row.attrs })
+    // Quoted attribute values may hold `%%`; blanking them keeps the offsets.
+    const at = row.attrs.replace(QUOTED, quoted => ' '.repeat(quoted.length)).search(TRAILING_COMMENT)
+    const tail = at === -1 ? row.attrs : row.attrs.slice(0, at)
+    rows.push({ cells: row.cells, tail, comment: row.attrs.slice(tail.length) })
   }
   return rows
 }
@@ -182,7 +191,8 @@ function countHead(rows: readonly RawRow[]): number {
 
 /** The column whose cell holds `character`; the pipe before a cell belongs to it. Null inside the row attribute or comment. */
 function columnAt(row: RawRow, character: number): number | null {
-  if (row.tail !== '' && character > rowText(row).length - row.tail.length - 1) return null
+  const tail = row.tail + row.comment
+  if (tail !== '' && character > rowSource(row).length - tail.length - 1) return null
   let start = 0
   for (let column = 0; column < row.cells.length; column++) {
     start += 1 + (column === 0 ? 0 : row.cells[column - 1]!.length)
@@ -195,8 +205,14 @@ function emptyCell(header: boolean): string {
   return header ? '= ' : ' '
 }
 
+/** The row as the formatter sees it: its comments left out. */
 function rowText(row: RawRow): string {
   return '|' + row.cells.join('|') + '|' + row.tail
+}
+
+/** The row's line as written. */
+function rowSource(row: RawRow): string {
+  return rowText(row) + row.comment
 }
 
 /** Drops positions and the footnote numbers the engine assigns, which a row move renumbers. */
@@ -266,11 +282,11 @@ function fitsEager(table: PipeTable): boolean {
 /** The size of the formatted table: padded cells, row tails, attribute and caption lines. */
 function alignedSize(table: PipeTable): number {
   const { rows } = table
-  const raw = rows.reduce((total, row) => total + rowText(row).length, 0)
+  const raw = rows.reduce((total, row) => total + rowSource(row).length, 0)
   if (raw > MAX_EAGER_SIZE) return raw
   // A cell's padded size is at least its length, also where combining marks make its display width small.
   const widths = rows[0]!.cells.map((_, column) => Math.max(...rows.map(row => Math.max(row.cells[column]!.length, tableDisplayWidth(row.cells[column]!)))))
-  const tails = rows.reduce((total, row) => total + row.tail.length, 0)
+  const tails = rows.reduce((total, row) => total + row.tail.length + row.comment.length, 0)
   const lines = [...table.before, ...table.after].reduce((total, line) => total + line.length + 1, 0)
   return rows.length * widths.reduce((total, width) => total + width + 1, 1) + tails + lines
 }
@@ -340,6 +356,14 @@ export function withHorizontalMark(raw: string, mark: string): string | null {
   return `={${mark} ${block}${after}`
 }
 
+/** The formatted table's lines with each row's comments put back as written; null where the rows cannot be told apart. */
+function withComments(lines: readonly string[], rows: readonly RawRow[]): string[] | null {
+  const first = lines.findIndex(line => line.startsWith('|'))
+  const end = first + rows.length
+  if (first === -1 || end > lines.length || lines.slice(first, end).some(line => !line.startsWith('|')) || lines[end]?.startsWith('|')) return null
+  return [...lines.slice(0, first), ...rows.map((row, index) => lines[first + index]! + row.comment), ...lines.slice(end)]
+}
+
 class TableEditor {
   private readonly shape: Shape | null
 
@@ -382,10 +406,15 @@ class TableEditor {
     try { formatted = format(this.text(edit.rows), { alignTables: true }) } catch { return null }
     const actual = shapeOf(formatted)
     if (!actual || !matches(actual, edit.expected(this.shape!))) return null
-    // The formatter may move a trailing comment onto its own line, so the table's extent comes from the parse.
     const lines = formatted.split('\n')
     if (lines[actual.lines] !== '') return null
-    const newText = lines.slice(0, actual.lines).join(this.table.eol)
+    const table = withComments(lines.slice(0, actual.lines), edit.rows)
+    if (!table) return null
+    // The comments put back must leave the table the edit meant.
+    const restored = this.table.context === '' ? table.join('\n') + '\n' : table.join('\n') + '\n\n' + this.table.context
+    const check = shapeOf(restored)
+    if (!check || check.lines !== table.length || !matches(check, edit.expected(this.shape!))) return null
+    const newText = table.join(this.table.eol)
     const range = Range.create(this.table.startLine, 0, this.table.endLine, this.table.endCharacter)
     return { title: edit.title, kind: CodeActionKind.RefactorRewrite, edit: { changes: { [this.uri]: [TextEdit.replace(range, newText)] } } }
   }
@@ -395,7 +424,7 @@ class TableEditor {
     const width = rows[0]!.cells.length
     const insert = (at: number, title: string): Edit => {
       const header = at < headCount || at === rows.length && headCount === rows.length
-      const added: RawRow = { cells: Array.from({ length: width }, () => emptyCell(header)), tail: '' }
+      const added: RawRow = { cells: Array.from({ length: width }, () => emptyCell(header)), tail: '', comment: '' }
       return {
         title,
         rows: [...rows.slice(0, at), added, ...rows.slice(at)],
