@@ -1,3 +1,4 @@
+import { ActiveFiles } from './active-files.js'
 import { type Location, type Position } from 'vscode-languageserver-types'
 import { definitionLookup, type DefinitionLookup } from './definition.js'
 import { AnchorIdentity } from './anchor-identity.js'
@@ -13,16 +14,17 @@ export function definitionRequest(
   uri: string,
   source: string,
   position: Position,
-  includes?: IncludeOptions,
+  includes?: IncludeOptions, canonical?: (uri: string) => string, openUris?: readonly string[],
 ): Location | null {
-  return workspaceDefinition(index, uri, definitionLookup(uri, source, position, includes), () => index.tokenAt(uri, position))
+  return workspaceDefinition(index, uri, definitionLookup(uri, source, position, includes), () => index.tokenAt(uri, position),
+    canonical ? () => new ActiveFiles(index, canonical, openUris) : undefined)
 }
 
 /**
  * Where a usage goes when its own document's lookup gives `local`: that answer, else the workspace index's. The index
  * token is read only on a miss, since reading it may rescan the document.
  */
-export function workspaceDefinition(index: WorkspaceIndex, uri: string, local: DefinitionLookup, tokenAt: () => IndexedToken | null): Location | null {
+export function workspaceDefinition(index: WorkspaceIndex, uri: string, local: DefinitionLookup, tokenAt: () => IndexedToken | null, active?: () => ActiveFiles): Location | null {
   if (local.location || local.final) return local.location
   const token = tokenAt()
   // A usage is looked up by its own id, not as the heading whose line holds it, and only in other files: the open
@@ -30,20 +32,21 @@ export function workspaceDefinition(index: WorkspaceIndex, uri: string, local: D
   // text is its own token. A crossref reaches a heading or the numbered host, a fragment link the host the render gives the id first.
   const usage = local.usage
   if (usage !== undefined && (token === null || token.kind === 'heading' || token.kind === 'caption')) {
-    if (usage.xref) return crossrefLocation(index, uri, usage.key)
-    const candidates = index.definitions('heading', usage.key, uri).filter((found) => found.uri !== uri && !found.localDrop)
+    if (usage.xref) return crossrefLocation(index, uri, usage.key, active?.())
+    const files = active?.()
+    const candidates = index.definitions('heading', usage.key, uri).filter((found) => found.uri !== uri && !found.localDrop && (!files || files.active(found)))
     // The host its own render gives the id first wins over one that spells it later (a heading in a footnote).
     const target = candidates.find((found) => found.fragment === true) ?? candidates.find((found) => found.kind === 'heading')
     return target ? { uri: target.uri, range: target.range } : null
   }
   // Unmerged, a usage never reaches a declaration its own document's render drops; on a declaration, a merge may.
-  if (token?.crossref) return crossrefLocation(index, uri, token.key)
+  if (token?.crossref) return crossrefLocation(index, uri, token.key, active?.())
   const candidates = token ? index.definitions(token.kind, token.key, uri).filter((found) => token.declaration || !found.localDrop) : []
   const target = candidates[0]
   return target ? { uri: target.uri, range: target.range } : null
 }
 
-function crossrefLocation(index: WorkspaceIndex, uri: string, key: string): Location | null {
-  const target = new AnchorIdentity(index.tokens(), key).fallback(uri, key)
+function crossrefLocation(index: WorkspaceIndex, uri: string, key: string, files?: ActiveFiles): Location | null {
+  const target = new AnchorIdentity(index.tokens().filter(token => !files || files.active(token)), key).fallback(uri, key)
   return target ? { uri: target.uri, range: target.range } : null
 }

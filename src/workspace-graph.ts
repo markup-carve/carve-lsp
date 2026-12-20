@@ -1,3 +1,4 @@
+import { ActiveFiles } from './active-files.js'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { type Position } from 'vscode-languageserver-types'
@@ -30,6 +31,7 @@ export interface NavigationEntry {
 
 /** How the graph reads each document as go to definition does. */
 export interface GraphOptions {
+  openUris?: readonly string[]
   /** The include options a document merges with. */
   includesFor?: (uri: string) => IncludeOptions | undefined
   /** A file's identity: a merge reports the real path, the index the uri the file was opened under. */
@@ -44,6 +46,10 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
   const documents = index.documents()
   const known = new Set(documents.map(({ uri }) => uri))
   const indexedUri = indexedAlias(known, options.canonical)
+  let files: ActiveFiles | undefined
+  const canonical = options.canonical
+  const active = canonical && (options.openUris || index.sources().some(doc => doc.disk))
+    ? () => files ??= new ActiveFiles(index, canonical, options.openUris) : undefined
   const cache = lookupCache(index, known)
   const edges: WorkspaceGraphEdge[] = []
 
@@ -56,7 +62,7 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
       : new Map<string, DefinitionLookup>()
     for (const token of usages) {
       const local = lookups.get(positionKey(token.range.start)) ?? { location: null, final: false }
-      const definition = workspaceDefinition(index, document.uri, local, () => token)
+      const definition = workspaceDefinition(index, document.uri, local, () => token, active)
       edges.push({
         kind: token.kind === 'citation' ? 'citation' : 'reference',
         from: document.uri,

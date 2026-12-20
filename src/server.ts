@@ -764,7 +764,7 @@ connection.onRequest(CodeLensRequest.type, (params) => {
 connection.onRequest(DefinitionRequest.type, (params) => {
   const document = documents.get(params.textDocument.uri)
   if (!document) return null
-  return definitionRequest(workspaceIndex, document.uri, document.getText(), params.position, includeOptions(document))
+  return definitionRequest(workspaceIndex, document.uri, document.getText(), params.position, includeOptions(document), canonicalUri, documents.keys())
 })
 
 connection.onRequest(ReferencesRequest.type, (params) => {
@@ -945,7 +945,7 @@ function openDocumentsByPath(): OpenDocument[] {
 function graphOptions(): GraphOptions {
   const canonical = new Map<string, string>()
   return {
-    includesFor: lazyIncludeOptions(() => includeGate(), mainCaches),
+    openUris: documents.keys(), includesFor: lazyIncludeOptions(() => includeGate(), mainCaches),
     canonical: (uri) => {
       let real = canonical.get(uri)
       if (real === undefined) canonical.set(uri, real = canonicalUri(uri))

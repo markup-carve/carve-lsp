@@ -1,3 +1,5 @@
+import { ActiveFiles } from './active-files.js'
+import { hostShape } from './host-shape.js'
 import type { Position, TextEdit } from 'vscode-languageserver-types'
 import { walkNodes } from './ast-walk.js'
 import { diskIncludes } from './disk-includes.js'
@@ -18,7 +20,8 @@ export class MergedAnchors {
   readonly #hosts = new Map<string, IndexedToken | null>()
   readonly #usages = new Map<string, IndexedToken>()
   readonly #answers = new Map<IndexedToken, Set<IndexedToken | null>>()
-  readonly #ignored = new Set<string>()
+  #active?: ActiveFiles
+  readonly #reads = new Map<string, Set<string>>()
   readonly #generated = new Map<string, IndexedToken>()
   readonly #children = new Set<IndexedToken>()
   readonly #own = new Map<IndexedToken, IndexedToken | null>()
@@ -35,7 +38,7 @@ export class MergedAnchors {
 
   active(token: IndexedToken): boolean {
     if (!this.#built) this.build()
-    return !this.#ignored.has(token.uri)
+    return this.#active!.active(token)
   }
 
   target(token: IndexedToken): IndexedToken | null | undefined {
@@ -57,7 +60,8 @@ export class MergedAnchors {
   }
 
   reaches(usage: IndexedToken, target: IndexedToken): boolean {
-    if (this.#own.has(usage)) return this.#own.get(usage) === target
+    const file = this.file(usage.uri)
+    if (this.#reads.get(file)?.has(this.file(target.uri))) return this.#own.get(usage) === target
     return this.#answers.get(usage)?.has(target) ?? false
   }
 
@@ -79,20 +83,11 @@ export class MergedAnchors {
 
   private build(): void {
     this.#built = true
-    const sources = this.index.sources()
-    const open = new Map(this.openUris?.map(uri => [this.file(uri), uri]))
-    const aliases = new Map<string, Set<string>>()
-    const chosen = new Map<string, typeof sources[number]>()
-    for (const doc of sources) {
-      const file = this.file(doc.uri)
-      if (doc.disk) aliases.set(file, (aliases.get(file) ?? new Set()).add(doc.uri))
-      const prior = chosen.get(file)
-      const active = open.get(file) ?? this.buffer?.(file)?.uri
-      if (active ? active === doc.uri : !prior || (doc.disk ? prior.disk && prior.read < doc.read : true)) chosen.set(file, doc)
-    }
-    for (const doc of sources) if (chosen.get(this.file(doc.uri)) !== doc) this.#ignored.add(doc.uri)
+    this.#active = new ActiveFiles(this.index, uri => this.file(uri), this.openUris, this.buffer)
+    const { chosen, aliases } = this.#active
+    const sources = [...chosen.values()]
     if (!sources.some(doc => doc.source.includes('{{'))) return
-    for (const token of this.index.tokens()) if (!this.#ignored.has(token.uri)) this.add(token)
+    for (const token of this.index.tokens()) if (this.#active.active(token)) this.add(token)
     for (const [file, { uri, source, disk }] of chosen) {
       if (!source.includes('{{')) continue
       const roots = disk ? diskIncludes(file, aliases.get(file)!, this.includesFor) : [{ uri, includes: this.includesFor(uri) }]
@@ -122,7 +117,7 @@ export class MergedAnchors {
     if (token.usageStart) this.#usages.set(place(uri, token.usageStart), token)
     if (token.hostLine === undefined) return
     const line = `${uri}\0${token.hostLine}`
-    const key = `${line}\0${token.kind}\0${token.key}`
+    const key = `${line}\0${token.hostShape ?? token.kind}\0${token.key}`
     const previous = this.#hosts.get(key)
     if (previous !== undefined) {
       if (previous) this.#unsafe.add(previous)
@@ -140,6 +135,7 @@ export class MergedAnchors {
     const tree = model.crossref
     if (!tree?.merged) return
     const file = this.file(uri)
+    this.#reads.set(file, new Set([file, ...tree.mergedUris().map(child => this.file(child))]))
     if (reads) this.#replays.push(new AnchorReplay(file, source, options, reads, tree.mergedUris(), uri => this.file(uri)))
     for (const site of model.sites) {
       if (site.kind !== 'heading' || site.declaration || site.implicit) continue
@@ -168,7 +164,7 @@ export class MergedAnchors {
     const at = host && tree.locate(uri, host.pos, source)
     if (!at) return this.answer(usage, null)
     const line = `${this.file(at.uri)}\0${at.range.start.line}`
-    const kind = host.kind === 'heading' ? 'heading' : 'caption'
+    const kind = host.kind === 'heading' ? 'heading' : hostShape(tree, tree.rootLines(source), host.pos)
     const target = this.#hosts.get(`${line}\0${kind}\0${key}`) ??
       (host.kind === 'heading' ? this.#generated.get(line) : undefined)
     return this.answer(usage, target ?? null)

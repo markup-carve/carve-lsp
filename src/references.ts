@@ -1,3 +1,4 @@
+import { hostShape } from './host-shape.js'
 import { type Location, type Position, type Range, type ReferenceContext } from 'vscode-languageserver-types'
 import { type Document, type InlineNode, type Position as SourcePosition } from './engine.js'
 import { ownStartLine } from './tree.js'
@@ -121,33 +122,8 @@ export interface DeclaredHost { line: number, kind: string }
 // would not do either: the block type is the host's.
 function hostKind(crossref: CrossrefModel, rootLines: readonly string[], target: CrossrefTarget): string {
   if (target.kind === 'heading') return 'heading'
-  let shapes = blockShapes.get(crossref.targets)
-  if (!shapes) {
-    const found = new Map<object, string>()
-    const ranks = new Map<string, number>()
-    // Each expansion of an include ranks its own hosts: an earlier partial copy of the file must not shift them.
-    const expansions = new Map<AstNode, number>()
-    walkNodes(crossref.targets, (node, ancestors) => {
-      const pos = node.pos as SourcePosition | undefined
-      if (!pos || !node.type || found.has(pos)) return
-      const lines = fileOf(node) === undefined ? rootLines : crossref.fileOf(pos)?.lines
-      if (!lines) return
-      let include: AstNode | undefined
-      for (let at = ancestors.length - 1; at >= 0 && include === undefined; at -= 1) if (ancestors[at]!.type === 'include') include = ancestors[at]
-      let expansion = include === undefined ? -1 : expansions.get(include)
-      if (expansion === undefined) expansions.set(include!, expansion = expansions.size)
-      const key = `${expansion}\u0000${fileOf(node)}\u0000${node.type}\u0000${ownStartLine(pos, lines)}`
-      const rank = ranks.get(key) ?? 0
-      ranks.set(key, rank + 1)
-      found.set(pos, `${node.type}#${rank}`)
-    })
-    shapes = found
-    blockShapes.set(crossref.targets, shapes)
-  }
-  return shapes.get(target.pos) ?? ''
+  return hostShape(crossref, rootLines, target.pos)
 }
-
-const blockShapes = new WeakMap<Document, Map<object, string>>()
 
 function declaredHostAt(model: ReferenceModel, position: Position): DeclaredHost | undefined {
   const heading = model.sites.find((site) =>

@@ -1,3 +1,4 @@
+import { definitionRequest } from './definition-request.js'
 import { referencesRequest } from './references-request.js'
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -376,4 +377,55 @@ test('replay canonicalizes once per file (#769)', () => {
     file => { calls++; return file })
   assert.ok(edit)
   assert.equal(calls, 2)
+})
+
+test('partial selection cannot redirect the child usage when opened independently (#769)', () => {
+  const { index, includes } = book('', '{#B}\n# Existing\n\nSee </#Cafe\u0301>.')
+  const source = '{{ child.crv @lines:4-4 }}\n\n# Café'
+  index.update(root, source, 2)
+  assert.equal(renameRequest(index, root, source, { line: 2, character: 2 }, 'B', includes), null)
+})
+
+test('a shared parent can supply a declaration outside the child merge (#769)', () => {
+  const index = new WorkspaceIndex()
+  const files = new Map([
+    [root, '{{ b.crv }}\n\n{{ child.crv }}'],
+    [child, '# X'],
+    ['file:///book/b.crv', '{{ d.crv }}\n\nSee </#X>.'],
+    ['file:///book/d.crv', 'Hi'],
+  ])
+  for (const [file, text] of files) index.update(file, text, 1)
+  const includesFor = (file: string): IncludeOptions => ({
+    sourcePath: new URL(file).pathname, includeRoot: '/book',
+    resolver: path => {
+      const id = '/book/' + path
+      const source = files.get('file://' + id)!
+      return { ok: true, id, watch: id, source, bytes: Buffer.byteLength(source) }
+    },
+  })
+  const refs = referencesRequest(index, child, '# X', { line: 0, character: 2 }, { includeDeclaration: false }, undefined, { includesFor })
+  assert.deepEqual(refs?.map(ref => ref.uri), ['file:///book/b.crv'])
+})
+
+test('nested non-heading hosts on the same line keep distinct incoming usages (#769)', () => {
+  const contents = '{#X}\n> ```js {#X}\n> x\n> ```\n> ^ Listing #: L\n'
+  const { index, includes } = book('See </#X> and [g](#X).', contents)
+  const incoming = { includesFor: (file: string) => file === root ? includes : undefined }
+  for (const [line, character, column] of [[0, 2, 19], [1, 10, 7]] as const) {
+    const found = referencesRequest(index, child, contents, { line, character }, { includeDeclaration: false }, undefined, incoming)
+    assert.deepEqual(found?.map(hit => hit.range.start.character), [column])
+  }
+})
+
+test('a stale disk heading cannot win over an active numbered host (#769)', () => {
+  const index = new WorkspaceIndex()
+  const alias = 'file:///link/child.crv'
+  const table = 'file:///book/table.crv'
+  const canonical = (file: string) => file.replace('/link/', '/book/')
+  index.update(child, '{id="Cafe\u0301"}\n# Old', 'disk:1')
+  index.update(alias, 'Removed', 1)
+  index.update(table, '{id="Café"}\n| t |\n^ Table #: T', 1)
+  index.update(root, 'See </#Café>.', 1)
+  assert.equal(definitionRequest(index, root, 'See </#Café>.', { line: 0, character: 7 }, undefined, canonical)?.uri, table)
+  assert.equal(workspaceGraph(index, { canonical }).edges.find(edge => edge.from === root)?.to, table)
 })

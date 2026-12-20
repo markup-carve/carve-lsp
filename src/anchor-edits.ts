@@ -24,11 +24,17 @@ export class AnchorEdits {
     const old = new AnchorIdentity(tokens, newName)
     const renamed = new Set(matches)
     for (const usage of tokens) {
-      if (usage.declaration || usage.locallyHidden || this.merged.target(usage) !== undefined) continue
+      if (usage.declaration || usage.locallyHidden) continue
       const changed = renamed.has(usage)
       if (!changed && !old.related(usage)) continue
       const before = changed ? declaration : old.resolve(usage)
       const after = next.resolve(changed ? { ...usage, key: newName } : usage)
+      if (this.merged.target(usage) !== undefined) {
+        // An include may omit the child's local declaration. Never introduce a conflicting local winner.
+        if (changed && typeof after !== 'string' && after.uri === usage.uri &&
+          (!declaration || after !== this.#after.get(declaration))) return false
+        continue
+      }
       if (before && typeof before !== 'string' && (this.#after.get(before) ?? before) !== after) return false
     }
     return true

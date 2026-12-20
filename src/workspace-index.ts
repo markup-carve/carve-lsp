@@ -1,3 +1,4 @@
+import { hostShape } from './host-shape.js'
 import { AnchorEdits } from './anchor-edits.js'
 import type { MergedAnchors } from './merged-anchors.js'
 import { AnchorIdentity } from './anchor-identity.js'
@@ -55,6 +56,7 @@ export interface IndexedToken {
   /** A caption declaration that spells a number its own document may not give it, which an including document can. */
   numberable?: boolean
   hostLine?: number
+  hostShape?: string
   usageStart?: Position
   locallyHidden?: boolean
 }
@@ -341,6 +343,9 @@ function scanTokens(uri: string, source: string, model = referenceModel(source),
       if (!position && site.node && model.crossref && !model.crossref.anchored(site.node)) token.locallyHidden = true
     }
     if (site.declaration && anchorKind(site.kind) && site.node?.pos) token.hostLine = ownStartLine(site.node.pos, model.lines)
+    if (!position && site.kind === 'caption' && site.node?.pos && model.crossref) {
+      token.hostShape = hostShape(model.crossref, model.lines, site.node.pos)
+    }
     if (site.generated) token.generated = true
     if (site.localDrop) token.localDrop = true
     if (site.xref) token.xref = true
