@@ -1,4 +1,4 @@
-import { type Location, type Position, type ReferenceContext } from 'vscode-languageserver-types'
+import { type Location, type Position, type Range, type ReferenceContext } from 'vscode-languageserver-types'
 import { type Document, type InlineNode, type Position as SourcePosition } from './engine.js'
 import { ownStartLine } from './tree.js'
 import { smartPunctuationText } from './inline-text.js'
@@ -209,6 +209,10 @@ function usedIds(model: ReferenceModel, crossref: CrossrefModel): Set<string> {
 function groupAt(uri: string, model: Lookup, position: Position, context: ReferenceContext): Location[] | null {
   const lines = model.lines
   const line = lines[position.line] ?? ''
+  // 1. Citation: one written inside a link or a heading line renders as its own element (#776); its key may be code.
+  const citationResult = resolveCitationGroup(uri, model, position, context)
+  if (citationResult) return citationResult
+
   if (inVerbatim(model, model.offsetAt(position))) {
     // A listing's id declares inside its verbatim span; other verbatim text answers nothing.
     const listing = listingDeclaredAt(model, position.line)
@@ -219,10 +223,6 @@ function groupAt(uri: string, model: Lookup, position: Position, context: Refere
   }
 
   // Detect what construct the cursor sits on, then gather all locations.
-
-  // 1. Citation: one written inside a link or a heading line renders as its own element (#776).
-  const citationResult = resolveCitationGroup(uri, model, position, context)
-  if (citationResult) return citationResult
 
   // 2. Heading id - cursor on the heading line itself or on a crossref usage
   const headingResult = resolveHeadingGroup(uri, model, position, context)
@@ -599,61 +599,50 @@ export function citationKeyAt(model: ReferenceModel, position: Position): string
   const offset = model.offsetAt(position)
   // A footnote reference navigates on its own, even one whose label holds an `@` or sits in a citation's text.
   if (siteAt(model, position, (site) => site.kind === 'footnote')) return undefined
-  // The bracketed forms are read line by line; a `:cite[...]` is the parsed extension, which may wrap.
-  const span = openCiteBefore(model.text, offset) ? citeSpanAt(model, offset) : null
+  // The bracketed forms are read line by line; a `:cite[...]` is the parsed extension, which may wrap. The tree walk
+  // runs only when one opens earlier in the paragraph.
+  const paragraph = model.text.lastIndexOf('\n\n', offset)
+  const opener = model.text.lastIndexOf(':cite[', offset)
+  const span = opener >= 0 && opener > paragraph ? citeSpanAt(model, offset) : null
   // A references entry's `::` term may sit in a container (`> :: key`).
   if (!span && !line.includes('::') && !LEGACY_GROUP.test(line)) return undefined
-  // A reference inside the citation's text (a footnote) navigates on its own.
-  if (span && siteAt(model, position, (site) => model.offsetAt(site.range.start) >= span.start && model.offsetAt(site.range.end) <= span.end)) {
-    return undefined
-  }
+  // A usage written inside the citation's text navigates on its own; a heading the citation makes up does not.
+  if (span && siteAt(model, position, (site) => !site.declaration && within(model, site.range, span))) return undefined
   const tokens = documentCitations(model)
-  const under = tokens.find((token) => contains(token.range, position))
+  // The innermost key: one citation can sit in another's text.
+  const under = tokens.filter((token) => contains(token.range, position))
+    .sort((a, b) => model.offsetAt(a.range.end) - model.offsetAt(a.range.start) - (model.offsetAt(b.range.end) - model.offsetAt(b.range.start)))[0]
   if (under) return under.key
   // On the `@` or `-@` before a bracketed key.
   const marked = tokens.find((token) => token.range.start.line === position.line &&
     ['@', '-@'].includes(line.slice(position.character, token.range.start.character)))
   if (marked) return marked.key
   if (!span) return undefined
-  const inside = tokens.filter((token) => !token.declaration &&
-    model.offsetAt(token.range.start) >= span.start && model.offsetAt(token.range.end) <= span.end)
+  const inside = tokens.filter((token) => !token.declaration && within(model, token.range, span))
   return inside.length === 1 ? inside[0]!.key : null
+}
+
+function within(model: ReferenceModel, range: Range, span: { start: number, end: number }): boolean {
+  return model.offsetAt(range.start) >= span.start && model.offsetAt(range.end) <= span.end
 }
 
 const LEGACY_GROUP = /\[[^[\]]*@[^[\]]*\]/
 
-// Whether a `:cite[` opened earlier in the paragraph is still open at the offset, so most lookups skip the tree walk.
-function openCiteBefore(text: string, offset: number): boolean {
-  const paragraph = text.lastIndexOf('\n\n', offset)
-  // `lastIndexOf` clamps a negative start to 0, so the search stops by itself only past the paragraph start.
-  for (let at = text.lastIndexOf(':cite[', offset); at > paragraph; at = at === 0 ? -1 : text.lastIndexOf(':cite[', at - 1)) {
-    let depth = 0
-    for (let index = at + 5; index < offset && depth >= 0; index += 1) {
-      // An escaped bracket is text, not a delimiter.
-      if (text[index] === '\\') index += 1
-      else if (text[index] === '[') depth += 1
-      else if (text[index] === ']') depth -= 1
-    }
-    if (offset <= at + 5 || depth > 0) return true
-  }
-  return false
-}
-
-const citeSpans = new WeakMap<ReferenceModel, Array<{ start: number, end: number }>>()
+// The spans of the last document text asked about: requests repeat on one version, each with a fresh model.
+let citeSpans: { text: string, spans: Array<{ start: number, end: number }> } | undefined
 
 // The innermost `:cite[...]` holding the offset.
 function citeSpanAt(model: ReferenceModel, offset: number): { start: number, end: number } | null {
-  let spans = citeSpans.get(model)
-  if (!spans) {
-    const found: Array<{ start: number, end: number }> = []
+  if (citeSpans?.text !== model.text) {
+    const spans: Array<{ start: number, end: number }> = []
     if (model.doc) walkNodes(model.doc, (node) => {
       const pos = node.pos
       if (node.type !== 'inline_extension' || node.name !== 'cite' || pos?.startOffset === undefined || pos.endOffset === undefined) return
-      found.push({ start: astOffsetToIndex(model.text, pos.startOffset), end: astOffsetToIndex(model.text, pos.endOffset) })
+      spans.push({ start: astOffsetToIndex(model.text, pos.startOffset), end: astOffsetToIndex(model.text, pos.endOffset) })
     })
-    spans = found
-    citeSpans.set(model, spans)
+    citeSpans = { text: model.text, spans }
   }
+  const spans = citeSpans.spans
   let best: { start: number, end: number } | null = null
   for (const span of spans) if (offset >= span.start && offset < span.end && (!best || span.end - span.start < best.end - best.start)) best = span
   return best

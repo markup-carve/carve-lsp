@@ -179,3 +179,20 @@ test('a references entry inside a quote answers its group (#776)', () => {
   const source = 'See :cite[doe].\n\n> ::: references\n> :: doe\n> : Entry.\n> :::\n'
   assert.deepEqual(both(source, { line: 3, character: 6 }), { at: ['0:10', '3:5'], request: ['0:10', '3:5'] })
 })
+
+test('citation shapes answer one group from every column, in both paths (#776)', () => {
+  const cases: Array<[string, Array<[number, number]>, string[] | null]> = [
+    ['# :cite[doe]\n\n:cite[doe] again.\n', [[0, 3], [0, 9]], ['0:8', '2:6']],
+    ['See :cite[[foo]{title="]"}; bar] and :cite[bar].\n', [[0, 28], [0, 29]], ['0:28', '0:43']],
+    ['See :cite[`doe`] and :cite[doe].\n', [[0, 11], [0, 12]], ['0:11', '0:27']],
+    ['See :cite[doe] and [:cite[doe\n]][].\n', [[1, 0], [0, 26]], ['0:10', '0:26']],
+    ['See :cite[outer :cite[doe]] and :cite[doe].\n', [[0, 22], [0, 23]], ['0:22', '0:38']],
+    ['See `:cite[doe]` and :cite[doe].\n', [[0, 12]], null],
+  ]
+  for (const [source, positions, group] of cases) {
+    for (const [line, character] of positions) {
+      const found = both(source, { line, character })
+      assert.deepEqual({ at: found.at?.sort() ?? null, request: found.request?.sort() ?? null }, { at: group, request: group }, `${source} ${line}:${character}`)
+    }
+  }
+})

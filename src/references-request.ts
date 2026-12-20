@@ -25,7 +25,7 @@ export function referencesRequest(
   // A citation answers its own group from anywhere on it, inside a link or a heading line too (#776).
   // Only where the document's model is built anyway, or a link reference's label holds a citation: a footnote or a plain
   // link reference token answers by itself.
-  const label = indexed?.kind === 'linkref' && sourceLine(source, position.line).includes(':cite[')
+  const label = indexed?.kind === 'linkref' && sourceLines(source, indexed.range.start.line, indexed.range.end.line).includes(':cite[')
   const key = indexed === null || indexed.kind === 'heading' || indexed.kind === 'caption' || label ? citationKeyAt(built(), position) : undefined
   if (key === null) return []
   if (key !== undefined) return index.references('citation', key, context.includeDeclaration, uri)
@@ -77,8 +77,8 @@ export function referencesRequest(
 
 
 // The index holds a usage by its id only: anywhere else inside the usage (`</#`, a link's text) asks for that id (#774).
-function sourceLine(source: string, line: number): string {
-  return source.split('\n', line + 1)[line] ?? ''
+function sourceLines(source: string, from: number, to: number): string {
+  return source.split('\n', to + 1).slice(from).join('\n')
 }
 
 function rendersUsageAt(model: ReferenceModel, position: Position): boolean {
@@ -124,10 +124,13 @@ function includingReferences(index: WorkspaceIndex, uri: string, host: DeclaredH
   for (const document of index.sources()) {
     const file = canonical(document.uri)
     const known = files.get(file)
-    // A disk snapshot merges from its real path, whichever alias the index read first (#778); a buffer from its own uri.
-    if (known === undefined) files.set(file, buffer(file) ?? { ...document, uri: file })
-    // The later read's text, under the real path relative includes resolve from.
-    else if (known.disk && document.disk && document.read > known.read!) files.set(file, { ...known, source: document.source, read: document.read })
+    if (known === undefined) files.set(file, buffer(file) ?? document)
+    else if (known.disk && document.disk) {
+      // Of two disk reads, the later's text; relative includes resolve from the real path whenever the index holds it,
+      // whichever alias it read first (#778), and else from the first alias, which keeps its workspace root.
+      const text = document.read > known.read! ? document : known
+      files.set(file, { ...text, uri: document.uri === file ? document.uri : known.uri })
+    }
   }
   const readers = new Map<string, Location[]>()
   for (const [file, document] of files) {
