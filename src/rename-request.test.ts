@@ -180,3 +180,12 @@ test('a citation pattern in an include-resolved heading label is not renamed as 
   assert.equal(collapsed.prepare(2, 10), null)
   assert.equal(collapsed.rename(2, 10), null)
 })
+
+test('a citation rename leaves a definition label alone, and a label with an escaped bracket (#786)', () => {
+  const bound = served('See [@doe] and [go][user@doe].\n\n[@doe]: Entry.\n\n[user@doe]: /u\n', {})
+  const edits = bound.rename(0, 6)?.changes?.[ROOT]?.map((edit) => `${edit.range.start.line}:${edit.range.start.character}`)
+  assert.deepEqual(edits, ['0:6', '2:2'])
+  const escaped = served('{{ child.crv }}\n\n[go][user@doe\\]a]\n', { '/book/child.crv': '# user@doe\\]a\n' })
+  assert.equal(escaped.prepare(2, 10), null)
+  assert.equal(escaped.rename(2, 10), null)
+})

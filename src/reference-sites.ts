@@ -50,8 +50,8 @@ export interface ReferenceModel {
   sites: ReferenceSite[]
   /** String index ranges of code, raw, math and comment content. */
   verbatim: Array<{ start: number; end: number }>
-  /** `start:end` string index spans of every reference label as the parser read it (a collapsed reference's text). */
-  labels: Set<string>
+  /** String index ranges of every link label as the parser read it (a collapsed reference's text), in source order. */
+  labels: Array<{ start: number; end: number }>
   positionAt(index: number): Position
   offsetAt(position: Position): number
 }
@@ -85,7 +85,7 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
   }
   const offsetAt = (position: Position): number =>
     Math.min(text.length, (lineStarts[position.line] ?? text.length) + position.character)
-  const model: ReferenceModel = { text, lines, doc: null, crossref: null, sites: [], verbatim: [], labels: new Set(), positionAt, offsetAt }
+  const model: ReferenceModel = { text, lines, doc: null, crossref: null, sites: [], verbatim: [], labels: [], positionAt, offsetAt }
 
   let doc: Document
   try {
@@ -243,6 +243,7 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
         const column = lineText.indexOf(`[${label}]:`)
         if (column < 0) return
         const keyStart = lineStarts[lineIndex]! + column + 1
+        model.labels.push({ start: keyStart, end: keyStart + label.length })
         sites.push({ kind: 'linkref', key: normalizeLabel(label), declaration: true, node, range: range(at.start, at.end), keyRange: range(keyStart, keyStart + label.length) })
         return
       }
@@ -255,7 +256,7 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
           const key = normalizeLabel(ref)
           // Which form it is comes from the parser (attributes may follow a collapsed `[label][]`).
           const label = referenceLabel(node, at.start, at.end, rawRefs)
-          if (label) model.labels.add(`${label.start}:${label.end}`)
+          if (label) model.labels.push(label)
           const rawLabel = label ? text.slice(label.start, label.end) : ref
           const keyRange = label ? range(label.start, label.end) : null
           // The heading an unbound reference reaches is the one a render links: a snippet in a heading moves ids. Every
@@ -291,6 +292,7 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
       else if (site) delete site.xref
     }
   }
+  model.labels.sort((a, b) => a.start - b.start)
 
   for (const node of doc.children) {
     if (node.type !== 'footnote' || node.pos === undefined) continue
