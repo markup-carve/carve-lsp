@@ -938,21 +938,18 @@ function openDocumentsByPath(): OpenDocument[] {
   return open
 }
 
-// One include gate serves every file a graph request merges, built only once a document can include.
+// One include gate serves every file a graph request merges, built only once a document can include. Real paths are
+// memoized for the one request only: a symlink can be retargeted without any indexed source changing.
 function graphOptions(): GraphOptions {
-  return { includesFor: lazyIncludeOptions(() => includeGate(), mainCaches), canonical: graphCanonicalUri }
-}
-
-// Graph requests repeat on an unchanged index: each uri is realpathed once per index generation.
-let graphCanonical = { generation: -1, uris: new Map<string, string>() }
-function graphCanonicalUri(uri: string): string {
-  if (graphCanonical.generation !== workspaceIndex.generation) graphCanonical = { generation: workspaceIndex.generation, uris: new Map() }
-  let canonical = graphCanonical.uris.get(uri)
-  if (canonical === undefined) {
-    canonical = canonicalUri(uri)
-    graphCanonical.uris.set(uri, canonical)
+  const canonical = new Map<string, string>()
+  return {
+    includesFor: lazyIncludeOptions(() => includeGate(), mainCaches),
+    canonical: (uri) => {
+      let real = canonical.get(uri)
+      if (real === undefined) canonical.set(uri, real = canonicalUri(uri))
+      return real
+    },
   }
-  return canonical
 }
 
 function includeOptions(document: TextDocument) {
