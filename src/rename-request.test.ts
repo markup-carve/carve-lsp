@@ -138,3 +138,36 @@ test('filtering many same-key labels stays linear (#772)', () => {
   const large = fastest(4000)
   assert.ok(large < small * 30, `${small} ms for 400, ${large} ms for 4000`)
 })
+
+test('the text of an image nested in an include-resolved heading reference does not rename the heading (#772)', () => {
+  const source = '{{ child.crv }}\n\n# See [![pic][X]][A]\n\n[X]: /i.png\n'
+  const server = served(source, { '/book/child.crv': '# A\n' })
+  assert.equal(server.prepare(2, 9), null)
+  assert.equal(server.rename(2, 9), null)
+  assert.equal(server.rename(2, 14)?.changes?.[ROOT]?.length, 2)
+})
+
+test('a crossref in a collapsed include-resolved reference renames only through the index (#772)', () => {
+  const server = served('{{ child.crv }}\n\n[go </#X>][]\n\n# X\n', { '/book/child.crv': '# go\n' })
+  assert.deepEqual(server.prepare(2, 7), { range: { start: { line: 2, character: 7 }, end: { line: 2, character: 8 } }, placeholder: 'X' })
+})
+
+test('a citation pattern in the label of an include-resolved reference is heading text (#772)', () => {
+  const server = served('{{ child.crv }}\n\n[go][user@example.com]\n', { '/book/child.crv': '# user@example.com\n' })
+  for (const character of [6, 15]) {
+    assert.equal(server.prepare(2, character), null, `@${character}`)
+    assert.equal(server.rename(2, character), null, `@${character}`)
+  }
+})
+
+test('an image rename does not merge the includes (#772)', () => {
+  let calls = 0
+  const includes = includesOf({ '/book/child.crv': '# A\n' })
+  const counting = { ...includes, resolver: (path: string) => { calls += 1; return includes.resolver(path, {} as never) } }
+  const source = '{{ child.crv }}\n\n![pic][A]\n'
+  const index = new WorkspaceIndex()
+  index.update(ROOT, source, 1)
+  assert.ok(prepareRenameRequest(index, ROOT, source, { line: 2, character: 7 }, counting))
+  assert.ok(renameRequest(index, ROOT, source, { line: 2, character: 7 }, 'B', counting))
+  assert.equal(calls, 0)
+})

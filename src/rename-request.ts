@@ -47,25 +47,37 @@ class RenameContext {
    * over exactly its span (the merge keeps the root's offsets). An empty key marks one it leaves literal.
    */
   readsAsHeading(site: ReferenceSite): boolean {
-    if (site.kind !== 'linkref' || site.declaration || site.node?.refForm === 'shortcut' || this.bound.has(site.key)) return false
+    // An image never resolves to a heading.
+    if (site.kind !== 'linkref' || site.declaration || site.node?.type !== 'link' || site.node.refForm === 'shortcut' ||
+      this.bound.has(site.key)) return false
     this.#headingSpans ??= new Set((this.merged?.sites ?? [])
       .filter((usage) => usage.kind === 'heading' && !usage.declaration && usage.implicit === true && usage.key !== '')
       .map((usage) => spanKey(usage.range)))
     return this.#headingSpans.has(spanKey(site.range))
   }
 
-  /** The innermost link reference holding the position; one that ends there leaves the next character to its host. */
-  referenceAt(position: Position): ReferenceSite | null {
-    return siteAt(this.plain, position, (site) => site.kind === 'linkref' && !site.declaration && !samePosition(site.range.end, position))
+  /** The link references holding the position, innermost first; one that ends there leaves the next character to its host. */
+  referencesAt(position: Position): ReferenceSite[] {
+    return this.plain.sites
+      .filter((site) => site.kind === 'linkref' && !site.declaration && contains(site.range, position) && !samePosition(site.range.end, position))
+      .sort((a, b) => size(a.range) - size(b.range))
   }
 }
 
-function includeResolvedHeadingAt(context: RenameContext | null, index: WorkspaceIndex, uri: string, position: Position): boolean {
-  const reference = context?.referenceAt(position)
-  if (!reference || !context!.readsAsHeading(reference)) return false
-  // A footnote, citation or crossref written inside the link text renames on its own; the heading around it does not.
+/**
+ * Who renames at the position: nothing on an include-resolved heading reference, only the index on a footnote,
+ * citation or crossref written in its link text, anyone elsewhere (a reference nested in the link text included).
+ */
+function renamerAt(context: RenameContext | null, index: WorkspaceIndex, uri: string, position: Position): 'none' | 'index' | 'any' {
+  const references = context?.referencesAt(position) ?? []
+  const host = references.findIndex((site) => context!.readsAsHeading(site))
+  if (host < 0) return 'any'
+  if (references.slice(0, host).some((site) => site.keyRange !== null && contains(site.keyRange, position))) return 'any'
   const token = index.tokenAt(uri, position)
-  return !token || token.kind === 'linkref' || (token.kind === 'heading' && token.declaration)
+  if (!token || token.kind === 'linkref' || (token.kind === 'heading' && token.declaration)) return 'none'
+  // A full reference's label is heading text as a whole: a citation pattern in it is not one.
+  const label = references[host]!.node?.refForm === 'full' ? references[host]!.keyRange : null
+  return label && (contains(label, token.range.start) || contains(label, token.range.end)) ? 'none' : 'index'
 }
 
 /** A link label rename leaves out the same-key labels the merge reads as heading text. */
@@ -85,6 +97,10 @@ function samePosition(a: Position, b: Position): boolean {
   return a.line === b.line && a.character === b.character
 }
 
+function size(range: Range): number {
+  return (range.end.line - range.start.line) * 1_000_000 + range.end.character - range.start.character
+}
+
 function spanKey(range: Range): string {
   return `${range.start.line}:${range.start.character}-${range.end.line}:${range.end.character}`
 }
@@ -94,8 +110,9 @@ export function prepareRenameRequest(
   index: WorkspaceIndex, uri: string, source: string, position: Position, includes?: IncludeOptions,
 ): { range: Range; placeholder: string } | null {
   const context = RenameContext.of(source, includes)
-  if (includeResolvedHeadingAt(context, index, uri, position)) return null
-  const local = prepareRename(source, position, context?.plain)
+  const renamer = renamerAt(context, index, uri, position)
+  if (renamer === 'none') return null
+  const local = renamer === 'any' ? prepareRename(source, position, context?.plain) : null
   if (local) return local
   const token = index.tokenAt(uri, position)
   return token && index.canRename(uri, position) ? { range: token.range, placeholder: token.key } : null
@@ -106,7 +123,8 @@ export function renameRequest(
   index: WorkspaceIndex, uri: string, source: string, position: Position, newName: string, includes?: IncludeOptions,
 ): WorkspaceEdit | null {
   const context = RenameContext.of(source, includes)
-  if (includeResolvedHeadingAt(context, index, uri, position)) return null
-  const edit = index.rename(uri, position, newName) ?? renameEdits(uri, source, position, newName, context?.plain)
+  const renamer = renamerAt(context, index, uri, position)
+  if (renamer === 'none') return null
+  const edit = index.rename(uri, position, newName) ?? (renamer === 'any' ? renameEdits(uri, source, position, newName, context?.plain) : null)
   return edit && withoutHeadingLabels(context, uri, position, edit)
 }
