@@ -1,5 +1,5 @@
 import { type Location, type Position, type ReferenceContext } from 'vscode-languageserver-types'
-import { documentReferences, referencesAt } from './references.js'
+import { documentReferences, referencesAt, referencesFromIncluder, type DeclaredHost } from './references.js'
 import { collapsedReferenceAt, referenceModel } from './reference-sites.js'
 import { type WorkspaceIndex } from './workspace-index.js'
 import { type IncludeOptions } from './includes.js'
@@ -16,6 +16,7 @@ export function referencesRequest(
   position: Position,
   context: ReferenceContext,
   includes?: IncludeOptions,
+  incoming?: IncomingOptions,
 ): Location[] | null {
   const token = index.tokenAt(uri, position)
   if (!token) return referencesAt(uri, source, position, context, includes)
@@ -33,10 +34,12 @@ export function referencesRequest(
     const declaration = crossrefToken && token.declaration && local.usage === undefined
     if (!declaration || token.localDrop || local.locations === null) return local.locations ?? []
     // The merge answers for this file and what it includes; a file that includes this one may still reach the
-    // declaration, and only the index sees that file (#757).
-    const answered = new Set([uri, ...local.mergedUris])
-    const incoming = index.references(token.kind, token.key, false, uri).filter((found) => !answered.has(found.uri))
-    return [...local.locations, ...incoming]
+    // declaration, and only the index sees that file (#757). Its own merge decides which of its usages do.
+    const canonical = incoming?.canonical ?? ((at: string) => at)
+    const answered = new Set([uri, ...local.mergedUris].map(canonical))
+    const including = local.declared === undefined ? []
+      : includingReferences(index, uri, local.declared, answered, canonical, incoming?.includesFor ?? sameResolver(includes))
+    return [...local.locations, ...including]
   }
   // Unmerged, an id this document's render drops, or one an earlier host takes, has no usages here; files that include
   // it (only part of it, say) may still reach it.
@@ -57,3 +60,50 @@ export function referencesRequest(
   return [...local.locations, ...workspace.filter((location) => location.uri !== uri)]
 }
 
+
+/** How a references request reaches the workspace files that include the open one. */
+export interface IncomingOptions {
+  /** The include options a workspace file merges with. */
+  includesFor(uri: string): IncludeOptions | undefined
+  /** One identity per file, so a file opened through a symlink is its real path. */
+  canonical?(uri: string): string
+}
+
+// Each file that writes an include directive merges once; one whose merge reads this file resolves its own usages.
+// A usage in a file that itself reads this one counts by that file's own merge, not by the merge of a file including
+// it (which can renumber its ids); a usage in any other file counts by each merge that reads it.
+function includingReferences(index: WorkspaceIndex, uri: string, host: DeclaredHost, answered: Set<string>,
+  canonical: (uri: string) => string, includesFor: (uri: string) => IncludeOptions | undefined): Location[] {
+  const target = canonical(uri)
+  const readers = new Map<string, Location[]>()
+  for (const document of index.sources()) {
+    const file = canonical(document.uri)
+    if (!document.source.includes('{{') || answered.has(file)) continue
+    const includes = includesFor(document.uri)
+    const found = includes?.resolver ? referencesFromIncluder(document.uri, document.source, includes, target, host, canonical) : null
+    if (found) readers.set(file, found)
+  }
+  const seen = new Set<string>()
+  const kept: Location[] = []
+  for (const [reader, found] of readers) {
+    for (const location of found) {
+      const file = canonical(location.uri)
+      // The merge of this file already answered for it and the files it includes.
+      if (answered.has(file) || (file !== reader && readers.has(file))) continue
+      const key = `${file}\u0000${location.range.start.line}:${location.range.start.character}:${location.range.end.line}:${location.range.end.character}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      kept.push(location)
+    }
+  }
+  return kept
+}
+
+// Without a host's per-file options, the open document's resolver serves every file, each merged as its own root.
+function sameResolver(includes: IncludeOptions | undefined): (uri: string) => IncludeOptions | undefined {
+  return (uri) => {
+    if (!includes) return undefined
+    const url = URL.canParse(uri) ? new URL(uri) : undefined
+    return url?.protocol === 'file:' ? { ...includes, sourcePath: decodeURIComponent(url.pathname) } : includes
+  }
+}

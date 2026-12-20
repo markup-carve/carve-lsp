@@ -59,6 +59,7 @@ export function documentReferences(
     mergedUris: model.crossref?.mergedUris() ?? [],
     unanchored: unanchoredDeclarationAt(model, position),
     unrendered: unrenderedUsages(model),
+    declared: declaredHostAt(model, position),
   }
 }
 
@@ -71,6 +72,8 @@ export interface DocumentReferences {
   unanchored: boolean
   /** Where the crossref usages the render does not write start (`line:character` of the index range). */
   unrendered: Set<string>
+  /** The host whose id the cursor declares, if it is on one: its own first line and its column there. */
+  declared: DeclaredHost | undefined
 }
 
 // A host whose id an earlier host took renders no anchor that any usage reaches.
@@ -92,6 +95,72 @@ function unrenderedUsages(model: ReferenceModel): Set<string> {
     unrendered.add(`${start.line}:${start.character}`)
   }
   return unrendered
+}
+
+/**
+ * A host by its own first line and where its span starts: two hosts can start on one line (a quote opening with a
+ * listing), and a list whose item carries its own id starts its span on the list's attribute line. The end is left
+ * out, since a line selection can cut a block short without dropping its id.
+ */
+export interface DeclaredHost { line: number, span: HostSpan | undefined }
+
+type HostSpan = { startLine?: number, startColumn?: number }
+
+function declaredHostAt(model: ReferenceModel, position: Position): DeclaredHost | undefined {
+  const heading = model.sites.find((site) =>
+    site.kind === 'heading' && site.declaration && site.node?.pos !== undefined &&
+    (ownStartLine(site.node.pos, model.lines) === position.line || (site.keyRange !== null && contains(site.keyRange, position))))
+  const pos = heading?.node?.pos
+  if (pos) return { line: ownStartLine(pos, model.lines), span: pos }
+  const caption = captionIdDeclaredAt(model, position) ?? listingDeclaredAt(model, position.line)
+  return caption ? { line: caption.line, span: caption.host as SourcePosition | undefined } : undefined
+}
+
+/**
+ * The usages that `includer`'s own merged resolution sends to `host` in `target`, a file its merge reads:
+ * the root's usages under their authored id range, and those in its other included files. A usage counts by where it
+ * resolves, whatever id the merge gave the host (§19 I5) and whatever other file spells that id too. Null when its merge
+ * does not read `target`.
+ */
+export function referencesFromIncluder(includer: string, source: string, includes: IncludeOptions, target: string, host: DeclaredHost,
+  canonical: (uri: string) => string): Location[] | null {
+  const model = referenceModel(source, includes)
+  const crossref = model.crossref
+  if (!crossref?.merged || !crossref.mergedUris().some((merged) => canonical(merged) === target)) return null
+  const isHost = (pos: SourcePosition): boolean => {
+    const file = crossref.fileOf(pos)
+    return file != null && canonical(file.uri) === target && ownStartLine(pos, file.lines) === host.line &&
+      (host.span === undefined || sameSpan(crossref.hostPos(pos), host.span))
+  }
+  const locations: Location[] = []
+  for (const id of usedIds(model, crossref)) {
+    for (const [xref, collapsed] of [[true, false], [false, false], [false, true]] as const) {
+      const found = crossref.target(id, xref, collapsed)
+      if (!found || !isHost(found.pos)) continue
+      const declaration = declarationAt(model, found.pos, found.kind === 'heading' ? 'heading' : 'caption')
+      locations.push(...collectRefs(includer, model, id, declaration, { includeDeclaration: false }, true))
+      break
+    }
+  }
+  return dedup(locations)
+}
+
+function sameSpan(a: HostSpan, b: HostSpan): boolean {
+  return a.startLine === b.startLine && a.startColumn === b.startColumn
+}
+
+// Every id a usage of the merged document names: the root's sites and the crossrefs and links of its included files.
+function usedIds(model: ReferenceModel, crossref: CrossrefModel): Set<string> {
+  const ids = new Set<string>()
+  for (const site of model.sites) if (site.kind === 'heading' && !site.declaration && site.key !== '') ids.add(site.key)
+  walkNodes(crossref.targets, (node) => {
+    if (fileOf(node) === undefined) return
+    if (node.type === 'xref' && node.namespace === 'heading') ids.add(String(node.key))
+    if (node.type !== 'link' && node.type !== 'image') return
+    const href = crossref.resolvedTarget(node).href
+    if (typeof href === 'string' && href.startsWith('#')) ids.add(href.slice(1))
+  })
+  return ids
 }
 
 function groupAt(uri: string, model: Lookup, position: Position, context: ReferenceContext): Location[] | null {
@@ -317,6 +386,7 @@ function collectRefs(
   id: string,
   declaration: Declaration,
   context: ReferenceContext,
+  keyed = false,
 ): Location[] {
   const locs: Location[] = []
   const defLine = declaration.line
@@ -352,7 +422,7 @@ function collectRefs(
     // A collapsed [text][] reaches headings only - see the note on this function. Its key is the heading the render
     // linked by its text.
     if (site.implicit && declaration.kind !== 'heading') continue
-    locs.push({ uri, range: site.range })
+    locs.push({ uri, range: keyed ? site.keyRange ?? site.range : site.range })
   }
   if (model.crossref?.merged) for (const usage of includedUsages(model.crossref, id, declaration, reachesHere)) locs.push(usage)
 
