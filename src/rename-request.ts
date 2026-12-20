@@ -124,10 +124,11 @@ export function prepareRenameRequest(
   const context = RenameContext.of(source, includes)
   const renamer = renamerAt(context, index, uri, position)
   if (renamer === 'none') return null
-  const local = renamer === 'any' ? prepareRename(source, position, context?.plain) : null
+  const plain = renamer === 'any' ? context?.plain ?? referenceModel(source) : undefined
+  const local = plain ? prepareRename(source, position, plain) : null
   // Plain labels cannot contain another key. Keep their cold path to a single parse.
   if (local && local.range.start.line === local.range.end.line && !/[[@<{]/.test(local.placeholder)) return local
-  const token = index.tokenAt(uri, position)
+  const token = index.tokenAt(uri, position, plain)
   if (local && (!token || token.kind === 'linkref' || token.kind === 'footnote')) return local
   return token && index.canRename(uri, position, true) ? { range: token.range, placeholder: token.key } : null
 }

@@ -12,7 +12,7 @@ import {
   type TextEdit,
   type WorkspaceEdit,
 } from 'vscode-languageserver-types'
-import { inVerbatim, referenceModel } from './reference-sites.js'
+import { inVerbatim, referenceModel, type ReferenceModel } from './reference-sites.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { astOffsetToIndex } from './position.js'
 import { legacyCitationGroups } from './legacy-citation-groups.js'
@@ -56,7 +56,7 @@ export interface IndexedToken {
 }
 
 /** Where a references query starts: a declaration or a usage, and whether that usage is a crossref. */
-export type ReferenceOrigin = Pick<IndexedToken, 'kind' | 'declaration' | 'xref' | 'crossref' | 'numberable'>
+export type ReferenceOrigin = Pick<IndexedToken, 'kind' | 'declaration' | 'xref' | 'crossref' | 'numberable' | 'fragment'>
 
 /**
  * Whether a `</#id>` reaches a declaration: a heading or a numbered host, never a bare block id (carve-js
@@ -190,7 +190,11 @@ export class WorkspaceIndex {
     return document.tokens
   }
 
-  tokenAt(uri: string, position: Position): IndexedToken | null {
+  tokenAt(uri: string, position: Position, parsed?: ReferenceModel): IndexedToken | null {
+    const document = this.#documents.get(uri)
+    if (parsed && document && !document.tokens && this.#scan === scanTokens && parsed.text === document.source.replace(/\r\n?/g, '\n')) {
+      document.tokens = scanTokens(uri, document.source, parsed)
+    }
     const candidates = this.tokens(uri).filter((token) => contains(token.range, position))
     candidates.sort((a, b) => rangeSize(a.range) - rangeSize(b.range))
     return candidates[0] ?? null
@@ -225,7 +229,10 @@ export class WorkspaceIndex {
    */
   references(kind: IndexedKind, key: string, includeDeclaration = false, from?: string, origin?: ReferenceOrigin): Location[] {
     const tokens = this.tokens()
-    const matches = (anchorKind(kind) && origin && from !== undefined
+    // A shadowed or dropped declaration can still be the target of a partial include.
+    // Without that parent's merge the only available evidence is the authored spelling.
+    const needsParent = origin?.declaration && !origin.xref && !origin.fragment
+    const matches = (anchorKind(kind) && origin && !needsParent && from !== undefined
       ? new AnchorIdentity(tokens, key).matches(tokens, from, key, origin)
       : tokens.filter(token => sameIdentity(token, kind, key, from))).filter(token => !token.localDrop)
     const reached = matches.some((token) => token.declaration && crossrefReaches(token))
@@ -318,8 +325,7 @@ export function scanDocument(uri: string, source: string): IndexedToken[] {
   return scanTokens(uri, source).filter((token) => !token.opaque)
 }
 
-function scanTokens(uri: string, source: string): IndexedToken[] {
-  const model = referenceModel(source)
+function scanTokens(uri: string, source: string, model = referenceModel(source)): IndexedToken[] {
   const tokens: IndexedToken[] = []
   for (const site of model.sites) {
     if (site.implicit) {
@@ -350,7 +356,11 @@ function scanTokens(uri: string, source: string): IndexedToken[] {
 /** The citation tokens of a document: the `:cite[...]` extension, its definition lists and the older bracketed forms. */
 export function citationTokens(uri: string, model: ReturnType<typeof referenceModel>): IndexedToken[] {
   const tokens: IndexedToken[] = []
-  // Keep the older bracketed citation forms available for existing documents.
+  // The legacy forms all require an @. Skip their metadata and bracket walks otherwise.
+  if (!model.text.includes('@')) {
+    scanExtensionCitations(tokens, uri, model)
+    return tokens
+  }
   const { lines } = model
   // A bracket the parser reads as a `:cite[...]` or a references term's key is that citation's, not a legacy group.
   const extensionSpans = [...citationExtensionSpans(model), ...definitionSpans(model)]
