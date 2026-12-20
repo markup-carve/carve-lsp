@@ -541,12 +541,13 @@ function textEnd(text: string, node: AstNode, from: number, end: number): number
   return at !== null && at >= from && at < end ? at : null
 }
 
-// Where `value` ends when the source from `from` spells it, an escaping backslash and a continuation line's prefix
-// aside; null when it does not.
+// Where `value` ends when the source from `from` spells it, an escaping backslash, whitespace the parser trims around
+// a line break and a continuation line's prefix aside; null when it does not.
 function spelledEnd(text: string, from: number, value: string): number | null {
   let at = from
   for (let index = 0; index < value.length; index += 1) {
     const char = value[index]
+    if (char === '\n') while (text[at] === ' ' || text[at] === '\t') at += 1
     if (text[at] !== char && text[at] === '\\') at += 1
     if (text[at] !== char) return null
     at += 1

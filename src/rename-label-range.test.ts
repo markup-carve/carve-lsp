@@ -52,3 +52,9 @@ test('a multi-line image alt text is skipped as the parser reads it (#767)', () 
   assert.deepEqual(usageEdits('![a\n  b`][foo]{`][foo]{.c}\n\n[foo]: /u'), ['1:14-1:17'])
   assert.deepEqual(usageEdits('> ![a\n> b`][foo]{`][foo]{.c}\n\n[foo]: /u'), ['1:14-1:17'])
 })
+
+test('a multi-line image alt text with trailing whitespace before the break keeps the label range (#767)', () => {
+  assert.deepEqual(usageEdits('![a \nb][foo]{title=][foo]{x}\n\n[foo]: /u'), ['1:3-1:6'])
+  assert.deepEqual(usageEdits('![a\t \nb][foo]{title=][foo]{x}\n\n[foo]: /u'), ['1:3-1:6'])
+  assert.deepEqual(usageEdits('> ![a  \n> b][foo]{title=][foo]{x}\n\n[foo]: /u'), ['1:5-1:8'])
+})
