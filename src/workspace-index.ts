@@ -12,6 +12,7 @@ import {
 import { inVerbatim, referenceModel } from './reference-sites.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { astOffsetToIndex } from './position.js'
+import { legacyCitationGroups } from './legacy-citation-groups.js'
 import { type InlineNode } from './engine.js'
 
 export type IndexedKind = 'heading' | 'caption' | 'footnote' | 'linkref' | 'citation' | 'snippet'
@@ -391,15 +392,15 @@ export function citationTokens(uri: string, model: ReturnType<typeof referenceMo
     const skip = (character: number): boolean => inVerbatim(model, lineStart + character) || inMetadata(lineStart + character)
     const citationDef = /^(?: {0,3})\[@([^\]]+)\]:/.exec(lineText)
     if (citationDef && !skip(lineText.indexOf('[@'))) push(tokens, uri, 'citation', citationDef[1]!, line, lineText.indexOf(citationDef[1]!), true)
-    for (const group of lineText.matchAll(/\[([^[\]]*@[^^[\]]+)\]/g)) {
+    for (const group of legacyCitationGroups(lineText)) {
       if (citationDef && group.index === lineText.indexOf(`[@${citationDef[1]}]`)) continue
-      const groupStart = lineStart + group.index!
+      const groupStart = lineStart + group.index
       while (extensionSpans[spanAt] && extensionSpans[spanAt]!.end <= groupStart) spanAt += 1
       if (extensionSpans[spanAt] && extensionSpans[spanAt]!.start <= groupStart) continue
       // A key's `@`, or the `+` or `-` signing it, follows no letter or digit: `[a@b.com](#x)` and
       // `[team-@example.org](#x)` are addresses, `[see:@doe]` cites `doe`. An odd run of backslashes escapes it.
-      for (const cite of group[1]!.matchAll(/(?<![\p{L}\p{N}_])(?<![\p{L}\p{N}_][+-])(?<!(?:^|[^\\])\\(?:\\\\)*)[+-]?@([\p{L}\p{N}_:.+-]+)/gu)) {
-        const character = group.index! + 1 + cite.index! + cite[0].indexOf('@') + 1
+      for (const cite of group.body.matchAll(/(?<![\p{L}\p{N}_])(?<![\p{L}\p{N}_][+-])(?<!(?:^|[^\\])\\(?:\\\\)*)[+-]?@([\p{L}\p{N}_:.+-]+)/gu)) {
+        const character = group.index + 1 + cite.index! + cite[0].indexOf('@') + 1
         if (!skip(character)) push(tokens, uri, 'citation', cite[1]!, line, character, false)
       }
     }
