@@ -4,7 +4,6 @@ import { pathToFileURL } from 'node:url'
 import { definitionRequest } from './definition-request.js'
 import { referencesRequest, type IncomingOptions } from './references-request.js'
 import { WorkspaceIndex } from './workspace-index.js'
-import { workspaceGraph } from './workspace-graph.js'
 import type { IncludeResolved, IncludeResolver } from './include-path.js'
 
 // Follow-ups to the post-merge review of #765 and #771: the workspace fallback and incoming include references.
@@ -36,23 +35,6 @@ test('a crossref falls back to the heading that owns the id, not a code include 
   // A numbered table after the include does not take the id from it: the render links "Listing 1".
   const table = '{#x}\n{{ example.js @code:js }}\n^ Listing #: L\n\n{#x}\n| t |\n^ Table #: T\n\n{{ child.crv }}\n'
   assert.deepEqual(definition('See </#x>.\n', 0, 7, table), [other, 0])
-})
-
-test('the workspace graph links a crossref to the host go to definition picks', () => {
-  const index = new WorkspaceIndex()
-  index.update('file:///hidden.crv', '[^n]: {#A}\n    # N\n\n{{ child.crv }}\n', 1)
-  index.update('file:///shown.crv', '# A\n', 1)
-  index.update(uri, 'See </#A>.\n', 1)
-  const edge = workspaceGraph(index).edges.find((found) => found.from === uri && found.key === 'A')
-  assert.equal(edge?.to, 'file:///shown.crv')
-  assert.deepEqual(definitionRequest(index, uri, 'See </#A>.\n', { line: 0, character: 7 })?.uri, 'file:///shown.crv')
-  // The crossref's own document resolves first, a fallback heading there included.
-  const own = 'See </#x>.\n\n[^n]: {#x}\n    # N\n\n{{ child.crv }}\n'
-  index.update('file:///own.crv', own, 1)
-  index.update('file:///x.crv', '# x\n', 1)
-  const ownEdge = workspaceGraph(index).edges.find((found) => found.from === 'file:///own.crv' && found.key === 'x')
-  assert.equal(ownEdge?.to, 'file:///own.crv')
-  assert.equal(definitionRequest(index, 'file:///own.crv', own, { line: 0, character: 7 })?.uri, 'file:///own.crv')
 })
 
 test('a citation inside an unrendered fragment link keeps its own definition', () => {

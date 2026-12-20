@@ -62,12 +62,9 @@ export function crossrefTarget(declaration: ReferenceOrigin): boolean {
   return declaration.kind === 'heading' || declaration.xref === true
 }
 
-/**
- * The declaration a crossref goes to: the host its own document's render gives the id, else a heading or numbered host
- * there, else one an including document may number.
- */
+/** The declaration a crossref goes to: one its own document's render reaches, else one an including document may number. */
 export function crossrefDeclaration<T extends ReferenceOrigin>(candidates: T[]): T | undefined {
-  return candidates.find((found) => found.xref === true) ?? candidates.find(crossrefTarget) ?? candidates.find(crossrefReaches)
+  return candidates.find(crossrefTarget) ?? candidates.find(crossrefReaches)
 }
 
 interface IndexedDocument {

@@ -24,7 +24,7 @@ export function definitionRequest(
   if (usage !== undefined && (token === null || token.kind === 'heading' || token.kind === 'caption')) {
     const candidates = index.definitions('heading', usage.key, uri).filter((found) => found.uri !== uri && !found.localDrop)
     // The host its own render gives the id first wins over one that spells it later (a heading in a footnote).
-    const target = usage.xref ? crossrefDeclaration(candidates)
+    const target = usage.xref ? candidates.find((found) => found.xref === true) ?? crossrefDeclaration(candidates)
       : candidates.find((found) => found.fragment === true) ?? candidates.find((found) => found.kind === 'heading')
     return target ? { uri: target.uri, range: target.range } : null
   }
