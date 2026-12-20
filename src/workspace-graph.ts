@@ -1,6 +1,10 @@
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { crossrefDeclaration, type IndexedToken, type WorkspaceIndex } from './workspace-index.js'
+import { type Position } from 'vscode-languageserver-types'
+import { usageDefinitions, type DefinitionLookup } from './definition.js'
+import { workspaceDefinition } from './definition-request.js'
+import { type IncludeOptions } from './includes.js'
+import { type WorkspaceIndex } from './workspace-index.js'
 
 export type WorkspaceEdgeKind = 'reference' | 'citation' | 'asset' | 'document-link' | 'include'
 
@@ -24,17 +28,24 @@ export interface NavigationEntry {
   line: number
 }
 
-/** Semantic and file dependencies used by navigation, audits, and rebuild tooling. */
-export function workspaceGraph(index: WorkspaceIndex): WorkspaceGraphSnapshot {
+/**
+ * Semantic and file dependencies used by navigation, audits, and rebuild tooling. `includesFor` gives the include
+ * options a document merges with, so an edge goes where go to definition goes in that document.
+ */
+export function workspaceGraph(index: WorkspaceIndex, includesFor?: (uri: string) => IncludeOptions | undefined): WorkspaceGraphSnapshot {
   const documents = index.documents()
   const known = new Set(documents.map(({ uri }) => uri))
   const edges: WorkspaceGraphEdge[] = []
 
   for (const document of documents) {
-    for (const token of document.tokens.filter((item) => !item.declaration)) {
-      // The declaration go to definition picks: a crossref reaches only a heading or a numbered host.
-      const candidates = index.definitions(token.kind, token.key, document.uri)
-      const definition = token.crossref ? crossrefDeclaration(candidates) : candidates[0]
+    const usages = document.tokens.filter((item) => !item.declaration)
+    // A crossref or fragment link resolves in its own document first, as go to definition does.
+    const lookups = usages.some((token) => token.kind === 'heading')
+      ? lookupsByPosition(usageDefinitions(document.uri, document.source, includesFor?.(document.uri)))
+      : new Map<string, DefinitionLookup>()
+    for (const token of usages) {
+      const local = lookups.get(positionKey(token.range.start)) ?? { location: null, final: false }
+      const definition = workspaceDefinition(index, document.uri, local, token)
       edges.push({
         kind: token.kind === 'citation' ? 'citation' : 'reference',
         from: document.uri,
@@ -54,13 +65,13 @@ export function workspaceGraph(index: WorkspaceIndex): WorkspaceGraphSnapshot {
   }
 }
 
-export function backlinks(index: WorkspaceIndex, uri: string): WorkspaceGraphEdge[] {
-  return workspaceGraph(index).edges.filter((edge) => edge.to === uri)
+export function backlinks(index: WorkspaceIndex, uri: string, includesFor?: (uri: string) => IncludeOptions | undefined): WorkspaceGraphEdge[] {
+  return workspaceGraph(index, includesFor).edges.filter((edge) => edge.to === uri)
 }
 
 /** Documents which must be reconsidered when `uri` changes, transitively. */
-export function rebuildImpact(index: WorkspaceIndex, uri: string): string[] {
-  const edges = workspaceGraph(index).edges
+export function rebuildImpact(index: WorkspaceIndex, uri: string, includesFor?: (uri: string) => IncludeOptions | undefined): string[] {
+  const edges = workspaceGraph(index, includesFor).edges
   const affected = new Set<string>()
   const pending = [uri]
   while (pending.length > 0) {
@@ -85,6 +96,14 @@ export function generatedNavigation(index: WorkspaceIndex, uri?: string): Naviga
       line: token.range.start.line,
     }))
     .sort((left, right) => left.uri.localeCompare(right.uri) || left.line - right.line)
+}
+
+function lookupsByPosition(usages: Array<{ position: Position, lookup: DefinitionLookup }>): Map<string, DefinitionLookup> {
+  return new Map(usages.map(({ position, lookup }) => [positionKey(position), lookup]))
+}
+
+function positionKey(position: Position): string {
+  return `${position.line}:${position.character}`
 }
 
 function scanFileDependencies(uri: string, source: string): WorkspaceGraphEdge[] {
