@@ -429,3 +429,42 @@ test('a stale disk heading cannot win over an active numbered host (#769)', () =
   assert.equal(definitionRequest(index, root, 'See </#Café>.', { line: 0, character: 7 }, undefined, canonical)?.uri, table)
   assert.equal(workspaceGraph(index, { canonical }).edges.find(edge => edge.from === root)?.to, table)
 })
+
+test('rename rejects resolver text that disagrees with the indexed host', () => {
+  const { index, source, includes } = book('See </#Y>.', '# Y')
+  index.update(child, '# X', 2)
+  index.update('file:///other.crv', 'See </#X>.', 1)
+  assert.equal(renameRequest(index, root, source, { line: 2, character: 7 }, 'B', includes), null)
+})
+
+test('partial includes preserve unchanged local bindings in the full child', () => {
+  const index = new WorkspaceIndex()
+  const contents = '{id="Café"}\n# First\n\n{#Z}\n# Existing\n\nSee </#Z>.'
+  const { includes } = book('', contents)
+  index.update(root, '{{ child.crv @lines:4-7 }}', 1)
+  index.update(child, contents, 1)
+  const uri = 'file:///other.crv'
+  const source = 'See </#Cafe\u0301>.'
+  index.update(uri, source, 1)
+  assert.equal(renameRequest(index, uri, source, { line: 0, character: 7 }, 'Z', undefined,
+    file => file === root ? includes : undefined), null)
+})
+
+test('a provisional listing does not displace a real workspace heading', () => {
+  const index = new WorkspaceIndex()
+  const source = '{#x}\n{{ example.js @code:js }}\n^ Listing #: L\n\nSee </#x>.'
+  index.update(root, source, 1)
+  index.update(child, '# x', 1)
+  const position = { line: 4, character: 7 }
+  const changes = renameRequest(index, root, source, position, 'B')?.changes
+  assert.ok(changes?.[child])
+  assert.deepEqual(changes[root]?.map(edit => edit.range.start), [position])
+})
+
+test('unresolved collapsed labels keep legacy citation references at both cursor positions', () => {
+  const { index, source, includes } = book('[see:@doe][]\n\n[@doe]: Entry.', '# Other')
+  for (const character of [5, 6]) {
+    const found = referencesRequest(index, root, source, { line: 2, character }, { includeDeclaration: true }, includes)
+    assert.equal(found?.length, 2)
+  }
+})

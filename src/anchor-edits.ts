@@ -29,9 +29,9 @@ export class AnchorEdits {
       if (!changed && !old.related(usage)) continue
       const before = changed ? declaration : old.resolve(usage)
       const after = next.resolve(changed ? { ...usage, key: newName } : usage)
-      if (this.merged.target(usage) !== undefined) {
+      if (changed && this.merged.target(usage) !== undefined) {
         // An include may omit the child's local declaration. Never introduce a conflicting local winner.
-        if (changed && typeof after !== 'string' && after.uri === usage.uri &&
+        if (typeof after !== 'string' && after.uri === usage.uri &&
           (!declaration || after !== this.#after.get(declaration))) return false
         continue
       }

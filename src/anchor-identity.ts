@@ -34,7 +34,7 @@ export class AnchorIdentity {
 
   resolve(usage: Anchor): IndexedToken | string {
     if (usage.crossref) {
-      return this.#hosts.find(host => host.uri === usage.uri && host.xref && host.key === usage.key)
+      return this.#hosts.find(host => host.uri === usage.uri && host.localXref && host.key === usage.key)
         ?? this.#hosts.find(host => host.uri === usage.uri && host.kind === 'heading' && host.key === usage.key)
         ?? this.fallback(usage.uri, usage.key) ?? '\0' + this.#form
     }

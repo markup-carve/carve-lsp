@@ -44,6 +44,7 @@ export interface IndexedToken {
   localDrop?: boolean
   /** A caption declaration a `</#id>` reaches in its own document: a numbered host, not a bare block id (#755). */
   xref?: boolean
+  localXref?: boolean
   /** A block id a fragment link reaches in its own document: the first element the render gives the id. */
   fragment?: boolean
   /**
@@ -349,6 +350,7 @@ function scanTokens(uri: string, source: string, model = referenceModel(source),
     if (site.generated) token.generated = true
     if (site.localDrop) token.localDrop = true
     if (site.xref) token.xref = true
+    if (site.localXref || (site.kind === 'heading' && site.xref)) token.localXref = true
     if (site.fragment) token.fragment = true
     if (site.node?.type === 'xref') token.crossref = true
     if (site.numberable) token.numberable = true
@@ -378,7 +380,7 @@ export function citationTokens(uri: string, model: ReturnType<typeof referenceMo
   const extensionSpans = [...citationExtensionSpans(model), ...definitionSpans(model)]
     .sort((a, b) => a.start - b.start)
   const metadata = linkMetadataSpans(model)
-  const implicitLabels = new Set(model.sites.flatMap(site => site.implicit && site.labelStart ? [model.offsetAt(site.labelStart)] : []))
+  const implicitLabels = new Set(model.sites.flatMap(site => site.implicit && site.key && site.labelStart ? [model.offsetAt(site.labelStart)] : []))
   let spanAt = 0
   let metadataAt = 0
   let offset = 0

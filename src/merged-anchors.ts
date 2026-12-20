@@ -1,3 +1,4 @@
+import { portableIncludePaths } from './include-paths.js'
 import { ActiveFiles } from './active-files.js'
 import { hostShape } from './host-shape.js'
 import type { Position, TextEdit } from 'vscode-languageserver-types'
@@ -10,6 +11,10 @@ import type { Position as SourcePosition } from './engine.js'
 import type { IncludeOptions } from './includes.js'
 import { referenceModel } from './reference-sites.js'
 import type { IndexedToken, WorkspaceIndex } from './workspace-index.js'
+
+function normalized(source: string): string {
+  return source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+}
 
 function place(uri: string, position: Position): string {
   return `${uri}\0${position.line}:${position.character}`
@@ -28,6 +33,7 @@ export class MergedAnchors {
   readonly #replays: AnchorReplay[] = []
   readonly #local = new Map<string, IndexedToken>()
   readonly #files = new Map<string, string>()
+  readonly #stale = new Set<string>()
   readonly #unsafe = new Set<IndexedToken>()
   #built = false
 
@@ -66,7 +72,7 @@ export class MergedAnchors {
   }
 
   unsafe(token: IndexedToken): boolean {
-    return this.#unsafe.has(token)
+    return this.#unsafe.has(token) || this.#stale.has(this.file(token.uri))
   }
 
   preserves(edits: Map<string, TextEdit[]>): boolean {
@@ -125,12 +131,21 @@ export class MergedAnchors {
     }
     this.#hosts.set(key, previous === undefined ? token : null)
     if (token.generated) this.#generated.set(line, token)
-    if (token.xref) this.#local.set(`${uri}\0true\0${token.key}`, token)
+    if (token.localXref) this.#local.set(`${uri}\0true\0${token.key}`, token)
     if (token.fragment) this.#local.set(`${uri}\0false\0${token.key}`, token)
   }
 
   private read(uri: string, source: string, options: IncludeOptions): void {
-    const reads = this.editing ? new ResolverRecord(options.resolver!) : undefined
+    const paths = options.paths ?? portableIncludePaths
+    const reads = this.editing ? new ResolverRecord((path, context) => {
+      const result = options.resolver!(path, context)
+      if (result.ok && result.watch) {
+        const child = this.file(paths.toUri(result.watch))
+        const indexed = this.#active!.chosen.get(child)
+        if (indexed && normalized(indexed.source) !== normalized(result.source)) this.#stale.add(child)
+      }
+      return result
+    }) : undefined
     const model = referenceModel(source, reads ? withResolver(options, reads.recording) : options)
     const tree = model.crossref
     if (!tree?.merged) return

@@ -37,6 +37,7 @@ export interface ReferenceSite {
   localDrop?: boolean
   /** A block id a `</#id>` reaches: a numbered caption host. Any other block id is a fragment anchor only. */
   xref?: boolean
+  localXref?: boolean
   /** A block id whose host a fragment link to it reaches: the first element the render gives the id. */
   fragment?: boolean
   /** A caption that spells a number (`^ Table #: ...`): a document including this one may number it. */
@@ -154,6 +155,7 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
       if (authored) {
         const site: ReferenceSite = {
           kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored,
+          ...(numberable && resolved ? { localXref: true } : {}),
           ...(localDrop ? { localDrop } : {}), ...(xref ? { xref } : {}), ...(fragment ? { fragment } : {}),
           ...(spellsNumber ? { numberable: true } : {}),
         }

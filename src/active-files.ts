@@ -6,8 +6,13 @@ export class ActiveFiles {
   readonly aliases = new Map<string, Set<string>>()
   readonly #ignored = new Set<string>()
 
-  constructor(index: WorkspaceIndex, canonical: (uri: string) => string, openUris?: readonly string[],
+  constructor(index: WorkspaceIndex, resolve: (uri: string) => string, openUris?: readonly string[],
     buffer?: (file: string) => { uri: string } | undefined) {
+    const identities = new Map<string, string>()
+    const canonical = (uri: string): string => {
+      if (!identities.has(uri)) identities.set(uri, resolve(uri))
+      return identities.get(uri)!
+    }
     const sources = index.sources()
     const open = new Map(openUris?.map(uri => [canonical(uri), uri]))
     const aliases = this.aliases
