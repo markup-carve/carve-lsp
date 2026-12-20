@@ -30,7 +30,7 @@ export interface ReferenceSite {
   prefix?: string
   label?: string
   node?: AstNode
-  /** An id this document's own render drops, which a file including it may still render (a snippet decides). */
+  /** An id this document's own render drops, which a file including it may still render. */
   localDrop?: boolean
 }
 
@@ -106,10 +106,11 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
     // An unreferenced footnote renders nothing, so nothing in it declares an id.
     const anchored = crossref.anchored(node)
     const attrId = anchored ? (node.attrs as { id?: string } | undefined)?.id : undefined
-    // Unmerged, a snippet's value is the including file's to decide: only an authored drop is certain.
-    if (at && attrId && declaresBlockId(node, ancestors) && rendersOwnId(crossref.merged ? crossref.resolved(node) : node)) {
+    // A file including this one may still render an id this document's own render drops (a partial include, a
+    // snippet it defines first), so the declaration stays, marked for this document's requests to skip.
+    if (at && attrId && declaresBlockId(node, ancestors)) {
       const authored = blockIdRange(lines, node, attrId, positionAt(at.start))
-      const localDrop = !crossref.merged && !rendersOwnId(crossref.resolved(node))
+      const localDrop = !rendersOwnId(crossref.resolved(node))
       if (authored) sites.push({ kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored, ...(localDrop ? { localDrop } : {}) })
     }
     if (VERBATIM.has(node.type!)) {

@@ -611,3 +611,11 @@ test('definition on a snippet-dependent declaration keeps the index answer (#746
   const index = indexOf({ [ROOT]: source })
   assert.equal(definitionRequest(index, ROOT, source, { line: 2, character: 2 }, includes)?.range.start.line, 2)
 })
+
+test('references on a child id only a partial include renders keep the parent usage (#746)', () => {
+  const child = '{#x}\n{% hidden\ncomment %}\n'
+  const parent = '{{ child.crv @lines:1-2 }}\n\nSee [go](#x).\n'
+  assert.match(rendered(parent, includesOf({ '/book/child.crv': child })), /<p id="x">/)
+  const index = indexOf({ [ROOT]: parent, [childUri('child.crv')]: child })
+  assert.deepEqual(spots(referencesRequest(index, childUri('child.crv'), child, { line: 0, character: 2 }, { includeDeclaration: false })), [[ROOT, 2, 10]])
+})

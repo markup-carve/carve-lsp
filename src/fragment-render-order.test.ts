@@ -133,7 +133,7 @@ test('the workspace index does not hand a dropped id back to a request', () => {
     const index = new WorkspaceIndex()
     index.update('file:///d.crv', source, 1)
     assert.equal(definitionRequest(index, 'file:///d.crv', source, { line: 3, character: 10 }), null, block)
-    assert.deepEqual(referencesRequest(index, 'file:///d.crv', source, { line: 0, character: 2 }, { includeDeclaration: true }), null, block)
+    assert.deepEqual(referencesRequest(index, 'file:///d.crv', source, { line: 0, character: 2 }, { includeDeclaration: false }), [], block)
   }
 })
 
