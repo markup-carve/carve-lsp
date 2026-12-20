@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import type { Location, Position } from 'vscode-languageserver-types'
+import { referencesAt } from './references.js'
+import { referencesRequest } from './references-request.js'
+import { WorkspaceIndex } from './workspace-index.js'
+import type { IncludeResolved, IncludeResolver } from './include-path.js'
+
+const URI = 'file:///doc.crv'
+const withDecl = { includeDeclaration: true }
+
+function starts(found: Location[] | null): string[] | null {
+  return found && found.map((location) => `${location.uri === URI ? '' : `${location.uri.split('/').at(-1)} `}${location.range.start.line}:${location.range.start.character}`)
+}
+
+function both(source: string, position: Position, others: Record<string, string> = {}): { at: string[] | null, request: string[] | null } {
+  const index = new WorkspaceIndex()
+  index.update(URI, source, 1)
+  for (const [name, text] of Object.entries(others)) index.update(`file:///${name}`, text, 1)
+  return {
+    at: starts(referencesAt(URI, source, position, withDecl)),
+    request: starts(referencesRequest(index, URI, source, position, withDecl)),
+  }
+}
+
+// #774: the answer must not depend on where in the usage the cursor sits.
+test('references on an unresolved crossref answer the same anywhere inside it (#774)', () => {
+  const source = '# a\n\nSee </#y> and [t](#y).\n'
+  const others = { 'other.crv': '# y\n\nSee </#y>.\n' }
+  const expected = ['2:7', '2:19', 'other.crv 0:2', 'other.crv 2:7']
+  for (let character = 4; character <= 9; character += 1) {
+    assert.deepEqual(both(source, { line: 2, character }, others).request, expected, `</#y> at ${character}`)
+  }
+  for (let character = 14; character <= 20; character += 1) {
+    assert.deepEqual(both(source, { line: 2, character }, others).request, expected, `[t](#y) at ${character}`)
+  }
+})
+
+test('references on an unresolved crossref with no declaration anywhere answer the same inside it (#774)', () => {
+  const source = '# a\n\nSee </#y> and </#y>.\n'
+  const answers = new Set<string>()
+  for (let character = 4; character <= 9; character += 1) answers.add(JSON.stringify(both(source, { line: 2, character }).request))
+  assert.equal(answers.size, 1, [...answers].join(' | '))
+})
+
+// #776: a citation inside a fragment link's text renders as its own element.
+test('references on a citation inside an explicit fragment link answer the citation (#776)', () => {
+  const source = '# x\n\nSee [:cite[doe]](#x) and </#x>.\n'
+  assert.deepEqual(both(source, { line: 2, character: 12 }), { at: ['2:11'], request: ['2:11'] })
+})
+
+test('a citation inside a fragment link groups with the other citations of its key (#776)', () => {
+  const source = '# x\n\nSee [:cite[doe]](#x) and :cite[doe].\n'
+  assert.deepEqual(both(source, { line: 2, character: 12 }), { at: ['2:11', '2:31'], request: ['2:11', '2:31'] })
+  // Off the citation, the link still answers its heading.
+  assert.deepEqual(both(source, { line: 2, character: 18 }).at, ['0:0', '2:4'])
+})
+
+test('a citation inside a crossref-free text answers its group without a workspace index (#776)', () => {
+  const source = 'See :cite[doe] and :cite[doe].\n'
+  assert.deepEqual(both(source, { line: 0, character: 11 }), { at: ['0:10', '0:25'], request: ['0:10', '0:25'] })
+})
+
+// #778: a file indexed under a symlink and its real path resolves its includes from the real path.
+test('incoming references do not depend on which alias of a file the index read first (#778)', () => {
+  const book: Record<string, string> = {
+    '/book/top.crv': '{{ middle.crv }}\n\nSee </#A>.\n',
+    '/book/middle.crv': '{{ b.crv }}\n\n# A\n',
+    '/book/b.crv': 'b\n',
+  }
+  const real = (file: string): string => file === '/book/links/linked.crv' ? '/book/top.crv' : file
+  const resolver: IncludeResolver = (written, context): IncludeResolved => {
+    const from = context.stack.at(-1) ?? context.sourcePath ?? '/book/x.crv'
+    const id = real(path.posix.join(path.posix.dirname(from), written))
+    const source = book[id]
+    return source === undefined ? { ok: false, id, denial: 'not-found' } : { ok: true, id, watch: id, source, bytes: Buffer.byteLength(source, 'utf8') }
+  }
+  const uri = (file: string): string => pathToFileURL(file).toString()
+  const canonical = (at: string): string => uri(real(new URL(at).pathname))
+  const includes = { resolver, sourcePath: '/book/middle.crv', includeRoot: '/book' }
+  for (const order of [['/book/top.crv', '/book/links/linked.crv'], ['/book/links/linked.crv', '/book/top.crv']]) {
+    const index = new WorkspaceIndex()
+    for (const file of order) index.update(uri(file), book['/book/top.crv']!, 'disk:1')
+    index.update(uri('/book/middle.crv'), book['/book/middle.crv']!, 'disk:1')
+    const found = referencesRequest(index, uri('/book/middle.crv'), book['/book/middle.crv']!, { line: 2, character: 2 }, { includeDeclaration: false },
+      includes, { includesFor: (at) => ({ ...includes, sourcePath: new URL(at).pathname }), canonical })
+    assert.deepEqual((found ?? []).map((location) => `${location.uri.split('/').at(-1)} ${location.range.start.line}:${location.range.start.character}`),
+      ['top.crv 2:7'], order.join(' then '))
+  }
+})
+
+test('a citation in a fragment link on a heading line answers the citation, not the heading (#776)', () => {
+  const source = '# See [:cite[doe]](#x)\n\n:cite[doe] again.\n'
+  assert.deepEqual(both(source, { line: 0, character: 14 }), { at: ['0:13', '2:6'], request: ['0:13', '2:6'] })
+})
+
+test('every citation form and its references entry answer one group (#776)', () => {
+  const source = 'See :cite[doe] and [@doe].\n\n::: references\n:: doe\n: Doe.\n:::\n'
+  const group = ['0:10', '0:21', '3:3']
+  for (const character of [11, 20, 21]) assert.deepEqual(both(source, { line: 0, character }), { at: group, request: group }, `at ${character}`)
+  assert.deepEqual(both(source, { line: 3, character: 3 }), { at: group, request: group })
+})
+
+function workspace(book: Record<string, string>, file: string, position: Position): string[] {
+  const resolver: IncludeResolver = (written): IncludeResolved => {
+    const id = `/book/${written}`
+    const source = book[id]
+    return source === undefined ? { ok: false, id, denial: 'not-found' } : { ok: true, id, watch: id, source, bytes: Buffer.byteLength(source, 'utf8') }
+  }
+  const uri = (at: string): string => pathToFileURL(at).toString()
+  const index = new WorkspaceIndex()
+  for (const [at, source] of Object.entries(book)) index.update(uri(at), source, 'disk:1')
+  const includes = { resolver, sourcePath: file, includeRoot: '/book' }
+  const found = referencesRequest(index, uri(file), book[file]!, position, { includeDeclaration: false }, includes,
+    { includesFor: (from) => ({ ...includes, sourcePath: new URL(from).pathname }) })
+  return (found ?? []).map((location) => `${location.uri.split('/').at(-1)} ${location.range.start.line}:${location.range.start.character}`).sort()
+}
+
+test('a citation on a heading line answers its group across files from any column of it (#776)', () => {
+  const book = { '/book/a.crv': '# See [:cite[doe]](#x)\n', '/book/b.crv': 'See </#See-doe> and :cite[doe].\n' }
+  for (const character of [7, 9, 13, 15]) {
+    assert.deepEqual(workspace(book, '/book/a.crv', { line: 0, character }), ['a.crv 0:13', 'b.crv 0:26'], `at ${character}`)
+  }
+})
+
+test('verbatim text inside a fragment link answers nothing (#774)', () => {
+  const source = '# x\n\nSee [go `code`](#x).\n'
+  assert.deepEqual(both(source, { line: 2, character: 10 }), { at: null, request: null })
+})
+
+test('a footnote inside a citation answers its own group (#776)', () => {
+  const source = 'See :cite[doe[^n]] and [^n].\n\n[^n]: Note.\n'
+  const found = both(source, { line: 0, character: 15 })
+  assert.deepEqual(found, { at: ['0:13', '0:23', '2:0'], request: found.request })
+  assert.deepEqual(found.request, ['0:15', '0:25', '2:2'])
+})
+
+test('a citation key on a wrapped line or after a nested link answers its group (#776)', () => {
+  for (const [source, position, group] of [
+    // The wrapped key is `foo bar`, as the engine folds it.
+    ['See :cite[foo\nbar] and :cite[foo bar].\n', { line: 1, character: 1 }, ['0:10', '1:15']],
+    ['See :cite[[foo](https://x.test); bar] and :cite[bar].\n', { line: 0, character: 34 }, ['0:33', '0:48']],
+  ] as const) {
+    assert.deepEqual(both(source, position), { at: [...group], request: [...group] }, source)
+  }
+})

@@ -1,7 +1,7 @@
 import { type Location, type Position, type ReferenceContext } from 'vscode-languageserver-types'
-import { documentReferences, referencesAt, referencesFromIncluder, type DeclaredHost } from './references.js'
-import { collapsedReferenceAt, referenceModel } from './reference-sites.js'
-import { type WorkspaceIndex } from './workspace-index.js'
+import { citationKeyAt, documentReferences, referencesFromIncluder, referencesIn, type DeclaredHost } from './references.js'
+import { citationInUsage, collapsedReferenceAt, crossrefUsageAt, inVerbatim, referenceModel, type ReferenceModel } from './reference-sites.js'
+import { type IndexedToken, type WorkspaceIndex } from './workspace-index.js'
 import { type IncludeOptions } from './includes.js'
 
 /**
@@ -18,8 +18,17 @@ export function referencesRequest(
   includes?: IncludeOptions,
   incoming?: IncomingOptions,
 ): Location[] | null {
-  const token = index.tokenAt(uri, position)
-  if (!token) return referencesAt(uri, source, position, context, includes)
+  // One model serves the lookup and the document's own answer.
+  let model: ReferenceModel | undefined
+  const built = (): ReferenceModel => model ??= referenceModel(source, includes)
+  const indexed = index.tokenAt(uri, position)
+  // A citation answers its own group from anywhere on it, inside a link or a heading line too (#776).
+  // Only where the document's model is built anyway: a footnote or link reference token answers by itself.
+  const key = indexed === null || indexed.kind === 'heading' || indexed.kind === 'caption' ? citationKeyAt(built(), position) : undefined
+  if (key === null) return []
+  if (key !== undefined) return index.references('citation', key, context.includeDeclaration, uri)
+  const token = indexed ?? usageToken(index, uri, built(), position)
+  if (!token) return referencesIn(uri, built(), position, context)
   const crossrefToken = token.kind === 'heading' || token.kind === 'caption'
   // The standalone index reads a collapsed reference only a merge resolves as a link reference.
   const collapsed = token.kind === 'linkref' && includes?.resolver !== undefined &&
@@ -28,7 +37,7 @@ export function referencesRequest(
   // A usage is looked up as a usage, so a heading line around it does not take over. A usage that resolves in this
   // document always reaches itself; none reaching it means the id is declared elsewhere - unless a merge ran, whose
   // answer, a miss or a declaration another host shadows included, is the render's: no file is matched by spelling.
-  const local = documentReferences(uri, source, position, context, includes, !token.declaration)
+  const local = documentReferences(uri, source, position, context, includes, !token.declaration, built())
   if (local.merged && (crossrefToken || local.usage !== undefined)) {
     // A usage inside a heading line is no declaration of the heading's id.
     const declaration = crossrefToken && token.declaration && local.usage === undefined
@@ -62,6 +71,19 @@ export function referencesRequest(
 }
 
 
+// The index holds a usage by its id only: anywhere else inside the usage (`</#`, a link's text) asks for that id (#774).
+// A merge may resolve the usage to another id than the standalone index reads; the authored key range is the same.
+function usageToken(index: WorkspaceIndex, uri: string, model: ReferenceModel, position: Position): IndexedToken | null {
+  // Verbatim text inside the link text answers nothing, as in the document's own lookup.
+  if (inVerbatim(model, model.offsetAt(position))) return null
+  const usage = crossrefUsageAt(model, position)
+  if (!usage?.keyRange || citationInUsage(model, usage, position)) return null
+  const start = usage.keyRange.start
+  const token = index.tokenAt(uri, start)
+  return token?.kind === 'heading' && !token.declaration && token.range.start.line === start.line &&
+    token.range.start.character === start.character ? token : null
+}
+
 /** How a references request reaches the workspace files that include the open one. */
 export interface IncomingOptions {
   /** The include options a workspace file merges with. */
@@ -88,8 +110,9 @@ function includingReferences(index: WorkspaceIndex, uri: string, host: DeclaredH
   for (const document of index.sources()) {
     const file = canonical(document.uri)
     const known = files.get(file)
-    if (known === undefined) files.set(file, buffer(file) ?? document)
-    // The later read's text under the first alias's uri, which keeps the base relative includes resolve from.
+    // A disk snapshot merges from its real path, whichever alias the index read first (#778); a buffer from its own uri.
+    if (known === undefined) files.set(file, buffer(file) ?? { ...document, uri: file })
+    // The later read's text, under the real path relative includes resolve from.
     else if (known.disk && document.disk && document.read > known.read!) files.set(file, { ...known, source: document.source, read: document.read })
   }
   const readers = new Map<string, Location[]>()

@@ -357,6 +357,14 @@ function scanTokens(uri: string, source: string): IndexedToken[] {
     if (site.kind === 'snippet' && site.declaration) token.label = `$${site.key}`
     tokens.push(token)
   }
+  tokens.push(...citationTokens(uri, model))
+  tokens.sort((a, b) => a.range.start.line - b.range.start.line || a.range.start.character - b.range.start.character)
+  return dedupe(tokens)
+}
+
+/** The citation tokens of a document: the `:cite[...]` extension, its definition lists and the older bracketed forms. */
+export function citationTokens(uri: string, model: ReturnType<typeof referenceModel>): IndexedToken[] {
+  const tokens: IndexedToken[] = []
   // Keep the older bracketed citation forms available for existing documents.
   const { lines } = model
   const extensionSpans = citationExtensionSpans(model)
@@ -381,8 +389,7 @@ function scanTokens(uri: string, source: string): IndexedToken[] {
     }
   }
   scanExtensionCitations(tokens, uri, model)
-  tokens.sort((a, b) => a.range.start.line - b.range.start.line || a.range.start.character - b.range.start.character)
-  return dedupe(tokens)
+  return tokens
 }
 
 function citationExtensionSpans(model: ReturnType<typeof referenceModel>): Array<{ start: number; end: number }> {
