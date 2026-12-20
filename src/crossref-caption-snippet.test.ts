@@ -265,3 +265,20 @@ test('crossref completion offers a root id an included numbered host wins over a
   const includes = includesOf({ '/book/child.crv': '{#x}\n| a |\n^ Table #: Child\n' })
   completionAgrees(root, 'x', 'Table 1', 'Table 1 (table)', includes)
 })
+
+test('a heading the merged render drops does not take a root caption id in completion (#745)', () => {
+  const root = '{{ child.crv }}\n\n[^n]: {#x}\n    # H\n\n{#x}\n![a](a.png)\n^ Figure #: F\n\nSee </#x>.\n'
+  completionAgrees(root, 'x', 'Figure 1', 'Figure 1 (figure)', includesOf({ '/book/child.crv': 'Plain.\n' }))
+})
+
+test('a root caption id the merge leaves unresolved is not offered from the workspace (#745)', () => {
+  const root = '{{ child.crv }}\n\n{#x}\n> q\n^ plain caption\n\nSee </#x>.\n'
+  const includes = includesOf({ '/book/child.crv': 'Plain.\n' })
+  assert.equal(linkText(root, 'x', includes), undefined)
+  const at = root.indexOf('</#x>') + 3
+  const lines = root.slice(0, at).split('\n')
+  const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }
+  const workspaceTokens = [{ kind: 'caption' as const, key: 'x', uri: 'file:///book/other.crv', range, declaration: true }]
+  const items = completionAt(root, { line: lines.length - 1, character: lines.at(-1)!.length }, { includes, workspaceTokens })
+  assert.equal(items.find((item) => item.label === 'x'), undefined)
+})
