@@ -253,3 +253,44 @@ test('a hidden usage cannot enter workspace fallback by normalization (#769)', (
   assert.deepEqual(referencesRequest(index, root, '# Café', position, { includeDeclaration: false }), [])
   assert.deepEqual(Object.keys(renameRequest(index, root, '# Café', position, 'B')?.changes ?? {}), [root])
 })
+
+test('replay rejects edits that invalidate section or line selections (#769)', () => {
+  for (const selector of ['#A', '@lines:1-1']) {
+    const { index, includes } = book('', '# A')
+    const source = `# A\n\n{{ child.crv ${selector} }}\n\nSee </#A-2>.`
+    index.update(root, source, 2)
+    assert.equal(renameRequest(index, root, source, { line: 4, character: 8 }, 'Z', includes), null)
+  }
+})
+
+test('replay honors reservations by explicit ids and independent numeric headings (#769)', () => {
+  for (const host of ['# Other', 'text', '| t |\n^ Table #: T']) {
+    const { index, includes, source } = book(`{#A}\n${host}\n\nSee </#A-2>.`, '# A')
+    assert.equal(renameRequest(index, root, source, { line: 2, character: 2 }, 'Z', includes), null)
+  }
+  const { index, includes } = book('', '# Chapter 1')
+  const source = '# Chapter\n\n{{ child.crv }}\n\nSee </#Chapter-1>.'
+  index.update(root, source, 2)
+  assert.ok(renameRequest(index, root, source, { line: 0, character: 2 }, 'Z', includes))
+})
+
+test('a shared usage with one reachable host still reports that group (#769)', () => {
+  const contents = 'See </#X>.'
+  const { index, includes } = book('# X', contents)
+  index.update('file:///book/second.crv', '{{ child.crv }}', 1)
+  const includesFor = (file: string) => ({ ...includes, sourcePath: new URL(file).pathname })
+  const pos = { line: 0, character: 7 }
+  const refs = referencesRequest(index, child, contents, pos, { includeDeclaration: true }, undefined, { includesFor })
+  assert.deepEqual(refs?.map(ref => ref.uri).sort(), [child, root])
+  assert.equal(renameRequest(index, child, contents, pos, 'Z', undefined, includesFor), null)
+})
+
+test('local fallback heading wins before workspace lookup when merging is disabled (#769)', () => {
+  const index = new WorkspaceIndex()
+  const source = '{{ child.crv }}\n\n[^n]: {#x}\n    # Parent\n\nSee </#x>.'
+  index.update(root, source, 1)
+  index.update(child, '# x', 1)
+  const edits = renameRequest(index, root, source, { line: 5, character: 7 }, 'Z')
+  assert.deepEqual(edits?.changes?.[root]?.map(edit => edit.range.start.line), [2, 5])
+  assert.equal(edits?.changes?.[child], undefined)
+})

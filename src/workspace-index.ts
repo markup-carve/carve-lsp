@@ -315,6 +315,7 @@ export class WorkspaceIndex {
       edits.set(token.uri, entries)
     }
     if (target.kind === 'citation' && !citationRenamePreservesKeys(this.#documents, edits, target.key, newName)) return null
+    if (anchorKind(target.kind) && merged && !merged.preserves(edits)) return null
     return { changes: Object.fromEntries(edits) }
   }
 }

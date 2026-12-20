@@ -1,6 +1,9 @@
 import type { Position } from 'vscode-languageserver-types'
 import { walkNodes } from './ast-walk.js'
-import { anchorHeadingId, crossrefScopeNodes } from './crossref-scope.js'
+import { diskIncludes } from './disk-includes.js'
+import { AnchorReplay } from './anchor-replay.js'
+import { ResolverRecord, withResolver } from './snippet-gate.js'
+import type { TextEdit } from 'vscode-languageserver-types'
 import type { CrossrefModel } from './crossref-model.js'
 import type { Position as SourcePosition } from './engine.js'
 import type { IncludeOptions } from './includes.js'
@@ -19,7 +22,8 @@ export class MergedAnchors {
   readonly #ignored = new Set<string>()
   readonly #generated = new Map<string, IndexedToken>()
   readonly #children = new Set<IndexedToken>()
-  readonly #merged = new Set<string>()
+  readonly #own = new Map<IndexedToken, IndexedToken | null>()
+  readonly #replays: AnchorReplay[] = []
   readonly #local = new Map<string, IndexedToken>()
   readonly #files = new Map<string, string>()
   readonly #unsafe = new Set<IndexedToken>()
@@ -36,17 +40,31 @@ export class MergedAnchors {
 
   target(token: IndexedToken): IndexedToken | null | undefined {
     if (!this.active(token)) return null
+    if (this.#own.has(token)) return this.#own.get(token)
     const answers = this.#answers.get(token)
     if (!answers) return this.#children.has(token) ? null : undefined
-    return answers.size === 1 ? answers.values().next().value : null
+    let winner: IndexedToken | null = null
+    for (const host of answers) {
+      if (!host) continue
+      if (winner) return null
+      winner = host
+    }
+    return winner
   }
 
   reaches(usage: IndexedToken, target: IndexedToken): boolean {
+    if (this.#own.has(usage)) return this.#own.get(usage) === target
     return this.#answers.get(usage)?.has(target) ?? false
   }
 
   unsafe(token: IndexedToken): boolean {
     return this.#unsafe.has(token)
+  }
+
+  preserves(edits: Map<string, TextEdit[]>): boolean {
+    const changes = new Map<string, TextEdit[]>()
+    for (const [uri, entries] of edits) changes.set(this.file(uri), entries)
+    return this.#replays.every(replay => replay.preserves(changes))
   }
 
   private file(uri: string): string {
@@ -58,19 +76,21 @@ export class MergedAnchors {
   private build(): void {
     this.#built = true
     const sources = this.index.sources()
+    const aliases = new Map<string, Set<string>>()
     const chosen = new Map<string, typeof sources[number]>()
     for (const doc of sources) {
       const file = this.file(doc.uri)
+      if (doc.disk) aliases.set(file, (aliases.get(file) ?? new Set()).add(doc.uri))
       const prior = chosen.get(file)
       if (!prior || (prior.disk !== doc.disk ? prior.disk : prior.read < doc.read)) chosen.set(file, doc)
     }
     for (const doc of sources) if (chosen.get(this.file(doc.uri)) !== doc) this.#ignored.add(doc.uri)
     if (!sources.some(doc => doc.source.includes('{{'))) return
     for (const token of this.index.tokens()) if (!this.#ignored.has(token.uri)) this.add(token)
-    for (const { uri, source } of chosen.values()) {
+    for (const [file, { uri, source, disk }] of chosen) {
       if (!source.includes('{{')) continue
-      const options = this.includesFor(uri)
-      if (options?.resolver) this.read(uri, source, options)
+      const roots = disk ? diskIncludes(file, aliases.get(file)!, this.includesFor) : [{ uri, includes: this.includesFor(uri) }]
+      for (const root of roots) if (root.includes?.resolver) this.read(root.uri, source, root.includes)
     }
     this.finish()
   }
@@ -80,7 +100,7 @@ export class MergedAnchors {
     // even if a parent shadows the snippet containing the usage.
     for (const usage of this.#children) {
       const file = this.file(usage.uri)
-      if (this.#merged.has(file) || usage.locallyHidden) continue
+      if (this.#own.has(usage) || usage.locallyHidden) continue
       const local = this.#local.get(`${file}\0${!!usage.crossref}\0${usage.key}`)
       if (local) this.answer(usage, local)
     }
@@ -109,18 +129,17 @@ export class MergedAnchors {
   }
 
   private read(uri: string, source: string, options: IncludeOptions): void {
-    const model = referenceModel(source, options)
+    const reads = new ResolverRecord(options.resolver!)
+    const model = referenceModel(source, withResolver(options, reads.recording))
     const tree = model.crossref
     if (!tree?.merged) return
     const file = this.file(uri)
-    this.#merged.add(file)
-    const linked = new Set<string>()
+    this.#replays.push(new AnchorReplay(file, source, options, reads, tree, this.canonical))
     for (const site of model.sites) {
       if (site.kind !== 'heading' || site.declaration || site.implicit) continue
       const usage = this.#usages.get(place(file, site.range.start))
       const id = site.node && tree.anchored(site.node) ? site.key : undefined
-      if (id) linked.add(id)
-      if (usage) this.record(usage, tree, uri, source, id)
+      if (usage) this.#own.set(usage, this.record(usage, tree, uri, source, id))
     }
     walkNodes(tree.targets, (node, ancestors) => {
       if (!node.pos || !('file' in node.pos) || !['xref', 'link', 'image'].includes(node.type!)) return
@@ -133,32 +152,11 @@ export class MergedAnchors {
       const href = tree.resolvedTarget(node).href
       const authored = usage.crossref && ancestors.some(parent => parent.type === 'snippet_definition')
       const id = typeof href === 'string' && href.startsWith('#') ? href.slice(1) : authored ? usage.key : undefined
-      if (id) linked.add(id)
       this.record(usage, tree, uri, source, id)
     })
-    this.guardRenumbering(tree, uri, source, linked)
   }
 
-  /** Materializing an earlier id can renumber every later occurrence of the same generated name. */
-  private guardRenumbering(tree: CrossrefModel, uri: string, source: string, linked: ReadonlySet<string>): void {
-    const later = new Set<string>()
-    const nodes = crossrefScopeNodes(tree.targets)
-    for (let i = nodes.length - 1; i >= 0; i--) {
-      const node = nodes[i]!
-      if (node.type !== 'heading' || !node.pos) continue
-      const id = anchorHeadingId(tree.targets, node as { generatedId?: string; attrs?: { id?: string } })
-      if (!id) continue
-      const at = tree.locate(uri, node.pos as SourcePosition, source)
-      if (!at) continue
-      const line = `${this.file(at.uri)}\0${at.range.start.line}`
-      const token = this.#generated.get(line) ?? this.#hosts.get(`${line}\0heading\0${id}`)
-      const base = id.replace(/-[0-9]+$/, '')
-      if (token && (later.has(id) || later.has(base))) this.#unsafe.add(token)
-      if (token?.generated && base !== id && linked.has(id)) later.add(base)
-    }
-  }
-
-  private record(usage: IndexedToken, tree: CrossrefModel, uri: string, source: string, id?: string): void {
+  private record(usage: IndexedToken, tree: CrossrefModel, uri: string, source: string, id?: string): IndexedToken | null {
     const key = id && usage.crossref ? tree.xrefId(id) ?? id : id
     const host = key ? tree.target(key, !!usage.crossref) : null
     const at = host && tree.locate(uri, host.pos, source)
@@ -167,12 +165,13 @@ export class MergedAnchors {
     const kind = host.kind === 'heading' ? 'heading' : 'caption'
     const target = this.#hosts.get(`${line}\0${kind}\0${key}`) ??
       (host.kind === 'heading' ? this.#generated.get(line) : undefined)
-    this.answer(usage, target ?? null)
+    return this.answer(usage, target ?? null)
   }
 
-  private answer(usage: IndexedToken, target: IndexedToken | null): void {
+  private answer(usage: IndexedToken, target: IndexedToken | null): IndexedToken | null {
     let answers = this.#answers.get(usage)
     if (!answers) this.#answers.set(usage, answers = new Set())
     answers.add(target)
+    return target
   }
 }

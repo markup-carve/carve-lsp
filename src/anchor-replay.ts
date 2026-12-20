@@ -1,0 +1,69 @@
+import type { TextEdit } from 'vscode-languageserver-types'
+import type { CrossrefModel } from './crossref-model.js'
+import { crossrefScopeNodes } from './crossref-scope.js'
+import { portableIncludePaths } from './include-paths.js'
+import type { IncludeOptions } from './includes.js'
+import { referenceModel } from './reference-sites.js'
+import { ResolverRecord, withResolver } from './snippet-gate.js'
+import { utf8Length } from './engine.js'
+
+/** Apply disjoint source edits in one pass. Positions count UTF-16 code units. */
+function edited(source: string, edits?: TextEdit[]): string {
+  if (!edits) return source
+  const lines = [0]
+  for (const match of source.matchAll(/\r\n?|\n/g)) lines.push(match.index + match[0].length)
+  const changes = edits.map(({ range, newText }) => ({
+    from: lines[range.start.line]! + range.start.character,
+    to: lines[range.end.line]! + range.end.character,
+    newText,
+  })).sort((a, b) => a.from - b.from)
+  const parts: string[] = []
+  let offset = 0
+  for (const change of changes) {
+    parts.push(source.slice(offset, change.from), change.newText)
+    offset = change.to
+  }
+  return parts.join('') + source.slice(offset)
+}
+
+/** The same anchor can change id and line. Its place in the rendered document must stay the same. */
+function bindings(tree: CrossrefModel): string[] {
+  const nodes = crossrefScopeNodes(tree.targets)
+  const order = new Map<object, number>()
+  nodes.forEach((node, at) => { if (node.pos) order.set(node.pos, at) })
+  return nodes.map(node => {
+    const file = node.pos && 'file' in node.pos ? node.pos.file : ''
+    const kind = `${file}\0${node.type}`
+    if (node.type !== 'xref' && node.type !== 'link' && node.type !== 'image') return kind
+    const href = tree.resolvedTarget(node).href
+    const id = typeof href === 'string' && href.startsWith('#') ? href.slice(1)
+      : node.type === 'xref' && node.namespace === 'heading' && typeof node.key === 'string' ? node.key : undefined
+    const host = id && tree.target(id, node.type === 'xref', node.namespace === 'link')
+    return host ? `${kind}\0${order.get(host.pos)}` : kind
+  })
+}
+
+/** Re-evaluate only affected merges, using the original reads so no file is reopened. */
+export class AnchorReplay {
+  constructor(private readonly file: string, private readonly source: string, private readonly options: IncludeOptions,
+    private readonly reads: ResolverRecord, private readonly original: CrossrefModel,
+    private readonly canonical: (uri: string) => string) {}
+
+  preserves(changes: ReadonlyMap<string, TextEdit[]>): boolean {
+    if (!changes.has(this.file) && !this.original.mergedUris().some(uri => changes.has(this.canonical(uri)))) return true
+    const paths = this.options.paths ?? portableIncludePaths
+    const replay = withResolver(this.options, (path, context) => {
+      const result = this.reads.replay(path, context)
+      if (!result.ok || !result.watch) return result
+      const edits = changes.get(this.canonical(paths.toUri(result.watch)))
+      if (!edits) return result
+      const source = edited(result.source, edits)
+      return { ...result, source, bytes: utf8Length(source) }
+    })
+    const after = referenceModel(edited(this.source, changes.get(this.file)), replay).crossref
+    if (!after?.merged) return false
+    const before = bindings(this.original)
+    const next = bindings(after)
+    return before.length === next.length && before.every((entry, at) => entry === next[at])
+  }
+}
