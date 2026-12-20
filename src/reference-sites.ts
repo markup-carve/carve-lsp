@@ -1,7 +1,7 @@
 import { type Position, type Range } from 'vscode-languageserver-types'
 import { parse, type Document, type Position as SourcePosition } from './engine.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
-import { CrossrefModel, declaresBlockId, rendersOwnId, VERBATIM } from './crossref-model.js'
+import { CrossrefModel, declaresBlockId, rendersOwnId, VERBATIM, type CrossrefTarget } from './crossref-model.js'
 import { isPanel } from './captions.js'
 import { type IncludeOptions } from './includes.js'
 import { astColumnToCharacter, astOffsetToIndex } from './position.js'
@@ -122,7 +122,12 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
       // Only a captioned host, a panel or a code include can draw a number, and a crossref reaches the first numbered one.
       const numberable = node.caption !== undefined || node.type === 'include' || ancestors.some((ancestor) => ancestor.type === 'figure_group')
       const host = crossref.twin(node)?.pos as SourcePosition | undefined
-      const xref = numberable && ((host !== undefined && crossref.target(attrId, true)?.pos === crossref.hostPos(host)) || numberedInclude(node))
+      // An unresolved numbered code include may draw the number in an including file, unless a heading or an earlier
+      // numbered host wins the id. A host in an unreferenced footnote is only a fallback: a rendered include beats it.
+      const xrefTarget = crossref.target(attrId, true)
+      const winner = xrefTarget !== null && (crossref.reaches(xrefTarget) || !crossref.reachesPos(host)) &&
+        (xrefTarget.kind === 'heading' || startsBefore(xrefTarget.pos, host))
+      const xref = numberable && ((host !== undefined && xrefTarget?.pos === crossref.hostPos(host)) || (!winner && numberedInclude(node)))
       const fragment = host !== undefined && crossref.target(attrId, false)?.pos === crossref.hostPos(host)
       // A panel draws its number from its group's caption, any other host (a code include's listing too) from its own.
       const parent = ancestors.at(-1)
@@ -156,12 +161,17 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
         const prefix = lineText.slice(0, positionAt(at.start).character)
         const authored = authoredId(lines, firstLine(node, lineIndex), lineIndex, id)
         const textStart = first ? index(first.pos!.startOffset!) : at.end
+        // Whether the render gives this heading the id a crossref or a fragment link reaches, or an earlier host takes it.
+        const own = crossref.twin(node)?.pos
+        const owns = (target: CrossrefTarget | null): boolean => own !== undefined && target?.pos === own && crossref.reaches(target)
+        const xref = owns(crossref.target(id, true))
+        const fragment = owns(crossref.target(id, false))
         sites.push({
           kind: 'heading', key: id, declaration: true, node, prefix,
           label: inlineText(children) || id,
           range: range(textStart, at.end),
           keyRange: authored,
-          ...(authored ? {} : { generated: true }),
+          ...(authored ? {} : { generated: true }), ...(xref ? { xref } : {}), ...(fragment ? { fragment } : {}),
         })
         return
       }
@@ -289,6 +299,11 @@ export function crossrefUsageAt(model: ReferenceModel, position: Position): Refe
   return usage
 }
 
+/** Whether the cursor is on a citation (`:cite[...]`) inside a usage's link text, which navigates on its own. */
+export function citationInUsage(model: ReferenceModel, usage: ReferenceSite, position: Position): boolean {
+  return usage.node !== undefined && inExtension(model, usage.node, model.offsetAt(position))
+}
+
 // Whether the index lies in a citation (`:cite[...]`) inside the link text, which navigates on its own.
 function inExtension(model: ReferenceModel, node: AstNode, index: number): boolean {
   let inside = false
@@ -344,6 +359,10 @@ function size(range: Range): number {
 
 // Where a block's authored id is written: its opener or an attribute line of its span.
 // A code include becomes its listing only where a merge expands it; a numbered caption already says it is numbered.
+function startsBefore(pos: SourcePosition, host: SourcePosition | undefined): boolean {
+  return host?.startOffset !== undefined && pos.startOffset !== undefined && pos.startOffset < host.startOffset
+}
+
 function numberedInclude(node: AstNode): boolean {
   return node.type === 'include' && numberedCaption(node)
 }

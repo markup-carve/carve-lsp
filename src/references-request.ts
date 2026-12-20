@@ -83,10 +83,14 @@ function includingReferences(index: WorkspaceIndex, uri: string, host: DeclaredH
   buffer: (canonical: string) => { uri: string, source: string } | undefined): Location[] {
   const target = canonical(uri)
   // One source per file: the index can hold a disk snapshot under the real path beside a buffer open under a link.
-  const files = new Map<string, { uri: string, source: string }>()
+  // Without an open buffer, of two disk reads of one file the later wins: a close refreshes only the alias it closed.
+  const files = new Map<string, { uri: string, source: string, read?: number, disk?: boolean }>()
   for (const document of index.sources()) {
     const file = canonical(document.uri)
-    if (!files.has(file)) files.set(file, buffer(file) ?? { uri: document.uri, source: document.source })
+    const known = files.get(file)
+    if (known === undefined) files.set(file, buffer(file) ?? document)
+    // The later read's text under the first alias's uri, which keeps the base relative includes resolve from.
+    else if (known.disk && document.disk && document.read > known.read!) files.set(file, { ...known, source: document.source, read: document.read })
   }
   const readers = new Map<string, Location[]>()
   for (const [file, document] of files) {
