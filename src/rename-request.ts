@@ -2,7 +2,7 @@ import { type Position, type Range, type WorkspaceEdit } from 'vscode-languagese
 import { prepareRename, renameEdits } from './rename.js'
 import { contains, referenceModel, siteAt, type ReferenceModel, type ReferenceSite } from './reference-sites.js'
 import { holdsInclude } from './crossref-model.js'
-import { type WorkspaceIndex } from './workspace-index.js'
+import { type IndexedToken, type WorkspaceIndex } from './workspace-index.js'
 import { type IncludeOptions } from './includes.js'
 
 /**
@@ -14,6 +14,7 @@ class RenameContext {
   #plain: ReferenceModel | undefined
   #merged: ReferenceModel | null | undefined
   #bound: Set<string> | undefined
+  #labels?: Set<number>
   #headingSpans: Set<string> | undefined
 
   private constructor(private readonly source: string, private readonly includes: IncludeOptions) {}
@@ -56,6 +57,15 @@ class RenameContext {
     return this.#headingSpans.has(spanKey(site.range))
   }
 
+  /** Only the bracket group itself can be heading text. A nested citation owns its own brackets. */
+  headingLabel(token: IndexedToken): boolean {
+    if (token.kind !== 'citation' || token.declaration || token.citeStart !== undefined) return false
+    this.#labels ??= new Set((this.merged?.sites ?? []).flatMap(site =>
+      site.implicit && site.key && site.labelStart ? [this.plain.offsetAt(site.labelStart)] : []))
+    const offset = this.plain.offsetAt(token.range.start)
+    return this.#labels.has(this.plain.text.lastIndexOf('[', offset) + 1)
+  }
+
   /** The link references holding the position, innermost first; one that ends there leaves the next character to its host. */
   referencesAt(position: Position): ReferenceSite[] {
     return this.plain.sites
@@ -74,6 +84,7 @@ function renamerAt(context: RenameContext | null, index: WorkspaceIndex, uri: st
   if (host < 0) return 'any'
   if (references.slice(0, host).some((site) => site.keyRange !== null && contains(site.keyRange, position))) return 'any'
   const token = index.tokenAt(uri, position)
+  if (token && context?.headingLabel(token)) return 'none'
   if (!token || token.kind === 'linkref' || (token.kind === 'heading' && token.declaration)) return 'none'
   // A full reference's label is heading text as a whole: a citation pattern in it is not one.
   const label = references[host]!.node?.refForm === 'full' ? references[host]!.keyRange : null
@@ -123,11 +134,21 @@ export function prepareRenameRequest(
 /** `textDocument/rename`: the index's edit across files, else the open document's label edit. */
 export function renameRequest(
   index: WorkspaceIndex, uri: string, source: string, position: Position, newName: string, includes?: IncludeOptions,
+  includesFor?: (file: string) => IncludeOptions | undefined,
 ): WorkspaceEdit | null {
   const context = RenameContext.of(source, includes)
   const renamer = renamerAt(context, index, uri, position)
   if (renamer === 'none') return null
   const fallback = renamer === 'any' && !index.tokenAt(uri, position)
-  const edit = index.rename(uri, position, newName) ?? (fallback ? renameEdits(uri, source, position, newName, context?.plain) : null)
+  const contexts = new Map([[uri, context]])
+  const editable = (token: IndexedToken): boolean => {
+    if (token.kind !== 'citation') return true
+    if (!contexts.has(token.uri) && includesFor) {
+      const file = index.source(token.uri)
+      contexts.set(token.uri, file?.includes('{{') ? RenameContext.of(file, includesFor(token.uri)) : null)
+    }
+    return !contexts.get(token.uri)?.headingLabel(token)
+  }
+  const edit = index.rename(uri, position, newName, editable) ?? (fallback ? renameEdits(uri, source, position, newName, context?.plain) : null)
   return edit && withoutHeadingLabels(context, uri, position, edit)
 }

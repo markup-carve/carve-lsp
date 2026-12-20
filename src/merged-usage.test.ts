@@ -30,3 +30,17 @@ test('graph maps merged implicit sites back to full and collapsed labels (#785)'
     ])
   }
 })
+
+test('legacy patterns in a heading label stay out of citation edits (#786)', () => {
+  for (const label of ['user@doe', 'see:@doe']) {
+    const { index, source, includes } = book(`[go [@doe]][${label}]\n\n[@doe]: Entry.`, `# ${label}\n`)
+    const edits = renameRequest(index, root, source, { line: 2, character: 6 }, 'B', includes)?.changes?.[root]
+    assert.deepEqual(edits?.map(e => e.range.start), [{ line: 2, character: 6 }, { line: 4, character: 2 }])
+  }
+  for (const label of ['user@example.com', 'see:@doe']) {
+    const { index, source, includes } = book(`[${label}][]`, `# ${label}\n`)
+    const position = { line: 2, character: label.length - 1 }
+    assert.equal(prepareRenameRequest(index, root, source, position, includes), null)
+    assert.equal(renameRequest(index, root, source, position, 'B', includes), null)
+  }
+})

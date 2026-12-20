@@ -1,3 +1,4 @@
+import { citationRenamePreservesKeys } from './citation-rename.js'
 import {
   DiagnosticSeverity,
   SymbolKind,
@@ -156,6 +157,10 @@ export class WorkspaceIndex {
     return [...this.#documents].flatMap(([key, document]) => this.#scanned(key, document))
   }
 
+  source(uri: string): string | undefined {
+    return this.#documents.get(uri)?.source
+  }
+
   /** Indexed URIs, without scanning any document. */
   uris(): string[] {
     return [...this.#documents.keys()]
@@ -272,11 +277,11 @@ export class WorkspaceIndex {
     return diagnostics
   }
 
-  rename(uri: string, position: Position, newName: string): WorkspaceEdit | null {
+  rename(uri: string, position: Position, newName: string, editable: (token: IndexedToken) => boolean = () => true): WorkspaceEdit | null {
     const target = this.#renameTarget(uri, position)
     if (target?.kind === 'snippet' && newName.startsWith('$')) newName = newName.slice(1)
-    if (!target) return null
-    const matches = this.tokens().filter((token) => sameIdentity(token, target.kind, target.key, uri))
+    if (!target || !editable(target)) return null
+    const matches = this.tokens().filter((token) => sameIdentity(token, target.kind, target.key, uri) && editable(token))
     if (matches.some((token) => token.unsafeRename)) return null
     const legacyCitation = target.kind === 'citation' && matches.some((token) =>
       isLegacyCitation(this.#documents.get(token.uri)?.source, token.range))
@@ -295,44 +300,6 @@ export class WorkspaceIndex {
     if (target.kind === 'citation' && !citationRenamePreservesKeys(this.#documents, edits, target.key, newName)) return null
     return { changes: Object.fromEntries(edits) }
   }
-}
-
-/** A citation edit is offered only when the reparsed key inventory is exactly the intended one. */
-function citationRenamePreservesKeys(
-  documents: Map<string, IndexedDocument>, edits: Map<string, TextEdit[]>, oldKey: string, newKey: string,
-): boolean {
-  for (const [uri, changes] of edits) {
-    const source = documents.get(uri)?.source.replace(/\r\n?/g, '\n')
-    if (source === undefined) return false
-    const expected = citationCounts(uri, source)
-    changeCount(expected, oldKey, -changes.length)
-    changeCount(expected, newKey, changes.length)
-    const actual = citationCounts(uri, applyCitationEdits(source, changes))
-    if (expected.size !== actual.size || [...expected].some(([key, count]) => actual.get(key) !== count)) return false
-  }
-  return true
-}
-
-function citationCounts(uri: string, source: string): Map<string, number> {
-  const counts = new Map<string, number>()
-  for (const token of scanDocument(uri, source)) if (token.kind === 'citation') changeCount(counts, token.key, 1)
-  return counts
-}
-
-function changeCount(counts: Map<string, number>, key: string, delta: number): void {
-  const count = (counts.get(key) ?? 0) + delta
-  if (count === 0) counts.delete(key)
-  else counts.set(key, count)
-}
-
-function applyCitationEdits(source: string, changes: TextEdit[]): string {
-  const starts = [0]
-  for (let at = 0; at < source.length; at += 1) if (source[at] === '\n') starts.push(at + 1)
-  const at = (position: Position): number => starts[position.line]! + position.character
-  const ordered = changes.map((edit) => ({ edit, start: at(edit.range.start), end: at(edit.range.end) }))
-    .sort((a, b) => b.start - a.start)
-  for (const { edit, start, end } of ordered) source = source.slice(0, start) + edit.newText + source.slice(end)
-  return source
 }
 
 /** The document's tokens, without the opaque ones only the index's rename reads. */
@@ -377,6 +344,7 @@ export function citationTokens(uri: string, model: ReturnType<typeof referenceMo
   const extensionSpans = [...citationExtensionSpans(model), ...definitionSpans(model)]
     .sort((a, b) => a.start - b.start)
   const metadata = linkMetadataSpans(model)
+  const implicitLabels = new Set(model.sites.flatMap(site => site.implicit && site.labelStart ? [model.offsetAt(site.labelStart)] : []))
   let spanAt = 0
   let metadataAt = 0
   let offset = 0
@@ -395,6 +363,7 @@ export function citationTokens(uri: string, model: ReturnType<typeof referenceMo
     for (const group of legacyCitationGroups(lineText)) {
       if (citationDef && group.index === lineText.indexOf(`[@${citationDef[1]}]`)) continue
       const groupStart = lineStart + group.index
+      if (implicitLabels.has(groupStart + 1)) continue
       while (extensionSpans[spanAt] && extensionSpans[spanAt]!.end <= groupStart) spanAt += 1
       if (extensionSpans[spanAt] && extensionSpans[spanAt]!.start <= groupStart) continue
       // A key's `@`, or the `+` or `-` signing it, follows no letter or digit: `[a@b.com](#x)` and
