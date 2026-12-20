@@ -29,6 +29,8 @@ export interface IndexedToken {
   label?: string
   /** The start offset of the citation node (`:cite[...]` or references term) whose key this is. */
   citeStart?: number
+  /** Inline markup wraps or crosses this citation key: only the parsed document tells what the cursor sits on. */
+  marked?: boolean
   /** Source decorations inside this key cannot be preserved by one replacement edit. */
   unsafeRename?: boolean
   /** A declaration its own document's render drops: only a merged document can tell whether it renders. */
@@ -385,9 +387,10 @@ export function citationTokens(uri: string, model: ReturnType<typeof referenceMo
       const groupStart = lineStart + group.index!
       while (extensionSpans[spanAt] && extensionSpans[spanAt]!.end <= groupStart) spanAt += 1
       if (extensionSpans[spanAt] && extensionSpans[spanAt]!.start <= groupStart) continue
-      // A key's `@` opens the group or follows a space, `;`, `,`, `-` or `+`: `[a@b.com](#x)` is an address, not a citation.
-      for (const cite of group[1]!.matchAll(/(?<![^\s;,+-])@([\p{L}\p{N}_:.+-]+)/gu)) {
-        const character = group.index! + 1 + cite.index! + 1
+      // A key's `@`, or the `+` or `-` signing it, opens the group or follows a space, `;` or `,`: `[a@b.com](#x)` and
+      // `[team-@example.org](#x)` are addresses, not citations.
+      for (const cite of group[1]!.matchAll(/(?<![^\s;,])[+-]?@([\p{L}\p{N}_:.+-]+)/gu)) {
+        const character = group.index! + 1 + cite.index! + cite[0].indexOf('@') + 1
         if (!skip(character)) push(tokens, uri, 'citation', cite[1]!, line, character, false)
       }
     }
@@ -396,8 +399,16 @@ export function citationTokens(uri: string, model: ReturnType<typeof referenceMo
   return tokens
 }
 
+// Every `:cite[...]`, one inside a references or bibliography directive too: none is read as a legacy group.
 function citationExtensionSpans(model: ReturnType<typeof referenceModel>): Array<{ start: number; end: number }> {
-  return citationNodes(model).filter((node) => node.role === 'use')
+  const spans: Array<{ start: number; end: number }> = []
+  if (!model.doc) return spans
+  walkNodes(model.doc, (node) => {
+    if (node.type !== 'inline_extension' || node.name !== 'cite'
+      || node.pos?.startOffset === undefined || node.pos.endOffset === undefined) return
+    spans.push({ start: astOffsetToIndex(model.text, node.pos.startOffset), end: astOffsetToIndex(model.text, node.pos.endOffset) })
+  })
+  return spans.sort((a, b) => a.start - b.start)
 }
 
 /** A parsed citation: a `:cite[...]` use or a references term, with the descendants that show no key text. */
@@ -489,6 +500,7 @@ function addCitationTokens(
     const unsafeRename = citationKeyUnsafe(content, from, authoredEnd, model)
     const token: IndexedToken = { kind: 'citation', key, uri, range, declaration: role === 'definition' }
     if (unsafeRename) token.unsafeRename = true
+    if (citationKeyMarked(children, at, authoredEnd, model)) token.marked = true
     if (node.pos?.startOffset !== undefined) token.citeStart = astOffsetToIndex(model.text, node.pos.startOffset)
     tokens.push(token)
   }
@@ -502,6 +514,18 @@ function citationContent(children: CitationTextNode[]): CitationTextNode[] {
     content = inner
   }
   return content
+}
+
+// Whether inline markup (a link, a nested citation, emphasis) wraps or crosses the key: it may navigate on its own.
+function citationKeyMarked(
+  nodes: CitationTextNode[], start: number, end: number, model: ReturnType<typeof referenceModel>,
+): boolean {
+  for (const node of nodes) {
+    const from = node.pos?.startOffset === undefined ? -1 : astOffsetToIndex(model.text, node.pos.startOffset)
+    const to = node.pos?.endOffset === undefined ? -1 : astOffsetToIndex(model.text, node.pos.endOffset)
+    if (from < end && to > start && node.type !== 'text') return true
+  }
+  return false
 }
 
 function citationKeyUnsafe(

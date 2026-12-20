@@ -331,3 +331,23 @@ test('the + marker of a legacy citation key answers the key like its @ (#776)', 
   assert.deepEqual(group.request, ['0:9', '2:2', '4:6'])
   for (const character of [7, 8]) assert.deepEqual(both(source, { line: 0, character }), group, `marker at ${character}`)
 })
+
+test('a citation extension inside a bibliography description makes no legacy citation token', () => {
+  const index = new WorkspaceIndex()
+  index.update(URI, '::: bibliography\n:: doe\n: See :cite[@missing].\n:::\n', 1)
+  assert.deepEqual(index.tokens(URI).map((token) => `${token.kind} ${token.key}`), ['citation doe'])
+})
+
+test('a references term whose key is a fragment link answers the heading from every column of the link (#776)', () => {
+  const source = '# x\n\n::: references\n:: [go](#x)\n: Entry\n:::\n'
+  const heading = ['0:0', '3:3']
+  for (let character = 3; character <= 10; character += 1) assert.deepEqual(both(source, { line: 3, character }), { at: heading, request: heading }, `link at ${character}`)
+})
+
+test('a signed @ inside an address is no legacy citation key (#776)', () => {
+  const source = '# x\n\n[@example.org]: E.\n\nSee [team-@example.org](#x).\n'
+  const heading = ['0:0', '4:4']
+  for (let character = 4; character <= 25; character += 1) assert.deepEqual(both(source, { line: 4, character }), { at: heading, request: heading }, `link at ${character}`)
+  const signed = '[@doe]: D.\n\nSee [+@doe; -@doe].\n'
+  assert.deepEqual(both(signed, { line: 2, character: 14 }).request, ['0:2', '2:7', '2:14'])
+})
