@@ -82,16 +82,26 @@ function isSpanMark(raw: string): boolean {
   return content === '<' || content === '^'
 }
 
-/** Where the trailing comment starts, its blanks included: the first `%%` after a blank outside a quoted value; -1 for none. */
-function trailingComment(tail: string): number {
-  // Quoted attribute values may hold `%%`; blanking them keeps the offsets.
-  const masked = tail.replace(QUOTED, quoted => '"'.repeat(quoted.length))
-  for (let at = masked.indexOf('%%'); at !== -1; at = masked.indexOf('%%', at + 1)) {
-    let start = at
-    while (start > 0 && (masked[start - 1] === ' ' || masked[start - 1] === '\t')) start--
-    if (start < at) return start
+/**
+ * Where the trailing comment starts, its blanks included: the first `%%` after a blank outside a quoted value; -1 for
+ * none, null when a quote before any comment is never closed, so where the row ends is unclear.
+ */
+function trailingComment(tail: string): number | null {
+  let quote = ''
+  for (let at = 0; at < tail.length; at++) {
+    const char = tail[at]!
+    if (quote !== '') {
+      if (char === '\\') at++
+      else if (char === quote) quote = ''
+    } else if (char === '"' || char === "'") {
+      quote = char
+    } else if (char === '%' && tail[at + 1] === '%' && at > 0 && (tail[at - 1] === ' ' || tail[at - 1] === '\t')) {
+      let start = at
+      while (start > 0 && (tail[start - 1] === ' ' || tail[start - 1] === '\t')) start--
+      return start
+    }
   }
-  return -1
+  return quote === '' ? -1 : null
 }
 
 function readRows(texts: readonly string[]): RawRow[] | null {
@@ -100,6 +110,7 @@ function readRows(texts: readonly string[]): RawRow[] | null {
     const row = splitRow(text)
     if (!row || row.marker !== '|') return null
     const at = trailingComment(row.attrs)
+    if (at === null) return null
     const tail = at === -1 ? row.attrs : row.attrs.slice(0, at)
     rows.push({ cells: row.cells, tail, comment: row.attrs.slice(tail.length) })
   }
