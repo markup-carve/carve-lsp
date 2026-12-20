@@ -457,13 +457,15 @@ function attributeRunTo(text: string, from: number, end: number): boolean {
   return at === end
 }
 
-// The span when its text reads as `key`: as written, with a table cell's `\|` unescaped, or without the container
+// The span when its text reads as `key`: as written, as a table cell reads it, or without the container
 // prefix (`depth` quote markers and indentation) of a continuation line.
 function spelledAs(text: string, start: number, end: number, key: string, depth: number): { start: number; end: number } | null {
   if (start > end) return null
   const raw = text.slice(start, end)
   const prefix = new RegExp(`\\n(?:[ \\t]*>){0,${depth}}[ \\t]*`, 'g')
-  const readings = [raw, raw.replaceAll('\\|', '|'), raw.replace(prefix, '\n')]
+  // A table cell unescapes `\|` outside code spans only.
+  const cell = raw.replace(/(`+)[^]*?\1|\\\|/g, (match) => match === '\\|' ? '|' : match)
+  const readings = [raw, cell, raw.replace(prefix, '\n')]
   return readings.some((reading) => normalizeLabel(reading) === key) ? { start, end } : null
 }
 
