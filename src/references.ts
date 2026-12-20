@@ -477,11 +477,12 @@ function includedUsages(crossref: CrossrefModel, declarations: ReadonlyMap<strin
     const authored = ancestors.some((ancestor) => ancestor.type === 'snippet_definition')
     const id = usedId(crossref, node, authored)
     const declaration = id === undefined ? undefined : declarations.get(id)
-    // A collapsed reference reaches a heading only (PART 9R R1).
+    // An implicit reference reaches a heading only (PART 9R R1).
     if (id === undefined || !declaration || (node.namespace === 'link' && declaration.kind !== 'heading')) return
-    if (!reachesHere(id, declaration, node.type === 'xref', node.namespace === 'link' && node.refForm === 'collapsed')) return
-    // As in the root, only an unbound collapsed reference reaches a heading.
-    if (node.namespace === 'link' && (node.refForm !== 'collapsed' || bound(labels, node, ancestors))) return
+    const implicit = node.namespace === 'link' && node.refForm !== 'shortcut'
+    if (!reachesHere(id, declaration, node.type === 'xref', implicit)) return
+    // As in the root, only an unbound collapsed or full reference reaches a heading.
+    if (node.namespace === 'link' && (!implicit || bound(labels, node, ancestors))) return
     const at = crossref.span(pos)
     if (at) locs.push(at)
   })

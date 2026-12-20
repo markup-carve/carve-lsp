@@ -24,7 +24,7 @@ export interface ReferenceSite {
   keyRange: Range | null
   /** A parser-derived heading id with no authored identifier. */
   generated?: boolean
-  /** A collapsed `[Heading][]` the engine resolved to a heading; `label` holds its text as written. */
+  /** An unbound `[Heading][]` or `[text][Heading]` the engine resolved to a heading; `label` holds the label as written. */
   implicit?: boolean
   /** Text before a heading's `#` on its line, for inserting an attribute line inside a container. */
   prefix?: string
@@ -212,16 +212,16 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
         if (rawRef !== undefined && ref !== undefined) {
           const key = normalizeLabel(ref)
           // Which form it is comes from the parser (attributes may follow a collapsed `[label][]`).
-          const collapsed = node.refForm === 'collapsed'
           const label = referenceLabel(text, lines, positionAt, node, at.start, at.end)
           const rawLabel = label ? text.slice(label.start, label.end) : ref
           const keyRange = label ? range(label.start, label.end) : null
-          // The heading a collapsed reference reaches is the one a render links: a snippet in a heading moves ids.
+          // The heading an unbound reference reaches is the one a render links: a snippet in a heading moves ids. Every
+          // form but the shortcut falls back to a heading (PART 9R R1).
           const resolvedHref = crossref.resolved(node).href
           const target = typeof resolvedHref === 'string' ? resolvedHref : ''
-          if (!definedLabels.has(key) && collapsed && target.startsWith('#')) {
+          if (!definedLabels.has(key) && node.refForm !== 'shortcut' && target.startsWith('#')) {
             sites.push({ kind: 'heading', key: target.slice(1), declaration: false, implicit: true, label: rawLabel, node, range: range(at.start, at.end), keyRange: null })
-          } else if (!definedLabels.has(key) && collapsed && node.type === 'link' && target === '' && crossref.merged) {
+          } else if (!definedLabels.has(key) && node.refForm !== 'shortcut' && node.type === 'link' && target === '' && crossref.merged) {
             // The merged render leaves it literal: an implicit heading reference that reaches nothing (empty key).
             sites.push({ kind: 'heading', key: '', declaration: false, implicit: true, label: rawLabel, node, range: range(at.start, at.end), keyRange: null })
           } else {
@@ -262,19 +262,45 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
  * reference, which renders and navigates on its own.
  */
 export function crossrefUsageAt(model: ReferenceModel, position: Position): ReferenceSite | null {
-  const usage = siteAt(model, position, (site) => site.kind === 'heading' && !site.declaration)
+  // An implicit reference ends before its end position, which belongs to the text after it.
+  const usage = siteAt(model, position, (site) => site.kind === 'heading' && !site.declaration &&
+    !(site.implicit === true && samePosition(site.range.end, position)))
   if (usage && siteAt(model, position, (site) => site !== usage && site.kind !== 'heading' && within(site.range, usage.range)) !== null) return null
+  if (usage?.implicit && usage.node && inExtension(model, usage.node, model.offsetAt(position))) return null
+  // On the boundary, a construct that starts there wins over the usage that ends there.
+  const next = usage && samePosition(usage.range.end, position)
+    ? siteAt(model, position, (site) => site !== usage && samePosition(site.range.start, position))
+    : null
+  if (next) return next.kind === 'heading' && !next.declaration ? next : null
   return usage
+}
+
+// Whether the index lies in a citation (`:cite[...]`) inside the link text, which navigates on its own.
+function inExtension(model: ReferenceModel, node: AstNode, index: number): boolean {
+  let inside = false
+  walkNodes(node, (child) => {
+    const pos = child.pos
+    if (inside || child.type !== 'inline_extension' || child.name !== 'cite' || pos?.startOffset === undefined || pos.endOffset === undefined) return
+    inside = index >= astOffsetToIndex(model.text, pos.startOffset) && index < astOffsetToIndex(model.text, pos.endOffset)
+  })
+  return inside
+}
+
+function samePosition(a: Position, b: Position): boolean {
+  return a.line === b.line && a.character === b.character
 }
 
 function within(inner: Range, outer: Range): boolean {
   return contains(outer, inner.start) && contains(outer, inner.end)
 }
 
-/** Whether the cursor is on a collapsed link reference the standalone parse leaves unbound, which a merge may resolve. */
+/**
+ * Whether the cursor is on a collapsed or full link reference the standalone parse leaves unbound, which a merge may
+ * resolve to a heading.
+ */
 export function collapsedReferenceAt(model: ReferenceModel, position: Position): boolean {
   const site = siteAt(model, position, (candidate) => candidate.kind === 'linkref' && !candidate.declaration)
-  if (site?.node?.type !== 'link' || site.node.refForm !== 'collapsed') return false
+  if (site?.node?.type !== 'link' || site.node.refForm === 'shortcut') return false
   // A label this file defines binds it whatever an include adds.
   return !model.sites.some((other) => other.kind === 'linkref' && other.declaration && other.key === site.key)
 }

@@ -35,6 +35,11 @@ export interface IndexedToken {
   xref?: boolean
   /** A block id a fragment link reaches in its own document: the first element the render gives the id. */
   fragment?: boolean
+  /**
+   * An implicit heading reference (`[text][Heading]`): it holds the cursor, so rename does not fall through to a heading
+   * around it, and no query sees it otherwise. Its label is heading text, not an id, so it has nothing to rename.
+   */
+  opaque?: boolean
 }
 
 interface IndexedDocument {
@@ -64,7 +69,7 @@ export class WorkspaceIndex {
   readonly #scan: (uri: string, source: string) => IndexedToken[]
   #generation = 0
 
-  constructor(scan: (uri: string, source: string) => IndexedToken[] = scanDocument) {
+  constructor(scan: (uri: string, source: string) => IndexedToken[] = scanTokens) {
     this.#scan = scan
   }
 
@@ -103,6 +108,10 @@ export class WorkspaceIndex {
   }
 
   tokens(uri?: string): IndexedToken[] {
+    return this.#tokens(uri).filter((token) => !token.opaque)
+  }
+
+  #tokens(uri?: string): IndexedToken[] {
     if (uri !== undefined) {
       const document = this.#documents.get(uri)
       return document ? [...this.#scanned(uri, document)] : []
@@ -124,7 +133,7 @@ export class WorkspaceIndex {
     return [...this.#documents].map(([uri, document]) => ({
       uri,
       source: document.source,
-      tokens: [...this.#scanned(uri, document)],
+      tokens: this.#scanned(uri, document).filter((token) => !token.opaque),
     }))
   }
 
@@ -139,8 +148,19 @@ export class WorkspaceIndex {
     return candidates[0] ?? null
   }
 
+  /** The token rename acts on: none on an implicit heading reference, whatever surrounds it. */
+  #renameTarget(uri: string, position: Position): IndexedToken | null {
+    // An opaque reference ends before its end position, which belongs to the text after it.
+    const candidates = this.#tokens(uri).filter((token) => contains(token.range, position) &&
+      !(token.opaque && token.range.end.line === position.line && token.range.end.character === position.character))
+    // On equal ranges the reference wins over the heading line it sits on.
+    candidates.sort((a, b) => rangeSize(a.range) - rangeSize(b.range) || Number(b.opaque === true) - Number(a.opaque === true))
+    const target = candidates[0]
+    return target && !target.opaque ? target : null
+  }
+
   canRename(uri: string, position: Position): boolean {
-    const target = this.tokenAt(uri, position)
+    const target = this.#renameTarget(uri, position)
     return !!target && !this.tokens().some((token) =>
       token.unsafeRename && sameIdentity(token, target.kind, target.key, uri))
   }
@@ -205,7 +225,7 @@ export class WorkspaceIndex {
   }
 
   rename(uri: string, position: Position, newName: string): WorkspaceEdit | null {
-    const target = this.tokenAt(uri, position)
+    const target = this.#renameTarget(uri, position)
     if (target?.kind === 'snippet' && newName.startsWith('$')) newName = newName.slice(1)
     if (!target) return null
     const matches = this.tokens().filter((token) => sameIdentity(token, target.kind, target.key, uri))
@@ -267,11 +287,19 @@ function applyCitationEdits(source: string, changes: TextEdit[]): string {
   return source
 }
 
+/** The document's tokens, without the opaque ones only the index's rename reads. */
 export function scanDocument(uri: string, source: string): IndexedToken[] {
+  return scanTokens(uri, source).filter((token) => !token.opaque)
+}
+
+function scanTokens(uri: string, source: string): IndexedToken[] {
   const model = referenceModel(source)
   const tokens: IndexedToken[] = []
   for (const site of model.sites) {
-    if (site.implicit) continue
+    if (site.implicit) {
+      tokens.push({ kind: 'heading', key: site.key, uri, declaration: false, range: site.range, opaque: true })
+      continue
+    }
     const range = site.keyRange ?? (site.generated ? site.range : null)
     if (!range) continue
     const token: IndexedToken = { kind: site.kind, key: site.key, uri, declaration: site.declaration, range }
