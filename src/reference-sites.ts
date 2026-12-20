@@ -512,10 +512,11 @@ function referenceLabel(
   const depth = () => (CONTAINER_PREFIX.exec(lines[positionAt(start).line] ?? '')?.[0].match(/>/g) ?? []).length
   const spells = (spanStart: number, spanEnd: number) => spelledAs(text, spanStart, spanEnd, key, depth)
   if (node.refForm === 'shortcut') return spells(from, end - 1)
-  // The label closes the reference proper: at the node's end, or right before the attribute run that ends the node.
-  // Walking back from the end, every `]` passed lies inside that run, so a long run of them is refused, not rescanned.
+  // The label closes right before the attribute run that ends the node: the first `]` after the link text from which
+  // only attribute blocks follow. An unquoted attribute value may spell `][label]{...}` again, so the walk is forward,
+  // from where the parser's text ends. A long run of candidates is refused, not rescanned.
   let checks = 0
-  for (let close = text.lastIndexOf(']', end - 1); close >= from && checks < MAX_RUN_CHECKS; close = text.lastIndexOf(']', close - 1)) {
+  for (let close = text.indexOf(']', textEnd(text, node, from, end)); close !== -1 && close < end && checks < MAX_RUN_CHECKS; close = text.indexOf(']', close + 1)) {
     if (escaped(text, close) || (close + 1 < end && text[close + 1] !== '{')) continue
     checks += 1
     if (!attributeRunTo(text, close + 1, end)) continue
@@ -524,6 +525,14 @@ function referenceLabel(
       : fullLabel(text, from, close, spells)
   }
   return null
+}
+
+// Where the parser's last text child ends; an image or an empty text starts at the text start.
+function textEnd(text: string, node: AstNode, from: number, end: number): number {
+  const children = Array.isArray(node.children) ? node.children as AstNode[] : []
+  const last = children.at(-1)?.pos?.endOffset
+  const at = last === undefined ? from : astOffsetToIndex(text, last)
+  return at >= from && at < end ? at : from
 }
 
 const MAX_RUN_CHECKS = 64

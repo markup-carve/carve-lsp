@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { renameEdits } from './rename.js'
+import { render } from './engine.js'
+
+const URI = 'file:///doc.crv'
+
+function usageEdits(source: string, newName = 'z') {
+  const definition = source.split('\n').findIndex((line) => line.startsWith('[foo]:'))
+  const edits = renameEdits(URI, source, { line: definition, character: 2 }, newName)?.changes?.[URI] ?? []
+  return edits.filter((edit) => edit.range.start.line !== definition)
+    .map((edit) => `${edit.range.start.line}:${edit.range.start.character}-${edit.range.end.line}:${edit.range.end.character}`)
+}
+
+test('rename edits the bound label, not an attribute value that spells ][label]{...} (#767)', () => {
+  assert.deepEqual(usageEdits('[x][foo]{title=][foo]{x}\n\n[foo]: /u'), ['0:4-0:7'])
+})
+
+test('the label range ignores label look-alikes in the attribute run of every reference form (#767)', () => {
+  const cases: Array<[string, string]> = [
+    ['![x][foo]{title=][foo]{x}\n\n[foo]: /u', '0:5-0:8'],
+    ['[foo][]{title=][]{x}\n\n[foo]: /u', '0:1-0:4'],
+    ['![foo][]{title=][]{x}\n\n[foo]: /u', '0:2-0:5'],
+    ['[x][foo]{.c}{title=][foo]{x}\n\n[foo]: /u', '0:4-0:7'],
+    ['[x][foo]{title="][foo]{x}"}\n\n[foo]: /u', '0:4-0:7'],
+    ['[*x*][foo]{title=][foo]{x}\n\n[foo]: /u', '0:6-0:9'],
+    ['[`][foo]{a}`][foo]{title=][foo]{x}\n\n[foo]: /u', '0:14-0:17'],
+    ['- [x][foo]{title=][foo]{x}\n\n[foo]: /u', '0:6-0:9'],
+    ['[x][foo]\n\n[foo]: /u', '0:4-0:7'],
+  ]
+  for (const [source, expected] of cases) assert.deepEqual(usageEdits(source), [expected], source)
+})
+
+test('the renamed reference still binds (#767)', () => {
+  const source = '[x][foo]{title=][foo]{x}\n\n[foo]: /u'
+  const edits = renameEdits(URI, source, { line: 2, character: 2 }, 'z')?.changes?.[URI] ?? []
+  const lines = source.split('\n')
+  for (const edit of [...edits].sort((a, b) => b.range.start.character - a.range.start.character)) {
+    const line = lines[edit.range.start.line]!
+    lines[edit.range.start.line] = line.slice(0, edit.range.start.character) + edit.newText + line.slice(edit.range.end.character)
+  }
+  assert.equal(lines.join('\n'), '[x][z]{title=][foo]{x}\n\n[z]: /u')
+  assert.match(render(lines.join('\n')), /<a href="\/u" title="\]\[foo\]\{x">x<\/a>/)
+})
