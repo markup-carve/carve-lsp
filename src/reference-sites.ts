@@ -213,7 +213,7 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
           const key = normalizeLabel(ref)
           // Which form it is comes from the parser (attributes may follow a collapsed `[label][]`).
           const collapsed = node.refForm === 'collapsed'
-          const label = referenceLabel(text, at.start + (text[at.start] === '!' ? 2 : 1), at.end)
+          const label = referenceLabel(text, node, at.start, at.end)
           const rawLabel = label ? text.slice(label.start, label.end) : ref
           const keyRange = label ? range(label.start, label.end) : null
           // The heading a collapsed reference reaches is the one a render links: a snippet in a heading moves ids.
@@ -411,47 +411,43 @@ function idRange(line: number, token: AttributeToken): Range {
 }
 
 /**
- * The label of `[text][label]`, `[label][]` or `[label]` whose text opens at `from`, read through the reference's own
- * brackets: an attribute run after it or a `]` inside a code span or escape in the text cannot move it.
+ * Where the label of a reference is spelled: the bracket the parser's key reads, checked against that key, so an
+ * attribute run after the reference or a bracket inside its text cannot move it. Null when no bracket spells the key.
  */
-function referenceLabel(text: string, from: number, end: number): { start: number; end: number } | null {
-  const textClose = closingBracket(text, from, end, true)
-  if (textClose < 0) return null
-  if (text[textClose + 1] !== '[') return { start: from, end: textClose }
-  const labelClose = closingBracket(text, textClose + 2, end, false)
-  if (labelClose < 0) return null
-  return labelClose === textClose + 2 ? { start: from, end: textClose } : { start: textClose + 2, end: labelClose }
+function referenceLabel(text: string, node: AstNode, start: number, end: number): { start: number; end: number } | null {
+  const key = normalizeLabel(String(node.key))
+  const from = start + (text[start] === '!' ? 2 : 1)
+  if (node.refForm === 'shortcut') return spells(text, from, end - 1, key)
+  // The label closes the reference proper: at the node's end, or right before its attribute run.
+  for (let close = text.indexOf(']', from); close >= 0 && close < end; close = text.indexOf(']', close + 1)) {
+    if ((close + 1 < end && text[close + 1] !== '{') || escaped(text, close)) continue
+    const found = node.refForm === 'collapsed'
+      ? text.startsWith('][]', close - 2) ? spells(text, from, close - 2, key) : null
+      : fullLabel(text, from, close, key)
+    if (found) return found
+  }
+  return null
 }
 
-// The index of the `]` closing a bracket opened before `at`; -1 when none closes it before `end`.
-function closingBracket(text: string, at: number, end: number, codeSpans: boolean): number {
-  let depth = 0
-  while (at < end) {
+// The `[label]` closing at `close` of `[text][label]`: a label holds no unescaped bracket.
+function fullLabel(text: string, from: number, close: number, key: string): { start: number; end: number } | null {
+  for (let at = close - 1; at > from; at -= 1) {
     const char = text[at]
-    if (char === '\\') at += 2
-    else if (char === '`' && codeSpans) at = codeSpanEnd(text, at, end)
-    else if (char === '[') { depth += 1; at += 1 }
-    else if (char === ']') { if (depth === 0) return at; depth -= 1; at += 1 }
-    else at += 1
+    if ((char !== '[' && char !== ']') || escaped(text, at)) continue
+    return char === '[' && text[at - 1] === ']' ? spells(text, at + 1, close, key) : null
   }
-  return -1
+  return null
 }
 
-// Past a code span opened by the backtick run at `at`, or past the run alone when no run of its length closes it.
-function codeSpanEnd(text: string, at: number, end: number): number {
-  const runEnd = backtickRunEnd(text, at, end)
-  for (let scan = runEnd; scan < end;) {
-    if (text[scan] !== '`') { scan += 1; continue }
-    const close = backtickRunEnd(text, scan, end)
-    if (close - scan === runEnd - at) return close
-    scan = close
-  }
-  return runEnd
+// The span when its text reads as `key`, a continuation line's container prefix aside.
+function spells(text: string, start: number, end: number, key: string): { start: number; end: number } | null {
+  return start <= end && normalizeLabel(text.slice(start, end).replace(/\n[ \t>]*/g, '\n')) === key ? { start, end } : null
 }
 
-function backtickRunEnd(text: string, at: number, end: number): number {
-  while (at < end && text[at] === '`') at += 1
-  return at
+function escaped(text: string, at: number): boolean {
+  let backslashes = 0
+  while (text[at - 1 - backslashes] === '\\') backslashes += 1
+  return backslashes % 2 === 1
 }
 
 function inlineText(nodes: AstNode[]): string {

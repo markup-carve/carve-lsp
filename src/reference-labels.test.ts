@@ -25,7 +25,7 @@ test('a label folds space, tab and line feed only, so a no-break space keeps a r
 
 test('a label still folds a line break and runs of spaces as the engine does', () => {
   const source = 'See [x][foo\nbar] and [y][foo   bar].\n\n[foo bar]: /u'
-  assert.equal(definitionAt(URI, source, { line: 0, character: 22 })?.range.start.line, 3)
+  assert.equal(definitionAt(URI, source, { line: 1, character: 14 })?.range.start.line, 3)
   assert.equal(definitionAt(URI, source, { line: 0, character: 9 })?.range.start.line, 3)
 })
 
@@ -48,4 +48,17 @@ test('a bracket inside a code span or an escape in the text does not end the tex
 test('a label continued on a quoted line is replaced whole, which rejoins it on one line (#739)', () => {
   const source = '> See [text][foo\n> bar].\n\n[foo bar]: /u'
   assert.deepEqual(renamed(source, 3, 2, 'baz'), ['0:13-1:5=baz', '3:1-3:8=baz'])
+})
+
+test('brackets inside a nested attribute run in the text do not move the label (#739)', () => {
+  assert.deepEqual(renamed('[a [b]{title="]"}][foo]\n\n[foo]: /u', 2, 2, 'bar'), ['0:19-0:22=bar', '2:1-2:4=bar'])
+  assert.deepEqual(renamed('[x][a\\]b]{.c}\n\n[a\\]b]: /u', 2, 2, 'z'), ['0:4-0:8=z', '2:1-2:5=z'])
+})
+
+test('a shortcut reference followed by an unrelated bracket keeps its label', () => {
+  assert.deepEqual(renamed('[foo][unfinished\n\n[foo]: /u', 2, 2, 'bar'), ['0:1-0:4=bar', '2:1-2:4=bar'])
+})
+
+test('a label continued in a list item keeps its whole span', () => {
+  assert.deepEqual(renamed('- [x][foo\n  bar]\n\n[foo bar]: /u', 3, 2, 'baz'), ['0:6-1:5=baz', '3:1-3:8=baz'])
 })
