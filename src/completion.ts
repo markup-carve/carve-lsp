@@ -106,7 +106,8 @@ export function completionAt(source: string, position: Position, context: Comple
     // An id the merge resolved, or left unresolved, renders as it says, whatever else declares it (#745).
     const open = (id: string) => !captions.decided.has(id)
     const workspace = (context.workspaceTokens ?? [])
-      .filter((token) => token.declaration && (token.kind === 'heading' || token.kind === 'caption') && open(token.key))
+      // A bare block id is a fragment anchor; a crossref to it renders as literal text (#755).
+      .filter((token) => token.declaration && (token.kind === 'heading' || token.xref === true) && open(token.key))
       .map((token) => completion(token.key, CompletionItemKind.Reference, match![1], position, `${token.kind} in workspace`))
     return uniqueCompletions([
       ...headingIds(text).filter(open).map((id) =>

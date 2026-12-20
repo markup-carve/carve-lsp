@@ -31,6 +31,8 @@ export interface IndexedToken {
   unsafeRename?: boolean
   /** A declaration its own document's render drops: only a merged document can tell whether it renders. */
   localDrop?: boolean
+  /** A caption declaration a `</#id>` reaches in its own document: a numbered host, not a bare block id (#755). */
+  xref?: boolean
 }
 
 interface IndexedDocument {
@@ -273,6 +275,7 @@ export function scanDocument(uri: string, source: string): IndexedToken[] {
     const token: IndexedToken = { kind: site.kind, key: site.key, uri, declaration: site.declaration, range }
     if (site.generated) token.generated = true
     if (site.localDrop) token.localDrop = true
+    if (site.xref) token.xref = true
     if (site.prefix) token.prefix = site.prefix
     if (site.kind === 'heading' && site.declaration && site.label) token.label = site.label
     if (site.kind === 'snippet' && site.declaration) token.label = `$${site.key}`

@@ -2,6 +2,7 @@ import { type Position, type Range } from 'vscode-languageserver-types'
 import { parse, type Document } from './engine.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { CrossrefModel, declaresBlockId, rendersOwnId, VERBATIM } from './crossref-model.js'
+import { crossrefTargetById } from './captions.js'
 import { type IncludeOptions } from './includes.js'
 import { astColumnToCharacter, astOffsetToIndex } from './position.js'
 import { ownStartLine } from './tree.js'
@@ -32,6 +33,8 @@ export interface ReferenceSite {
   node?: AstNode
   /** An id this document's own render drops, which a file including it may still render. */
   localDrop?: boolean
+  /** A block id a `</#id>` reaches: a numbered caption host. Any other block id is a fragment anchor only. */
+  xref?: boolean
 }
 
 export interface ReferenceModel {
@@ -111,7 +114,15 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
     if (at && attrId && declaresBlockId(node, ancestors)) {
       const authored = blockIdRange(lines, node, attrId, positionAt(at.start))
       const localDrop = !rendersOwnId(crossref.resolved(node))
-      if (authored) sites.push({ kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored, ...(localDrop ? { localDrop } : {}) })
+      // Only a captioned host, a panel or a code include can draw a number; the lookup indexes the whole document.
+      const numberable = node.caption !== undefined || node.type === 'include' || ancestors.some((ancestor) => ancestor.type === 'figure_group')
+      const xref = numberable && crossrefTargetById(crossref.targets, attrId)?.text != null
+      if (authored) {
+        sites.push({
+          kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored,
+          ...(localDrop ? { localDrop } : {}), ...(xref ? { xref } : {}),
+        })
+      }
     }
     if (VERBATIM.has(node.type!)) {
       // A listing's caption is markup: only the code above it is verbatim.
