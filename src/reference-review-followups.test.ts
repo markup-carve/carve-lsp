@@ -26,6 +26,9 @@ test('a fragment link falls back to the host that owns the id, not a heading tha
 test('a crossref falls back to the heading that owns the id, not a code include whose id it shares', () => {
   const listing = '{#x}\n{{ example.js @code:js }}\n^ Listing #: test\n\n{#x}\n# H\n'
   assert.deepEqual(definition('See </#x>.\n', 0, 7, listing), [other, 4])
+  // A heading in an unreferenced footnote is only a fallback: the numbered listing keeps the id.
+  const hidden = '{#x}\n{{ example.js @code:js }}\n^ Listing #: test\n\n[^n]: {#x}\n    # N\n\n{{ child.crv }}\n'
+  assert.deepEqual(definition('See </#x>.\n', 0, 7, hidden), [other, 0])
 })
 
 test('a citation inside an unrendered fragment link keeps its own definition', () => {
@@ -65,7 +68,7 @@ test('without an open buffer, the later disk read of a file answers for it', () 
   const indexed: Array<[string, string, string?]> = [['b.crv', 'b\n'], ['middle.crv', book['middle.crv']], ['top.crv', 'old\n', 'disk:1'], ['linked.crv', '{{ middle.crv }}\n\nSee </#A>.\n', 'disk:2']]
   const extra = { canonical: (file: string) => file.replace('/linked.crv', '/top.crv') }
   assert.deepEqual(references(book, { line: 2, character: 2 }, indexed, extra), ['linked.crv 2:7'])
-  // A later read under the real path wins in turn.
-  const reread: Array<[string, string, string?]> = [...indexed.slice(0, 3), ['linked.crv', 'old\n', 'disk:1'], ['top.crv', '{{ middle.crv }}\n\nSee </#A>.\n', 'disk:3']]
+  // A later read under the real path wins in turn, even of a file restored with an older timestamp.
+  const reread: Array<[string, string, string?]> = [...indexed.slice(0, 3), ['linked.crv', 'old\n', 'disk:5'], ['top.crv', '{{ middle.crv }}\n\nSee </#A>.\n', 'disk:1']]
   assert.deepEqual(references(book, { line: 2, character: 2 }, reread, extra), ['top.crv 2:7'])
 })

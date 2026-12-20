@@ -70,6 +70,8 @@ export function crossrefDeclaration<T extends ReferenceOrigin>(candidates: T[]):
 interface IndexedDocument {
   version: number | string
   source: string
+  /** The index's own update order: of two disk reads of one file under different aliases, the later is fresher. */
+  read: number
   /** Scanned on first read, so a typing burst parses once per query, not once per keystroke. */
   tokens?: IndexedToken[]
 }
@@ -93,6 +95,7 @@ export class WorkspaceIndex {
   readonly #listeners = new Set<() => void>()
   readonly #scan: (uri: string, source: string) => IndexedToken[]
   #generation = 0
+  #reads = 0
 
   constructor(scan: (uri: string, source: string) => IndexedToken[] = scanTokens) {
     this.#scan = scan
@@ -112,7 +115,7 @@ export class WorkspaceIndex {
   update(uri: string, source: string, version: number | string): void {
     const current = this.#documents.get(uri)
     if (current?.version === version && current.source === source) return
-    this.#documents.set(uri, { version, source })
+    this.#documents.set(uri, { version, source, read: ++this.#reads })
     this.#changed()
   }
 
@@ -150,8 +153,11 @@ export class WorkspaceIndex {
   }
 
   /** Source snapshots for path edits, without triggering semantic token scans. */
-  sources(): Array<{ uri: string; source: string; version: number | string }> {
-    return [...this.#documents].map(([uri, document]) => ({ uri, source: document.source, version: document.version }))
+  /** `read` orders updates; `disk` marks a snapshot read from disk rather than an editor buffer. */
+  sources(): Array<{ uri: string; source: string; read: number; disk: boolean }> {
+    return [...this.#documents].map(([uri, document]) => ({
+      uri, source: document.source, read: document.read, disk: typeof document.version === 'string' && document.version.startsWith('disk:'),
+    }))
   }
 
   documents(): WorkspaceDocument[] {

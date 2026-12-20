@@ -1,7 +1,7 @@
 import { type Position, type Range } from 'vscode-languageserver-types'
 import { parse, type Document, type Position as SourcePosition } from './engine.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
-import { CrossrefModel, declaresBlockId, rendersOwnId, VERBATIM } from './crossref-model.js'
+import { CrossrefModel, declaresBlockId, rendersOwnId, VERBATIM, type CrossrefTarget } from './crossref-model.js'
 import { isPanel } from './captions.js'
 import { type IncludeOptions } from './includes.js'
 import { astColumnToCharacter, astOffsetToIndex } from './position.js'
@@ -122,9 +122,11 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
       // Only a captioned host, a panel or a code include can draw a number, and a crossref reaches the first numbered one.
       const numberable = node.caption !== undefined || node.type === 'include' || ancestors.some((ancestor) => ancestor.type === 'figure_group')
       const host = crossref.twin(node)?.pos as SourcePosition | undefined
-      // An unresolved numbered code include may draw the number in an including file, unless another host wins the id.
+      // An unresolved numbered code include may draw the number in an including file, unless a host the render
+      // reaches wins the id (a heading in an unreferenced footnote is only a fallback).
       const xrefTarget = crossref.target(attrId, true)
-      const xref = numberable && (xrefTarget === null ? numberedInclude(node) : host !== undefined && xrefTarget.pos === crossref.hostPos(host))
+      const xref = numberable && ((host !== undefined && xrefTarget?.pos === crossref.hostPos(host)) ||
+        (!crossref.reaches(xrefTarget) && numberedInclude(node)))
       const fragment = host !== undefined && crossref.target(attrId, false)?.pos === crossref.hostPos(host)
       // A panel draws its number from its group's caption, any other host (a code include's listing too) from its own.
       const parent = ancestors.at(-1)
@@ -160,8 +162,9 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
         const textStart = first ? index(first.pos!.startOffset!) : at.end
         // Whether the render gives this heading the id a crossref or a fragment link reaches, or an earlier host takes it.
         const own = crossref.twin(node)?.pos
-        const xref = own !== undefined && crossref.target(id, true)?.pos === own
-        const fragment = own !== undefined && crossref.target(id, false)?.pos === own
+        const owns = (target: CrossrefTarget | null): boolean => own !== undefined && target?.pos === own && crossref.reaches(target)
+        const xref = owns(crossref.target(id, true))
+        const fragment = owns(crossref.target(id, false))
         sites.push({
           kind: 'heading', key: id, declaration: true, node, prefix,
           label: inlineText(children) || id,

@@ -198,6 +198,18 @@ export class CrossrefModel {
     return id !== undefined && block && !(this.merge && failed) ? { id, target: { kind: 'block', node, pos }, fallback: failed } : null
   }
 
+  private reachedPositions: Set<object> | undefined
+
+  /** Whether the render reaches a target, not one kept only as a fallback for files that may include this one. */
+  reaches(target: CrossrefTarget | null): target is CrossrefTarget {
+    if (target === null) return false
+    if (!this.reachedPositions) {
+      const scope = crossrefScopeNodes(this.targets)
+      this.reachedPositions = new Set(scope.slice(0, reachedCount(this.targets)).flatMap((node) => node.pos ? [node.pos as object] : []))
+    }
+    return this.reachedPositions.has(target.kind === 'heading' ? target.node.pos as object : target.pos)
+  }
+
   /** Whether a root node is the host `id` resolves to. */
   owns(id: string, node: AstNode | undefined): boolean {
     const pos = node === undefined ? undefined : this.twin(node)?.pos
