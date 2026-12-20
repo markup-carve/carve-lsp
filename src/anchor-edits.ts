@@ -1,5 +1,6 @@
 import type { TextEdit } from 'vscode-languageserver-types'
 import { AnchorIdentity } from './anchor-identity.js'
+import { crossrefScopeNodes } from './crossref-scope.js'
 import { referenceModel } from './reference-sites.js'
 import { edited } from './anchor-replay.js'
 import type { MergedAnchors } from './merged-anchors.js'
@@ -55,7 +56,7 @@ export class AnchorEdits {
     if (source === undefined) return false
     const before = this.index.tokens(uri).filter(token => anchor(token) && token.declaration)
     const text = edited(source, changes)
-    if (source.includes('][') && labelBindings(source) !== labelBindings(text)) return false
+    if (source.includes('[') && labelBindings(source) !== labelBindings(text)) return false
     const after = scanDocument(uri, text).filter(token => anchor(token) && token.declaration)
     if (before.length !== after.length) return false
     return before.every((host, i) => {
@@ -68,6 +69,15 @@ export class AnchorEdits {
 
 function labelBindings(source: string): string {
   const model = referenceModel(source)
-  return JSON.stringify(model.sites.filter(site => site.kind === 'linkref' && !site.declaration)
-    .map(site => site.node && model.crossref?.resolvedTarget(site.node).href))
+  const tree = model.crossref
+  if (!tree) return ''
+  const order = new Map<object, number>()
+  crossrefScopeNodes(tree.targets).forEach((node, at) => { if (node.pos) order.set(node.pos, at) })
+  return JSON.stringify(model.sites.filter(site => !site.declaration && (site.kind === 'linkref' || site.implicit))
+    .map(site => {
+      const href = site.node && tree.resolvedTarget(site.node).href
+      if (typeof href !== 'string' || !href.startsWith('#')) return href
+      const host = tree.target(href.slice(1), false, site.implicit)
+      return host ? order.get(host.pos) : href
+    }))
 }

@@ -501,3 +501,37 @@ test('an NFC equivalent local heading cannot capture an edited crossref', () => 
   index.update(child, '# Café', 1)
   assert.equal(renameRequest(index, root, source, { line: 3, character: 7 }, 'K'), null)
 })
+
+test('explicit label destinations preserve numbered targets through a merge', () => {
+  const { index, includes, source } = book('[go][r]\n\n[r]: #Café\n\nSee </#Cafe\u0301>.', '{id="Café"}\n| t |\n^ Table #: T')
+  assert.equal(renameRequest(index, root, source, { line: 6, character: 7 }, 'Z', includes), null)
+})
+
+test('shortcut references keep their destinations when a nested anchor changes', () => {
+  const index = new WorkspaceIndex()
+  index.update(root, '# Café\n\n[go </#Café>]\n\n[go </#Café>]: /url', 1)
+  const source = 'See </#Cafe\u0301>.'
+  index.update(child, source, 1)
+  assert.equal(renameRequest(index, child, source, { line: 0, character: 7 }, 'Z'), null)
+})
+
+test('nested legacy citations keep their definition inside a fragment link', () => {
+  const index = new WorkspaceIndex()
+  const source = '[see @doe](#X)'
+  index.update(root, source, 1)
+  index.update(child, '# X\n\n[@doe]: Entry.', 1)
+  assert.equal(definitionRequest(index, root, source, { line: 0, character: 7 })?.range.start.line, 2)
+})
+
+test('incoming navigation uses the indexed first-line BOM offset and refuses stale positions', () => {
+  const contents = '\uFEFFSee </#X>.'
+  const { index, includes, source } = book('{#X}\n| t |\n^ Table #: T', contents)
+  const other = 'file:///other.crv'
+  index.update(other, '# X\n\n# Y', 1)
+  const includesFor = (uri: string) => uri === root ? includes : undefined
+  const destination = () => workspaceGraph(index, { includesFor }).edges.find(edge => edge.from === child)?.to
+  assert.equal(destination(), root)
+  assert.equal(renameRequest(index, root, source, { line: 2, character: 2 }, 'Z', includes, includesFor)?.changes?.[child]?.[0]?.range.start.character, 8)
+  index.update(child, '\uFEFFSee </#Y>.', 2)
+  assert.equal(destination(), other)
+})

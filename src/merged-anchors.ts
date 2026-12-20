@@ -49,6 +49,7 @@ export class MergedAnchors {
 
   target(token: IndexedToken): IndexedToken | null | undefined {
     if (!this.active(token)) return null
+    if (this.#stale.has(this.file(token.uri))) return undefined
     if (this.#own.has(token)) return this.#own.get(token)
     const answers = this.#answers.get(token)
     if (!answers) return this.#children.has(token) ? null : undefined
@@ -137,7 +138,7 @@ export class MergedAnchors {
 
   private read(uri: string, source: string, options: IncludeOptions): void {
     const paths = options.paths ?? portableIncludePaths
-    const reads = this.editing ? new ResolverRecord((path, context) => {
+    const check: NonNullable<IncludeOptions['resolver']> = (path, context) => {
       const result = options.resolver!(path, context)
       if (result.ok && result.watch) {
         const child = this.file(paths.toUri(result.watch))
@@ -145,8 +146,9 @@ export class MergedAnchors {
         if (indexed && normalized(indexed.source) !== normalized(result.source)) this.#stale.add(child)
       }
       return result
-    }) : undefined
-    const model = referenceModel(source, reads ? withResolver(options, reads.recording) : options)
+    }
+    const reads = this.editing ? new ResolverRecord(check) : undefined
+    const model = referenceModel(source, withResolver(options, reads?.recording ?? check))
     const tree = model.crossref
     if (!tree?.merged) return
     const file = this.file(uri)
@@ -162,7 +164,11 @@ export class MergedAnchors {
       if (!node.pos || !('file' in node.pos) || !['xref', 'link', 'image'].includes(node.type!)) return
       const at = tree.span(node.pos as SourcePosition)
       if (!at) return
-      const usage = this.#usages.get(place(this.file(at.uri), at.range.start))
+      const child = this.file(at.uri)
+      if (this.#stale.has(child)) return
+      const start = at.range.start
+      const bom = start.line === 0 && this.#active!.chosen.get(child)?.source.startsWith('\uFEFF')
+      const usage = this.#usages.get(place(child, bom ? { line: 0, character: start.character + 1 } : start))
       if (!usage) return
       this.#children.add(usage)
       if (!tree.rendered(node)) return
@@ -177,7 +183,7 @@ export class MergedAnchors {
     const key = id && usage.crossref ? tree.xrefId(id) ?? id : id
     const host = key ? tree.target(key, !!usage.crossref) : null
     const at = host && tree.locate(uri, host.pos, source)
-    if (!at) return this.answer(usage, null)
+    if (!at || this.#stale.has(this.file(at.uri))) return this.answer(usage, null)
     const line = `${this.file(at.uri)}\0${at.range.start.line}`
     const kind = host.kind === 'heading' ? 'heading' : hostShape(tree, tree.rootLines(source), host.pos)
     const target = this.#hosts.get(`${line}\0${kind}\0${key}`) ??

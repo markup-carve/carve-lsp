@@ -3,7 +3,8 @@ import type { CrossrefModel } from './crossref-model.js'
 import { crossrefScopeNodes } from './crossref-scope.js'
 import { portableIncludePaths } from './include-paths.js'
 import type { IncludeOptions } from './includes.js'
-import { referenceModel } from './reference-sites.js'
+import { walkNodes, type AstNode } from './ast-walk.js'
+import { normalizeLabel, referenceModel } from './reference-sites.js'
 import { ResolverRecord, withResolver } from './snippet-gate.js'
 import { utf8Length, type Position as SourcePosition } from './engine.js'
 
@@ -30,6 +31,7 @@ export function edited(source: string, edits?: TextEdit[]): string {
 function bindings(tree: CrossrefModel, uri: string, source: string, inserted: ReadonlyMap<string, number>,
   canonical: (uri: string) => string): string[] {
   const nodes = crossrefScopeNodes(tree.targets)
+  const implicit = implicitReference(tree)
   const order = new Map<object, number>()
   nodes.forEach((node, at) => { if (node.pos) order.set(node.pos, at) })
   return nodes.map(node => {
@@ -45,7 +47,7 @@ function bindings(tree: CrossrefModel, uri: string, source: string, inserted: Re
     if (typeof href === 'string' && !href.startsWith('#')) return kind + '\0href\0' + href
     const id = typeof href === 'string' && href.startsWith('#') ? href.slice(1)
       : node.type === 'xref' && node.namespace === 'heading' && typeof node.key === 'string' ? node.key : undefined
-    const host = id && tree.target(id, node.type === 'xref', node.namespace === 'link')
+    const host = id && tree.target(id, node.type === 'xref', implicit(node))
     return host ? `${kind}\0${order.get(host.pos)}` : kind
   })
 }
@@ -81,4 +83,17 @@ export class AnchorReplay {
     const next = bindings(after, this.file, source, inserted, this.canonical)
     return before.length === next.length && before.every((entry, at) => entry === next[at])
   }
+}
+
+/** A defined label links to its destination like an inline link, including to a non-heading block. */
+function implicitReference(tree: CrossrefModel): (node: AstNode) => boolean {
+  const labels = new Set<string>()
+  const key = (node: AstNode) => {
+    const file = node.pos && 'file' in node.pos ? node.pos.file : ''
+    return file + '\0' + normalizeLabel(String(node.key))
+  }
+  walkNodes(tree.targets, node => {
+    if (node.type === 'link_reference_definition') labels.add(key(node))
+  })
+  return node => node.namespace === 'link' && node.refForm !== 'shortcut' && !labels.has(key(node))
 }

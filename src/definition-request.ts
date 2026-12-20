@@ -20,8 +20,12 @@ export function definitionRequest(
 ): Location | null {
   const local = definitionLookup(uri, source, position, includes)
   const start = local.usage?.start
-  const token = () => (start && index.tokens(uri).find(item => item.usageStart?.line === start.line &&
-    item.usageStart.character === start.character)) ?? index.tokenAt(uri, position)
+  const token = () => {
+    const cursor = index.tokenAt(uri, position)
+    if (!start || cursor?.kind === 'citation' || cursor?.kind === 'footnote') return cursor
+    return index.tokens(uri).find(item => item.usageStart?.line === start.line &&
+      item.usageStart.character === start.character) ?? cursor
+  }
   return workspaceDefinition(index, uri, local, token,
     canonical ? () => new ActiveFiles(index, canonical, openUris) : undefined,
     includesFor ? new MergedAnchors(index, includesFor, canonical, false, openUris) : undefined)
