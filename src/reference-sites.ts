@@ -122,10 +122,11 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
       // Only a captioned host, a panel or a code include can draw a number, and a crossref reaches the first numbered one.
       const numberable = node.caption !== undefined || node.type === 'include' || ancestors.some((ancestor) => ancestor.type === 'figure_group')
       const host = crossref.twin(node)?.pos as SourcePosition | undefined
-      // An unresolved numbered code include may draw the number in an including file, unless another host wins the
-      // id. A heading in an unreferenced footnote wins only as a fallback: a rendered include beats it, an unrendered one not.
+      // An unresolved numbered code include may draw the number in an including file, unless a heading or an earlier
+      // numbered host wins the id. A host in an unreferenced footnote is only a fallback: a rendered include beats it.
       const xrefTarget = crossref.target(attrId, true)
-      const winner = xrefTarget === null ? false : crossref.reaches(xrefTarget) || !crossref.reachesPos(host)
+      const winner = xrefTarget !== null && (crossref.reaches(xrefTarget) || !crossref.reachesPos(host)) &&
+        (xrefTarget.kind === 'heading' || startsBefore(xrefTarget.pos, host))
       const xref = numberable && ((host !== undefined && xrefTarget?.pos === crossref.hostPos(host)) || (!winner && numberedInclude(node)))
       const fragment = host !== undefined && crossref.target(attrId, false)?.pos === crossref.hostPos(host)
       // A panel draws its number from its group's caption, any other host (a code include's listing too) from its own.
@@ -289,13 +290,18 @@ export function crossrefUsageAt(model: ReferenceModel, position: Position): Refe
   const usage = siteAt(model, position, (site) => site.kind === 'heading' && !site.declaration &&
     !(site.implicit === true && samePosition(site.range.end, position)))
   if (usage && siteAt(model, position, (site) => site !== usage && site.kind !== 'heading' && within(site.range, usage.range)) !== null) return null
-  if (usage?.node && inExtension(model, usage.node, model.offsetAt(position))) return null
+  if (usage?.implicit && usage.node && inExtension(model, usage.node, model.offsetAt(position))) return null
   // On the boundary, a construct that starts there wins over the usage that ends there.
   const next = usage && samePosition(usage.range.end, position)
     ? siteAt(model, position, (site) => site !== usage && samePosition(site.range.start, position))
     : null
   if (next) return next.kind === 'heading' && !next.declaration ? next : null
   return usage
+}
+
+/** Whether the cursor is on a citation (`:cite[...]`) inside a usage's link text, which navigates on its own. */
+export function citationInUsage(model: ReferenceModel, usage: ReferenceSite, position: Position): boolean {
+  return usage.node !== undefined && inExtension(model, usage.node, model.offsetAt(position))
 }
 
 // Whether the index lies in a citation (`:cite[...]`) inside the link text, which navigates on its own.
@@ -353,6 +359,10 @@ function size(range: Range): number {
 
 // Where a block's authored id is written: its opener or an attribute line of its span.
 // A code include becomes its listing only where a merge expands it; a numbered caption already says it is numbered.
+function startsBefore(pos: SourcePosition, host: SourcePosition | undefined): boolean {
+  return host?.startOffset !== undefined && pos.startOffset !== undefined && pos.startOffset < host.startOffset
+}
+
 function numberedInclude(node: AstNode): boolean {
   return node.type === 'include' && numberedCaption(node)
 }

@@ -88,8 +88,9 @@ function includingReferences(index: WorkspaceIndex, uri: string, host: DeclaredH
   for (const document of index.sources()) {
     const file = canonical(document.uri)
     const known = files.get(file)
-    if (known !== undefined && !(known.disk && document.disk && document.read > known.read!)) continue
-    files.set(file, buffer(file) ?? document)
+    if (known === undefined) files.set(file, buffer(file) ?? document)
+    // The later read's text under the first alias's uri, which keeps the base relative includes resolve from.
+    else if (known.disk && document.disk && document.read > known.read!) files.set(file, { ...known, source: document.source, read: document.read })
   }
   const readers = new Map<string, Location[]>()
   for (const [file, document] of files) {

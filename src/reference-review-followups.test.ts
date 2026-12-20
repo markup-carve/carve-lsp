@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url'
 import { definitionRequest } from './definition-request.js'
 import { referencesRequest, type IncomingOptions } from './references-request.js'
 import { WorkspaceIndex } from './workspace-index.js'
+import { workspaceGraph } from './workspace-graph.js'
 import type { IncludeResolved, IncludeResolver } from './include-path.js'
 
 // Follow-ups to the post-merge review of #765 and #771: the workspace fallback and incoming include references.
@@ -32,11 +33,35 @@ test('a crossref falls back to the heading that owns the id, not a code include 
   // When the footnote holds both, they render together and the heading wins.
   const both = '[^n]: {#x}\n    # N\n\n    {#x}\n    {{ example.js @code:js }}\n    ^ Listing #: L\n\n{{ child.crv }}\n'
   assert.deepEqual(definition('See </#x>[^n].\n', 0, 7, both), [other, 0])
+  // A numbered table after the include does not take the id from it: the render links "Listing 1".
+  const table = '{#x}\n{{ example.js @code:js }}\n^ Listing #: L\n\n{#x}\n| t |\n^ Table #: T\n\n{{ child.crv }}\n'
+  assert.deepEqual(definition('See </#x>.\n', 0, 7, table), [other, 0])
+})
+
+test('the workspace graph links a crossref to the host go to definition picks', () => {
+  const index = new WorkspaceIndex()
+  index.update('file:///hidden.crv', '[^n]: {#A}\n    # N\n\n{{ child.crv }}\n', 1)
+  index.update('file:///shown.crv', '# A\n', 1)
+  index.update(uri, 'See </#A>.\n', 1)
+  const edge = workspaceGraph(index).edges.find((found) => found.from === uri && found.key === 'A')
+  assert.equal(edge?.to, 'file:///shown.crv')
+  assert.deepEqual(definitionRequest(index, uri, 'See </#A>.\n', { line: 0, character: 7 })?.uri, 'file:///shown.crv')
 })
 
 test('a citation inside an unrendered fragment link keeps its own definition', () => {
   const source = 'x\n\n[^n]: [:cite[doe]](#y)\n\n::: references\n[@doe]: Doe, 2020.\n:::\n'
   assert.deepEqual(definition(source, 2, 15), [uri, 5])
+})
+
+test('a citation in a code include\'s caption link goes to the citation, not the included file', () => {
+  const source = '{{ example.js @code:js }}\n^ Listing #: [:cite[doe]](#x)\n\n::: references\n[@doe]: Doe, 2020.\n:::\n'
+  const resolver: IncludeResolver = (path): IncludeResolved => path === 'example.js'
+    ? { ok: true, id: '/book/example.js', watch: '/book/example.js', source: 'x\n', bytes: 2 }
+    : { ok: false, id: `/book/${path}`, denial: 'not-found' }
+  const index = new WorkspaceIndex()
+  index.update('file:///book/d.crv', source, 1)
+  const found = definitionRequest(index, 'file:///book/d.crv', source, { line: 1, character: 21 }, { resolver, sourcePath: '/book/d.crv', includeRoot: '/book' })
+  assert.deepEqual(found && [found.uri, found.range.start.line], ['file:///book/d.crv', 4])
 })
 
 const bookUri = (name: string): string => pathToFileURL(`/book/${name}`).toString()
@@ -65,16 +90,20 @@ test('a partial include before a whole one does not shift the host rank of the w
   }
 })
 
-test('without an open buffer, the later disk read of a file answers for it', () => {
+test('without an open buffer, the later disk read of a file answers for it, under the first alias', () => {
   const book = { 'b.crv': 'b\n', 'middle.crv': '{{ b.crv }}\n\n# A\n', 'top.crv': 'old\n' }
   // `top.crv` was indexed first; the include was saved through `linked.crv`, which the close refreshed afterwards.
   const indexed: Array<[string, string, string?]> = [['b.crv', 'b\n'], ['middle.crv', book['middle.crv']], ['top.crv', 'old\n', 'disk:1'], ['linked.crv', '{{ middle.crv }}\n\nSee </#A>.\n', 'disk:2']]
   const extra = { canonical: (file: string) => file.replace('/linked.crv', '/top.crv') }
-  assert.deepEqual(references(book, { line: 2, character: 2 }, indexed, extra), ['linked.crv 2:7'])
+  assert.deepEqual(references(book, { line: 2, character: 2 }, indexed, extra), ['top.crv 2:7'])
   // A later read under the real path wins in turn, even of a file restored with an older timestamp.
   const reread: Array<[string, string, string?]> = [...indexed.slice(0, 3), ['linked.crv', 'old\n', 'disk:5'], ['top.crv', '{{ middle.crv }}\n\nSee </#A>.\n', 'disk:1']]
   assert.deepEqual(references(book, { line: 2, character: 2 }, reread, extra), ['top.crv 2:7'])
   // An unchanged reread of the real path counts as the later read too.
   const restored: Array<[string, string, string?]> = [...indexed.slice(0, 2), ['top.crv', '{{ middle.crv }}\n\nSee </#A>.\n', 'disk:1'], ['linked.crv', 'old\n', 'disk:5'], ['top.crv', '{{ middle.crv }}\n\nSee </#A>.\n', 'disk:1']]
   assert.deepEqual(references(book, { line: 2, character: 2 }, restored, extra), ['top.crv 2:7'])
+  // A link in another directory gives its text, not its directory: relative includes still resolve from the file.
+  const deeper = { canonical: (file: string) => file.replace('/links/linked.crv', '/top.crv') }
+  const linked: Array<[string, string, string?]> = [...indexed.slice(0, 2), ['top.crv', '{{ middle.crv }}\n\nSee </#A>.\n', 'disk:1'], ['links/linked.crv', '{{ middle.crv }}\n\nSee </#A>.\n', 'disk:1']]
+  assert.deepEqual(references(book, { line: 2, character: 2 }, linked, deeper), ['top.crv 2:7'])
 })

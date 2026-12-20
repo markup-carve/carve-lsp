@@ -8,7 +8,7 @@ import { resolveIncludes, v2IncludeConfig, type IncludeOptions } from './include
 import { portableIncludePaths } from './include-paths.js'
 import { walkNodes } from './ast-walk.js'
 import { crossrefScopeNodes } from './crossref-scope.js'
-import { collapsedReferenceAt, crossrefUsageAt, inVerbatim, referenceModel, siteAt, type ReferenceModel, type ReferenceSite } from './reference-sites.js'
+import { citationInUsage, collapsedReferenceAt, crossrefUsageAt, inVerbatim, referenceModel, siteAt, type ReferenceModel, type ReferenceSite } from './reference-sites.js'
 
 /**
  * Go-to-definition for Carve constructs:
@@ -60,6 +60,8 @@ export function definitionLookup(
   //    [Heading][] with no matching definition
   if (crossref) {
     // A usage the render drops (an unreferenced footnote, a shadowed snippet body) reaches nothing anywhere.
+    // A citation in its text is no part of the link: the workspace index answers it.
+    if (citationInUsage(model, crossref, position)) return { location: null, final: false }
     if (model.crossref && crossref.node && !model.crossref.anchored(crossref.node)) return { location: null, final: true }
     const location = crossrefDefinition(uri, source, model, crossref)
     // The column right after the link is the text that follows it.
