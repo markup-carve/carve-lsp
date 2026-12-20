@@ -214,6 +214,13 @@ export class CrossrefModel {
     return this.authoredAt(pos)
   }
 
+  /** The uris of the included files the merge read, each a real path; the root's own uri is not among them. */
+  mergedUris(): string[] {
+    if (!this.merge) return []
+    const paths = this.merge.includes.paths ?? portableIncludePaths
+    return this.merge.resolution.documents.flatMap((document) => document.watch === undefined ? [] : [paths.toUri(document.watch)])
+  }
+
   /** The included file a target-tree position sits in, when it has a real path; undefined for the root. */
   fileOf(pos: SourcePosition): { uri: string, lines: string[] } | null | undefined {
     const file = (pos as { file?: string }).file

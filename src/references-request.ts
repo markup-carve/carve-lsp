@@ -28,7 +28,14 @@ export function referencesRequest(
   // document always reaches itself; none reaching it means the id is declared elsewhere - unless a merge ran, whose
   // answer, a miss or a declaration another host shadows included, is the render's: no file is matched by spelling.
   const local = documentReferences(uri, source, position, context, includes, !token.declaration)
-  if (local.merged && (crossrefToken || local.usage !== undefined)) return local.locations ?? []
+  if (local.merged && (crossrefToken || local.usage !== undefined)) {
+    if (!crossrefToken || !token.declaration || token.localDrop || local.locations === null) return local.locations ?? []
+    // The merge answers for this file and what it includes; a file that includes this one may still reach the
+    // declaration, and only the index sees that file (#757).
+    const answered = new Set([uri, ...local.mergedUris])
+    const incoming = index.references(token.kind, token.key, false, uri).filter((found) => !answered.has(found.uri))
+    return [...local.locations, ...incoming]
+  }
   // Unmerged, an id this document's render drops has no usages here; files that include it may still reach it.
   if (token.localDrop) {
     const elsewhere = index.references(token.kind, token.key, context.includeDeclaration, uri).filter((found) => found.uri !== uri)
