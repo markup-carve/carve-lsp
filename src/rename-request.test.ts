@@ -122,9 +122,19 @@ test('a crossref inside an include-resolved reference still renames its heading 
 })
 
 test('filtering many same-key labels stays linear (#772)', () => {
-  const source = `{{ child.crv }}\n\n${'[x][Y] '.repeat(5000)}\n`
-  const server = served(source, { '/book/child.crv': '# A\n' })
-  const started = performance.now()
-  assert.equal(server.rename(2, 4)?.changes?.[ROOT]?.length, 5000)
-  assert.ok(performance.now() - started < 1000, `${performance.now() - started} ms`)
+  // The fastest of three runs keeps machine load out of the ratio: ten times the labels costs about ten times, not 100.
+  const fastest = (count: number) => {
+    const source = `{{ child.crv }}\n\n${'[x][Y] '.repeat(count)}\n`
+    const server = served(source, { '/book/child.crv': '# A\n' })
+    let best = Infinity
+    for (let run = 0; run < 3; run += 1) {
+      const started = performance.now()
+      assert.equal(server.rename(2, 4)?.changes?.[ROOT]?.length, count)
+      best = Math.min(best, performance.now() - started)
+    }
+    return best
+  }
+  const small = fastest(400)
+  const large = fastest(4000)
+  assert.ok(large < small * 30, `${small} ms for 400, ${large} ms for 4000`)
 })
