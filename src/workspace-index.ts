@@ -150,8 +150,8 @@ export class WorkspaceIndex {
   }
 
   /** Source snapshots for path edits, without triggering semantic token scans. */
-  sources(): Array<{ uri: string; source: string }> {
-    return [...this.#documents].map(([uri, document]) => ({ uri, source: document.source }))
+  sources(): Array<{ uri: string; source: string; version: number | string }> {
+    return [...this.#documents].map(([uri, document]) => ({ uri, source: document.source, version: document.version }))
   }
 
   documents(): WorkspaceDocument[] {

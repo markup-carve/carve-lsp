@@ -122,7 +122,9 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
       // Only a captioned host, a panel or a code include can draw a number, and a crossref reaches the first numbered one.
       const numberable = node.caption !== undefined || node.type === 'include' || ancestors.some((ancestor) => ancestor.type === 'figure_group')
       const host = crossref.twin(node)?.pos as SourcePosition | undefined
-      const xref = numberable && ((host !== undefined && crossref.target(attrId, true)?.pos === crossref.hostPos(host)) || numberedInclude(node))
+      // An unresolved numbered code include may draw the number in an including file, unless another host wins the id.
+      const xrefTarget = crossref.target(attrId, true)
+      const xref = numberable && (xrefTarget === null ? numberedInclude(node) : host !== undefined && xrefTarget.pos === crossref.hostPos(host))
       const fragment = host !== undefined && crossref.target(attrId, false)?.pos === crossref.hostPos(host)
       // A panel draws its number from its group's caption, any other host (a code include's listing too) from its own.
       const parent = ancestors.at(-1)
@@ -156,12 +158,16 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
         const prefix = lineText.slice(0, positionAt(at.start).character)
         const authored = authoredId(lines, firstLine(node, lineIndex), lineIndex, id)
         const textStart = first ? index(first.pos!.startOffset!) : at.end
+        // Whether the render gives this heading the id a crossref or a fragment link reaches, or an earlier host takes it.
+        const own = crossref.twin(node)?.pos
+        const xref = own !== undefined && crossref.target(id, true)?.pos === own
+        const fragment = own !== undefined && crossref.target(id, false)?.pos === own
         sites.push({
           kind: 'heading', key: id, declaration: true, node, prefix,
           label: inlineText(children) || id,
           range: range(textStart, at.end),
           keyRange: authored,
-          ...(authored ? {} : { generated: true }),
+          ...(authored ? {} : { generated: true }), ...(xref ? { xref } : {}), ...(fragment ? { fragment } : {}),
         })
         return
       }
@@ -280,7 +286,7 @@ export function crossrefUsageAt(model: ReferenceModel, position: Position): Refe
   const usage = siteAt(model, position, (site) => site.kind === 'heading' && !site.declaration &&
     !(site.implicit === true && samePosition(site.range.end, position)))
   if (usage && siteAt(model, position, (site) => site !== usage && site.kind !== 'heading' && within(site.range, usage.range)) !== null) return null
-  if (usage?.implicit && usage.node && inExtension(model, usage.node, model.offsetAt(position))) return null
+  if (usage?.node && inExtension(model, usage.node, model.offsetAt(position))) return null
   // On the boundary, a construct that starts there wins over the usage that ends there.
   const next = usage && samePosition(usage.range.end, position)
     ? siteAt(model, position, (site) => site !== usage && samePosition(site.range.start, position))

@@ -83,10 +83,13 @@ function includingReferences(index: WorkspaceIndex, uri: string, host: DeclaredH
   buffer: (canonical: string) => { uri: string, source: string } | undefined): Location[] {
   const target = canonical(uri)
   // One source per file: the index can hold a disk snapshot under the real path beside a buffer open under a link.
-  const files = new Map<string, { uri: string, source: string }>()
+  // Without an open buffer, of two disk reads of one file the later wins: a close refreshes only the alias it closed.
+  const files = new Map<string, { uri: string, source: string, version?: number | string }>()
   for (const document of index.sources()) {
     const file = canonical(document.uri)
-    if (!files.has(file)) files.set(file, buffer(file) ?? { uri: document.uri, source: document.source })
+    const known = files.get(file)
+    if (known !== undefined && !(diskTime(document.version) > diskTime(known.version))) continue
+    files.set(file, buffer(file) ?? document)
   }
   const readers = new Map<string, Location[]>()
   for (const [file, document] of files) {
@@ -118,4 +121,9 @@ function sameResolver(includes: IncludeOptions | undefined): (uri: string) => In
     const url = URL.canParse(uri) ? new URL(uri) : undefined
     return url?.protocol === 'file:' ? { ...includes, sourcePath: decodeURIComponent(url.pathname) } : includes
   }
+}
+
+// When the index read a file from disk (`disk:<mtime>`); an editor version or an open buffer never counts as later.
+function diskTime(version: number | string | undefined): number {
+  return typeof version === 'string' && version.startsWith('disk:') ? Number(version.slice(5)) : -Infinity
 }
