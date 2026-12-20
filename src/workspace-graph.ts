@@ -64,7 +64,8 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
       })
     }
     for (const dependency of scanFileDependencies(document.uri, document.source)) {
-      edges.push({ ...dependency, to: dependency.to && known.has(dependency.to) ? dependency.to : null })
+      const target = dependency.to && indexedUri(dependency.to)
+      edges.push({ ...dependency, to: target && known.has(target) ? target : null })
     }
   }
 
