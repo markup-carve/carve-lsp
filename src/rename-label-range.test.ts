@@ -47,3 +47,8 @@ test('an image label is found after the alt text, whatever the alt spells (#767)
   assert.deepEqual(usageEdits('![`][foo]{`][foo]{.c}\n\n[foo]: /u'), ['0:13-0:16'])
   assert.deepEqual(usageEdits('![x\\]][foo]{title=][foo]{x}\n\n[foo]: /u'), ['0:7-0:10'])
 })
+
+test('a multi-line image alt text is skipped as the parser reads it (#767)', () => {
+  assert.deepEqual(usageEdits('![a\n  b`][foo]{`][foo]{.c}\n\n[foo]: /u'), ['1:14-1:17'])
+  assert.deepEqual(usageEdits('> ![a\n> b`][foo]{`][foo]{.c}\n\n[foo]: /u'), ['1:14-1:17'])
+})

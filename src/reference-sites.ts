@@ -512,37 +512,45 @@ function referenceLabel(
   const depth = () => (CONTAINER_PREFIX.exec(lines[positionAt(start).line] ?? '')?.[0].match(/>/g) ?? []).length
   const spells = (spanStart: number, spanEnd: number) => spelledAs(text, spanStart, spanEnd, key, depth)
   if (node.refForm === 'shortcut') return spells(from, end - 1)
-  // The label closes right before the attribute run that ends the node: the first `]` after the link text from which
-  // only attribute blocks follow. An unquoted attribute value may spell `][label]{...}` again, so the walk is forward,
-  // from where the parser's text ends. A long run of candidates is refused, not rescanned.
+  const close = labelClose(text, from, end, textEnd(text, node, from, end))
+  if (close < 0) return null
+  return node.refForm === 'collapsed'
+    ? text.startsWith('][]', close - 2) ? spells(from, close - 2) : null
+    : fullLabel(text, from, close, spells)
+}
+
+// The label closes right before the attribute run that ends the node. An unquoted attribute value may spell
+// `][label]{...}` again, so the walk is forward from where the link text ends; only when that is unknown does it walk
+// back from the node end. A long run of candidates is refused, not rescanned.
+function labelClose(text: string, from: number, end: number, textEnd: number | null): number {
+  const next = (close: number) => textEnd === null ? text.lastIndexOf(']', close - 1) : text.indexOf(']', close + 1)
   let checks = 0
-  for (let close = text.indexOf(']', textEnd(text, node, from, end)); close !== -1 && close < end && checks < MAX_RUN_CHECKS; close = text.indexOf(']', close + 1)) {
+  for (let close = textEnd === null ? text.lastIndexOf(']', end - 1) : text.indexOf(']', textEnd); close >= from && close < end && checks < MAX_RUN_CHECKS; close = next(close)) {
     if (escaped(text, close) || (close + 1 < end && text[close + 1] !== '{')) continue
     checks += 1
-    if (!attributeRunTo(text, close + 1, end)) continue
-    return node.refForm === 'collapsed'
-      ? text.startsWith('][]', close - 2) ? spells(from, close - 2) : null
-      : fullLabel(text, from, close, spells)
+    if (attributeRunTo(text, close + 1, end)) return close
   }
-  return null
+  return -1
 }
 
 // Where the parser's link text ends: after its last child, or after the source an image's alt text reads from.
-function textEnd(text: string, node: AstNode, from: number, end: number): number {
+function textEnd(text: string, node: AstNode, from: number, end: number): number | null {
   const children = Array.isArray(node.children) ? node.children as AstNode[] : []
   const last = children.at(-1)?.pos?.endOffset
   const at = last !== undefined ? astOffsetToIndex(text, last) : typeof node.alt === 'string' ? spelledEnd(text, from, node.alt) : from
-  return at >= from && at < end ? at : from
+  return at !== null && at >= from && at < end ? at : null
 }
 
-// Where `value` ends when the source from `from` spells it, an escaping backslash aside; `from` when it does not.
-function spelledEnd(text: string, from: number, value: string): number {
+// Where `value` ends when the source from `from` spells it, an escaping backslash and a continuation line's prefix
+// aside; null when it does not.
+function spelledEnd(text: string, from: number, value: string): number | null {
   let at = from
   for (let index = 0; index < value.length; index += 1) {
     const char = value[index]
     if (text[at] !== char && text[at] === '\\') at += 1
-    if (text[at] !== char) return from
+    if (text[at] !== char) return null
     at += 1
+    if (char === '\n') while (at < text.length && text[at] !== value[index + 1] && /[ \t>]/.test(text[at]!)) at += 1
   }
   return at
 }
