@@ -941,7 +941,19 @@ function openDocumentsByPath(): OpenDocument[] {
 // One include gate serves every file a graph request merges, as in a references request.
 function graphOptions(): GraphOptions {
   const gate = includeGate()
-  return { includesFor: (uri) => jobIncludeOptions(uri, gate, mainCaches, false), canonical: canonicalUri }
+  return { includesFor: (uri) => jobIncludeOptions(uri, gate, mainCaches, false), canonical: graphCanonicalUri }
+}
+
+// Graph requests repeat on an unchanged index: each uri is realpathed once per index generation.
+let graphCanonical = { generation: -1, uris: new Map<string, string>() }
+function graphCanonicalUri(uri: string): string {
+  if (graphCanonical.generation !== workspaceIndex.generation) graphCanonical = { generation: workspaceIndex.generation, uris: new Map() }
+  let canonical = graphCanonical.uris.get(uri)
+  if (canonical === undefined) {
+    canonical = canonicalUri(uri)
+    graphCanonical.uris.set(uri, canonical)
+  }
+  return canonical
 }
 
 function includeOptions(document: TextDocument) {

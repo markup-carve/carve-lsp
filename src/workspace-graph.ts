@@ -43,11 +43,7 @@ export interface GraphOptions {
 export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}): WorkspaceGraphSnapshot {
   const documents = index.documents()
   const known = new Set(documents.map(({ uri }) => uri))
-  const canonical = options.canonical
-  // An indexed uri stays as it is; another names the same file's first indexed alias in uri order.
-  const indexed = new Map<string, string>()
-  if (canonical) for (const uri of [...known].sort()) if (!indexed.has(canonical(uri))) indexed.set(canonical(uri), uri)
-  const indexedUri = (uri: string): string => known.has(uri) || !canonical ? uri : indexed.get(canonical(uri)) ?? uri
+  const indexedUri = indexedAlias(known, options.canonical)
   const edges: WorkspaceGraphEdge[] = []
 
   for (const document of documents) {
@@ -109,6 +105,25 @@ export function generatedNavigation(index: WorkspaceIndex, uri?: string): Naviga
       line: token.range.start.line,
     }))
     .sort((left, right) => left.uri.localeCompare(right.uri) || left.line - right.line)
+}
+
+/**
+ * An indexed uri stays as it is; another names the same file's first indexed alias in uri order. The aliases are mapped
+ * only once a target misses the index, each indexed uri canonicalized once, since `canonical` may hit the disk.
+ */
+function indexedAlias(known: ReadonlySet<string>, canonical?: (uri: string) => string): (uri: string) => string {
+  let aliases: Map<string, string> | undefined
+  return (uri) => {
+    if (known.has(uri) || !canonical) return uri
+    if (!aliases) {
+      aliases = new Map()
+      for (const indexed of [...known].sort()) {
+        const real = canonical(indexed)
+        if (!aliases.has(real)) aliases.set(real, indexed)
+      }
+    }
+    return aliases.get(canonical(uri)) ?? uri
+  }
 }
 
 function lookupsByPosition(usages: Array<{ position: Position, lookup: DefinitionLookup }>): Map<string, DefinitionLookup> {

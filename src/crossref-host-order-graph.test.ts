@@ -184,3 +184,30 @@ test('a graph edge keeps an indexed target uri when another alias of the file is
   const edges = graph.edges.filter((edge) => edge.kind === 'reference').map(({ from, to }) => `${from} -> ${to}`)
   assert.deepEqual(edges, [`${real} -> ${real}`])
 })
+
+test('a graph canonicalizes indexed uris only once a target misses the index, each once', () => {
+  const calls: string[] = []
+  const canonical = (uri: string): string => { calls.push(uri); return uri.replace('file:///link/', 'file:///real/') }
+  const index = indexOf({ [A]: '# Intro\n\nSee </#Intro>.\n', [B]: 'See </#Intro>.\n' })
+  workspaceGraph(index, { canonical })
+  assert.deepEqual(calls, [])
+
+  const files: Record<string, string> = { 'top.crv': '{{ child.crv }}\n\nSee </#Child>.\n\nAnd </#Child>.\n', 'child.crv': '# Child\n' }
+  const resolver: IncludeResolver = (includePath): IncludeResolved => {
+    const source = files[includePath]
+    const id = `/real/${includePath}`
+    return source === undefined ? { ok: false, id, denial: 'not-found' }
+      : { ok: true, id, watch: id, source, bytes: Buffer.byteLength(source, 'utf8') }
+  }
+  const top = 'file:///link/top.crv'
+  const child = 'file:///link/child.crv'
+  const linked = indexOf({ [top]: files['top.crv']!, [child]: files['child.crv']!, [A]: '# Intro\n' })
+  calls.length = 0
+  const edges = workspaceGraph(linked, {
+    includesFor: (uri) => uri === top ? { resolver, sourcePath: '/real/top.crv', includeRoot: '/real' } : undefined,
+    canonical,
+  }).edges.filter((edge) => edge.kind === 'reference').map(({ to }) => to)
+  assert.deepEqual(edges, [child])
+  const indexed = calls.filter((uri) => linked.uris().includes(uri))
+  assert.deepEqual([...indexed].sort(), [child, top, A])
+})
