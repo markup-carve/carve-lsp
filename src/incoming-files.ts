@@ -87,7 +87,7 @@ function pruneLeafReads(active: ActiveFiles, direct: Set<string> | undefined, un
   const groups = new Map<string, string[]>()
   for (const file of uncertain) {
     const doc = active.chosen.get(file)!
-    if (!file.startsWith('file:') || doc.disk || direct.has(file)) continue
+    if (doc.uri !== file || !file.startsWith('file:') || doc.disk || direct.has(file)) continue
     const key = new URL('.', file).href + '\0' + doc.source
     const group = groups.get(key) ?? []
     group.push(file)
@@ -97,9 +97,9 @@ function pruneLeafReads(active: ActiveFiles, direct: Set<string> | undefined, un
     if (group.length < 2) continue
     const first = group[0]!
     const parent = [...direct].find(uri => uri.startsWith('file:') && new URL('.', uri).href === new URL('.', first).href)
-    if (!parent) continue
+    if (!parent || active.chosen.get(parent)?.uri !== parent) continue
     const config = options(active.chosen.get(parent)!.uri)
-    if (!config?.resolver) continue
+    if (!config?.resolver || config.sourcePath !== fileURLToPath(parent)) continue
     const source = active.chosen.get(first)!.source
     const result = resolveIncludes(source, { ...config, sourcePath: fileURLToPath(first) })
     if (!result.warnings.length && result.documents.length === 1 && !result.documents[0]!.source.includes('{{')) {

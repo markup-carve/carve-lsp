@@ -1,4 +1,4 @@
-import { headingLabels, labelAt } from './heading-labels.js'
+import { headingLabels, incomingCandidate } from './heading-labels.js'
 import { MergedAnchors } from './merged-anchors.js'
 import { type Location, type Position, type Range, type ReferenceContext } from 'vscode-languageserver-types'
 import { activeCitationInUsage, citationKeyAt, documentReferences, referencesFromIncluder, referencesIn, type DeclaredHost } from './references.js'
@@ -26,9 +26,9 @@ export function referencesRequest(
   const built = (): ReferenceModel => model ??= referenceModel(source, includes)
   const merged = new MergedAnchors(index, incoming?.includesFor ?? sameResolver(includes), incoming?.canonical, false, undefined, incoming?.buffer)
   const cursor = index.tokenAt(uri, position)
-  const candidate = incoming && (cursor ?? labelAt(index, uri, position))
+  const candidate = incoming && incomingCandidate(index, uri, position, cursor)
   const implicit = candidate && merged.implicitUsage(candidate)
-  if (implicit && !usageToken(index, uri, built(), position)) {
+  if (implicit && !merged.own(implicit) && !usageToken(index, uri, built(), position)) {
     if (inVerbatim(built(), built().offsetAt(position))) return []
     const nested = citationKeyAt(built(), position)
     if (nested === undefined || cursor?.kind === 'citation' || cursor?.kind === 'linkref' && !rangeSource(source, cursor.range).includes(':cite[')) {

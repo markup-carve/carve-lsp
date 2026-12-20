@@ -19,3 +19,8 @@ export function labelAt(index: WorkspaceIndex, uri: string, position: Position):
       (end.line > position.line || end.line === position.line && end.character > position.character)
   })
 }
+
+export function incomingCandidate(index: WorkspaceIndex, uri: string, position: Position, cursor = index.tokenAt(uri, position)): IndexedToken | undefined {
+  if (!cursor || cursor.declaration && cursor.kind === 'heading') return labelAt(index, uri, position) ?? cursor ?? undefined
+  return cursor
+}

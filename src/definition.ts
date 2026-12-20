@@ -51,7 +51,7 @@ export function definitionLookup(
   if (included) return { location: included, final: true }
   const lines = model.lines
   const line = lines[position.line] ?? ''
-  if (inVerbatim(model, model.offsetAt(position))) return { location: null, final: false }
+  if (inVerbatim(model, model.offsetAt(position))) return { location: null, final: true }
 
   // 1. Citation [@key] - check before link-ref so `[@foo]` doesn't match as link-ref
   const citationTarget = resolveCitationAt(model, line, position)

@@ -1,4 +1,4 @@
-import { headingLabels, labelAt } from './heading-labels.js'
+import { headingLabels, incomingCandidate } from './heading-labels.js'
 import { MergedAnchors } from './merged-anchors.js'
 import { type Position, type Range, type WorkspaceEdit } from 'vscode-languageserver-types'
 import { prepareRename, renameEdits } from './rename.js'
@@ -128,7 +128,7 @@ export function prepareRenameRequest(
   const plain = renamer === 'any' ? context?.plain ?? referenceModel(source) : undefined
   const local = plain ? prepareRename(source, position, plain) : null
   if (incoming?.includesFor && index.mayInclude) {
-    const candidate = index.tokenAt(uri, position) ?? labelAt(index, uri, position)
+    const candidate = incomingCandidate(index, uri, position)
     if (candidate && new MergedAnchors(index, incoming.includesFor, incoming.canonical, false, incoming.openUris,
       undefined, uri).implicitUsage(candidate)) return null
   }
@@ -161,8 +161,8 @@ export function renameRequest(
     return !contexts.get(token.uri)?.headingLabel(token)
   }
   const merged = new MergedAnchors(index, file => file === uri ? includes : includesFor?.(file), canonical, true, openUris)
-  if (fallback && includesFor) {
-    const label = labelAt(index, uri, position)
+  if (includesFor && index.mayInclude) {
+    const label = incomingCandidate(index, uri, position)
     if (label && merged.implicitUsage(label)) return null
   }
   const edit = index.rename(uri, position, newName, editable, merged) ?? (fallback ? renameEdits(uri, source, position, newName, context?.plain) : null)

@@ -341,3 +341,22 @@ test('ambiguous incoming heading labels report both parent groups', () => {
   const found = referencesRequest(index, child, source, { line: 0, character: 5 }, { includeDeclaration: true }, undefined, { includesFor })
   assert.equal(found?.length, 3)
 })
+
+test('inserting a heading ID cannot truncate the last selected paragraph', () => {
+  const parent = '# A\n\n{{ child.crv @lines:1-4 }}\n\nSee </#A-2>.'
+  const { index } = workspace(parent)
+  const source = '# A\n\nfirst\nsecond'
+  index.update(child, source, 2)
+  const id = '/book/child.crv'
+  const includes: IncludeOptions = {
+    sourcePath: '/book/root.crv', includeRoot: '/book',
+    resolver: () => ({ ok: true, source, id, watch: id, bytes: source.length }),
+  }
+  assert.equal(renameRequest(index, root, parent, { line: 4, character: 7 }, 'Z', includes), null)
+})
+
+test('literal inline code in link text has no workspace definition', () => {
+  const source = '[go `code`][r]\n\n[r]: /url'
+  const { index } = workspace(source)
+  assert.equal(definitionRequest(index, root, source, { line: 0, character: 6 }, undefined, undefined, undefined, () => undefined), null)
+})

@@ -30,7 +30,12 @@ export function edited(source: string, edits?: TextEdit[]): string {
 /** The same anchor can change id and line. Its place in the rendered document must stay the same. */
 function bindings(tree: CrossrefModel, uri: string, source: string, lines: ReadonlyMap<string, (line: number) => number>,
   canonical: (uri: string) => string): string[] {
-  const nodes = crossrefScopeNodes(tree.targets).filter(node => node.type !== 'text' && node.type !== 'soft_break')
+  const incidental = new Set<AstNode>()
+  walkNodes(tree.targets, (node, ancestors) => {
+    if ((node.type === 'text' || node.type === 'soft_break') &&
+      ancestors.some(parent => parent.type === 'inline_extension' && parent.name === 'cite')) incidental.add(node)
+  })
+  const nodes = crossrefScopeNodes(tree.targets).filter(node => !incidental.has(node))
   const implicit = implicitReference(tree)
   const order = new Map<object, number>()
   nodes.forEach((node, at) => { if (node.pos) order.set(node.pos, at) })
