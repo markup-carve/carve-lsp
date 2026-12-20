@@ -135,7 +135,7 @@ function includingReferences(index: WorkspaceIndex, uri: string, host: DeclaredH
   for (const document of index.sources()) {
     const file = canonical(document.uri)
     const known = files.get(file)
-    if (document.disk) aliases.set(file, (aliases.get(file) ?? new Set([file])).add(document.uri))
+    if (document.disk) aliases.set(file, (aliases.get(file) ?? new Set()).add(document.uri))
     if (known === undefined) files.set(file, buffer(file) ?? document)
     else if (known.disk && document.disk) {
       // Of two disk reads, the later's text, under the real path's uri whenever the index holds it.
@@ -146,8 +146,9 @@ function includingReferences(index: WorkspaceIndex, uri: string, host: DeclaredH
   const readers = new Map<string, Location[]>()
   for (const [file, document] of files) {
     if (!document.source.includes('{{') || answered.has(file)) continue
-    const includes = document.disk ? diskIncludes(file, aliases.get(file)!, includesFor) : includesFor(document.uri)
-    const found = includes?.resolver ? referencesFromIncluder(document.uri, document.source, includes, target, host, canonical) : null
+    const { uri: reader, includes } = document.disk ? diskIncludes(file, aliases.get(file)!, includesFor)
+      : { uri: document.uri, includes: includesFor(document.uri) }
+    const found = includes?.resolver ? referencesFromIncluder(reader, document.source, includes, target, host, canonical) : null
     if (found) readers.set(file, found)
   }
   const seen = new Set<string>()
@@ -168,24 +169,27 @@ function includingReferences(index: WorkspaceIndex, uri: string, host: DeclaredH
 
 // A disk snapshot resolves relative includes from its real path, whichever alias the index read first (#778), inside
 // the real path's own root. Only a real path no workspace root holds takes the widest root an alias gets that holds
-// it: a workspace opened through a symlink takes its root from the link. A real path outside every alias's root
-// merges as an alias with a declared root does, the way its open buffer would.
-function diskIncludes(file: string, aliases: Set<string>, includesFor: (uri: string) => IncludeOptions | undefined): IncludeOptions | undefined {
+// it: a workspace opened through a symlink takes its root from the link. A real path outside every declared root
+// merges as the first indexed alias with a declared root does, the way its open buffer would, and reports under it.
+function diskIncludes(file: string, indexed: Set<string>, includesFor: (uri: string) => IncludeOptions | undefined):
+  { uri: string, includes: IncludeOptions | undefined } {
+  const named = indexed.has(file) ? file : [...indexed].sort()[0]!
   const real = file.startsWith('file:') ? fileURLToPath(file) : undefined
-  if (real === undefined) return includesFor(file)
+  if (real === undefined) return { uri: named, includes: includesFor(named) }
   const own = includesFor(file)
-  if (own && !own.rootFromDirectory) return own
+  const covers = (options: IncludeOptions): boolean => options.includeRoot === undefined || holds(options.includeRoot, real)
+  if (own && !own.rootFromDirectory && covers(own)) return { uri: named, includes: own }
   // Every root holding the real path is one of its ancestors, so the shortest is the widest.
   const span = (options: IncludeOptions): number => options.includeRoot?.length ?? Infinity
-  const declared = [...aliases].sort().map(includesFor).filter((options) => options !== undefined && !options.rootFromDirectory)
+  const declared = [...indexed].sort().map((uri) => ({ uri, options: includesFor(uri) }))
+    .filter((alias): alias is { uri: string, options: IncludeOptions } => alias.options !== undefined && !alias.options.rootFromDirectory)
   let widest: IncludeOptions | undefined
-  for (const options of declared) {
-    if (options!.includeRoot !== undefined && !holds(options!.includeRoot, real)) continue
-    if (!widest || span(options!) < span(widest)) widest = options
+  for (const { options } of declared) {
+    if (covers(options) && (!widest || span(options) < span(widest))) widest = options
   }
-  if (widest) return { ...widest, sourcePath: real }
-  if (declared[0]) return declared[0]
-  return own && { ...own, sourcePath: real }
+  if (widest) return { uri: named, includes: { ...widest, sourcePath: real } }
+  if (declared[0]) return { uri: declared[0].uri, includes: declared[0].options }
+  return { uri: named, includes: own && { ...own, sourcePath: real } }
 }
 
 function holds(root: string, file: string): boolean {

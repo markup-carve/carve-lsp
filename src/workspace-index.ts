@@ -375,13 +375,20 @@ export function citationTokens(uri: string, model: ReturnType<typeof referenceMo
   // A bracket the parser reads as a `:cite[...]` or a references term's key is that citation's, not a legacy group.
   const extensionSpans = [...citationExtensionSpans(model), ...definitionSpans(model)]
     .sort((a, b) => a.start - b.start)
+  const metadata = linkMetadataSpans(model)
   let spanAt = 0
+  let metadataAt = 0
   let offset = 0
   for (let line = 0; line < lines.length; line += 1) {
     const lineText = lines[line]!
     const lineStart = offset
     offset += lineText.length + 1
-    const skip = (character: number): boolean => inVerbatim(model, lineStart + character)
+    // Keys come in source order, so one forward pointer walks the link metadata.
+    const inMetadata = (at: number): boolean => {
+      while (metadata[metadataAt] && metadata[metadataAt]!.end <= at) metadataAt += 1
+      return metadata[metadataAt] !== undefined && metadata[metadataAt]!.start <= at
+    }
+    const skip = (character: number): boolean => inVerbatim(model, lineStart + character) || inMetadata(lineStart + character)
     const citationDef = /^(?: {0,3})\[@([^\]]+)\]:/.exec(lineText)
     if (citationDef && !skip(lineText.indexOf('[@'))) push(tokens, uri, 'citation', citationDef[1]!, line, lineText.indexOf(citationDef[1]!), true)
     for (const group of lineText.matchAll(/\[([^[\]]*@[^^[\]]+)\]/g)) {
@@ -399,6 +406,28 @@ export function citationTokens(uri: string, model: ReturnType<typeof referenceMo
   }
   scanExtensionCitations(tokens, uri, model)
   return tokens
+}
+
+// A link's destination and title, an image's source and title, an autolink: text the render shows no citation in.
+function linkMetadataSpans(model: ReturnType<typeof referenceModel>): Array<{ start: number; end: number }> {
+  const spans: Array<{ start: number; end: number }> = []
+  if (!model.doc) return spans
+  walkNodes(model.doc, (node) => {
+    if ((node.type !== 'link' && node.type !== 'image' && node.type !== 'autolink')
+      || node.pos?.startOffset === undefined || node.pos.endOffset === undefined) return
+    const start = astOffsetToIndex(model.text, node.pos.startOffset)
+    const end = astOffsetToIndex(model.text, node.pos.endOffset)
+    const children = Array.isArray(node.children) ? node.children as AstNode[] : []
+    const last = children.at(-1)?.pos?.endOffset
+    const alt = typeof node.alt === 'string' ? node.alt : ''
+    // The text ends at the last child, or at the `]` closing an image's alt text; a reference link shows none.
+    const textEnd = node.type === 'autolink' ? start
+      : last !== undefined ? astOffsetToIndex(model.text, last)
+        : node.type === 'image' && model.text[start + 2 + alt.length] === ']' ? start + 2 + alt.length : start + 1
+    if (model.text[textEnd] === ']' && model.text[textEnd + 1] !== '(') return
+    if (textEnd < end) spans.push({ start: textEnd, end })
+  })
+  return spans.sort((a, b) => a.start - b.start)
 }
 
 // Every `:cite[...]`, one inside a references or bibliography directive too: none is read as a legacy group.

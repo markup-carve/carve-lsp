@@ -443,3 +443,60 @@ test('incoming references through a link to a file outside the workspace keep th
   assert.deepEqual(run(true), ['link.crv 2:7'], 'open buffer')
   assert.deepEqual(run(false), ['link.crv 2:7'], 'disk snapshot')
 })
+
+// A link's title and destination render no citation: a bracketed `@key` there is no citation usage.
+test('a bracketed key in link metadata answers the link, not a citation', () => {
+  const source = '# x\n\n[go](#x "[@doe]") and ![i](p.png "[@doe]") and [@doe].\n'
+  const link = ['0:0', '2:0']
+  for (const character of [10, 12, 14]) {
+    assert.deepEqual(both(source, { line: 2, character }), { at: link, request: link }, `column ${character}`)
+  }
+  // The real citation groups alone.
+  assert.deepEqual(both(source, { line: 2, character: 51 }), { at: ['2:49'], request: ['2:49'] })
+})
+
+// Links to one file outside every root: the snapshot resolves and reports under one alias, whatever the index order.
+function outsideLinks(links: Record<string, string>, rootFor: (file: string) => IncludeOptions['includeRoot'] | null) {
+  const book: Record<string, string> = {
+    '/external/top.crv': '{{ middle.crv }}\n\nSee </#A>.\n',
+    '/book/middle.crv': '{{ b.crv }}\n\n# A\n',
+    '/book/b.crv': 'b\n',
+  }
+  const real = (file: string): string => links[file] ?? file
+  const uri = (file: string): string => pathToFileURL(file).toString()
+  const canonical = (at: string): string => uri(real(new URL(at).pathname))
+  const includesFor = (at: string): IncludeOptions => {
+    const file = new URL(at).pathname
+    const declared = rootFor(file)
+    const root = declared ?? path.posix.dirname(file)
+    const resolver: IncludeResolver = (written, context): IncludeResolved => {
+      const from = context.stack.at(-1) ?? context.sourcePath ?? file
+      const id = real(path.posix.join(path.posix.dirname(from), written))
+      if (!id.startsWith(`${root}/`)) return { ok: false, id: written, denial: 'outside-root' }
+      const source = book[id]
+      return source === undefined ? { ok: false, id, denial: 'not-found' } : { ok: true, id, watch: id, source, bytes: Buffer.byteLength(source, 'utf8') }
+    }
+    return { resolver, sourcePath: file, includeRoot: root, ...(declared === null ? { rootFromDirectory: true } : {}) }
+  }
+  return (order: string[]): string[] => {
+    const index = new WorkspaceIndex()
+    for (const file of order) index.update(uri(file), book['/external/top.crv']!, 'disk:1')
+    index.update(uri('/book/middle.crv'), book['/book/middle.crv']!, 'disk:1')
+    const found = referencesRequest(index, uri('/book/middle.crv'), book['/book/middle.crv']!, { line: 2, character: 2 }, { includeDeclaration: false },
+      includesFor(uri('/book/middle.crv')), { includesFor, canonical })
+    return (found ?? []).map((location) => `${location.uri.split('/').at(-1)} ${location.range.start.line}:${location.range.start.character}`)
+  }
+}
+
+test('a link-only snapshot keeps an explicit include root that does not hold the real file (#778)', () => {
+  const run = outsideLinks({ '/book/link.crv': '/external/top.crv' }, () => '/book')
+  assert.deepEqual(run(['/book/link.crv']), ['link.crv 2:7'])
+})
+
+test('two links to one outside file report under the alias whose merge resolved (#778)', () => {
+  const links = { '/book/a.crv': '/external/top.crv', '/book/other/b.crv': '/external/top.crv' }
+  const run = outsideLinks(links, (file) => file.startsWith('/book/') ? '/book' : null)
+  for (const order of [['/book/a.crv', '/book/other/b.crv'], ['/book/other/b.crv', '/book/a.crv']]) {
+    assert.deepEqual(run(order), ['a.crv 2:7'], order.join(' then '))
+  }
+})
