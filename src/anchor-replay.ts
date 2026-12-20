@@ -5,10 +5,10 @@ import { portableIncludePaths } from './include-paths.js'
 import type { IncludeOptions } from './includes.js'
 import { referenceModel } from './reference-sites.js'
 import { ResolverRecord, withResolver } from './snippet-gate.js'
-import { utf8Length } from './engine.js'
+import { utf8Length, type Position as SourcePosition } from './engine.js'
 
 /** Apply disjoint source edits in one pass. Positions count UTF-16 code units. */
-function edited(source: string, edits?: TextEdit[]): string {
+export function edited(source: string, edits?: TextEdit[]): string {
   if (!edits) return source
   const lines = [0]
   for (const match of source.matchAll(/\r\n?|\n/g)) lines.push(match.index + match[0].length)
@@ -27,13 +27,18 @@ function edited(source: string, edits?: TextEdit[]): string {
 }
 
 /** The same anchor can change id and line. Its place in the rendered document must stay the same. */
-function bindings(tree: CrossrefModel): string[] {
+function bindings(tree: CrossrefModel, uri: string, source: string, inserted: ReadonlyMap<string, number>,
+  canonical: (uri: string) => string): string[] {
   const nodes = crossrefScopeNodes(tree.targets)
   const order = new Map<object, number>()
   nodes.forEach((node, at) => { if (node.pos) order.set(node.pos, at) })
   return nodes.map(node => {
     const file = node.pos && 'file' in node.pos ? node.pos.file : ''
-    const kind = `${file}\0${node.type}`
+    const at = node.pos && tree.locate(uri, node.pos as SourcePosition, source)
+    const line = at?.range.start.line ?? -1
+    const insertion = at && inserted.size ? inserted.get(canonical(at.uri)) : undefined
+    const original = insertion !== undefined && line > insertion ? line - 1 : line
+    const kind = `${file}\0${node.type}\0${original}`
     if (node.type !== 'xref' && node.type !== 'link' && node.type !== 'image') return kind
     const href = tree.resolvedTarget(node).href
     const id = typeof href === 'string' && href.startsWith('#') ? href.slice(1)
@@ -46,11 +51,14 @@ function bindings(tree: CrossrefModel): string[] {
 /** Re-evaluate only affected merges, using the original reads so no file is reopened. */
 export class AnchorReplay {
   constructor(private readonly file: string, private readonly source: string, private readonly options: IncludeOptions,
-    private readonly reads: ResolverRecord, private readonly original: CrossrefModel,
+    private readonly reads: ResolverRecord, private readonly children: string[],
     private readonly canonical: (uri: string) => string) {}
 
   preserves(changes: ReadonlyMap<string, TextEdit[]>): boolean {
-    if (!changes.has(this.file) && !this.original.mergedUris().some(uri => changes.has(this.canonical(uri)))) return true
+    if (!changes.has(this.file) && !this.children.some(uri => changes.has(this.canonical(uri)))) return true
+    const original = referenceModel(this.source, withResolver(this.options, this.reads.replay)).crossref
+    if (!original?.merged) return false
+    this.reads.rewind()
     const paths = this.options.paths ?? portableIncludePaths
     const replay = withResolver(this.options, (path, context) => {
       const result = this.reads.replay(path, context)
@@ -60,10 +68,15 @@ export class AnchorReplay {
       const source = edited(result.source, edits)
       return { ...result, source, bytes: utf8Length(source) }
     })
-    const after = referenceModel(edited(this.source, changes.get(this.file)), replay).crossref
+    const source = edited(this.source, changes.get(this.file))
+    const after = referenceModel(source, replay).crossref
     if (!after?.merged) return false
-    const before = bindings(this.original)
-    const next = bindings(after)
+    const inserted = new Map<string, number>()
+    for (const [file, edits] of changes) {
+      for (const edit of edits) if (edit.newText.includes('\n')) inserted.set(file, edit.range.start.line)
+    }
+    const before = bindings(original, this.file, this.source, new Map(), this.canonical)
+    const next = bindings(after, this.file, source, inserted, this.canonical)
     return before.length === next.length && before.every((entry, at) => entry === next[at])
   }
 }

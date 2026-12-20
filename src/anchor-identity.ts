@@ -40,24 +40,38 @@ export class AnchorIdentity {
     }
     const exact = this.#hosts.filter(host => host.key === usage.key)
     return exact.find(host => host.uri === usage.uri && host.fragment)
+      ?? exact.find(host => host.uri === usage.uri && host.kind === 'heading')
       ?? exact.find(host => host.fragment) ?? exact.find(host => host.kind === 'heading') ?? usage.key
   }
 
   private identity(token: IndexedToken): IndexedToken | string | null {
-    if (token.declaration) return token
+    if (token.declaration) return this.merged && !this.merged.active(token) ? null : token
     const merged = this.merged?.target(token)
     return merged === undefined ? token.locallyHidden ? null : this.resolve(token) : merged
   }
 
   matches(tokens: IndexedToken[], uri: string, key: string, origin: ReferenceOrigin): IndexedToken[] {
     const target = 'range' in origin ? this.identity(origin as IndexedToken) : this.resolve({ uri, key, crossref: origin.crossref })
-    if (target === null) return []
+    if (target === null) {
+      const possible = 'range' in origin ? this.merged?.alternatives(origin as IndexedToken) : undefined
+      if (!possible?.size) return []
+      const found = new Set<IndexedToken>()
+      for (const host of possible) {
+        if (!host) continue
+        for (const token of this.forHost(tokens, host)) found.add(token)
+      }
+      return [...found]
+    }
+    return this.forHost(tokens, target)
+  }
+
+  private forHost(tokens: IndexedToken[], target: IndexedToken | string): IndexedToken[] {
     // A merge can disambiguate a generated id. The authored declaration still owns every mapped usage.
     const group = typeof target !== 'string' && !this.related(target)
       ? new AnchorIdentity(tokens, target.key, this.merged) : this
     return tokens.filter(token => {
       if (token.kind !== 'heading' && token.kind !== 'caption') return false
-      if (token.declaration) return token === target
+      if (token.declaration) return this.merged && !this.merged.active(token) ? null : token === target
       const answer = this.merged?.target(token)
       if (answer !== undefined) return typeof target !== 'string' && this.merged!.reaches(token, target)
       return !token.locallyHidden && group.related(token) && group.resolve(token) === target

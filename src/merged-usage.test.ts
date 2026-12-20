@@ -294,3 +294,51 @@ test('local fallback heading wins before workspace lookup when merging is disabl
   assert.deepEqual(edits?.changes?.[root]?.map(edit => edit.range.start.line), [2, 5])
   assert.equal(edits?.changes?.[child], undefined)
 })
+
+test('standalone links survive a shifted id rename or the edit is refused (#769)', () => {
+  const { index, includes } = book('', '# A\n\n# A')
+  const source = '# A\n\n{{ child.crv }}\n\nSee </#A-2>.'
+  index.update(root, source, 2)
+  index.update('file:///book/other.crv', 'See </#A-2>.', 1)
+  assert.equal(renameRequest(index, root, source, { line: 4, character: 8 }, 'B', includes), null)
+})
+
+test('replay detects a switch to an identically shaped section (#769)', () => {
+  const contents = '# A\n\nfirst\n\n# A\n\nsecond'
+  const { index, includes } = book('', contents)
+  index.update(root, '{{ child.crv #A }}', 2)
+  const edit = renameRequest(index, child, contents, { line: 0, character: 2 }, 'B', undefined,
+    uri => uri === root ? includes : undefined)
+  assert.equal(edit, null)
+})
+
+test('a stale alias cannot initiate a partial rename (#769)', () => {
+  const index = new WorkspaceIndex()
+  const contents = '# X\n\nSee </#X>.'
+  index.update(child, contents, 1)
+  index.update('file:///link/child.crv', contents, 2)
+  assert.equal(renameRequest(index, child, contents, { line: 0, character: 2 }, 'B', undefined, undefined,
+    uri => uri.replace('/link/', '/book/')), null)
+})
+
+test('a local fallback heading also owns exact fragment usages (#769)', () => {
+  const source = '{{ child.crv }}\n\n[^n]: {#X}\n    # X\n\nSee [go](#X).'
+  const index = new WorkspaceIndex()
+  index.update(child, '# X', 1)
+  index.update(root, source, 1)
+  const edit = renameRequest(index, root, source, { line: 5, character: 10 }, 'Z')
+  assert.deepEqual(edit?.changes?.[root]?.map(change => change.range.start.line), [2, 5])
+  assert.equal(edit?.changes?.[child], undefined)
+})
+
+test('references from a shared usage report both reachable parents (#769)', () => {
+  const contents = 'See </#X>.'
+  const { index, includes, source } = book('# X', contents)
+  const second = 'file:///book/second.crv'
+  index.update(second, source, 1)
+  const includesFor = (file: string) => ({ ...includes, sourcePath: new URL(file).pathname })
+  const pos = { line: 0, character: 7 }
+  const found = referencesRequest(index, child, contents, pos, { includeDeclaration: true }, undefined, { includesFor })
+  assert.deepEqual(found?.map(location => location.uri).sort(), [child, second, root])
+  assert.equal(renameRequest(index, child, contents, pos, 'Z', undefined, includesFor), null)
+})

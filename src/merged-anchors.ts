@@ -1,9 +1,8 @@
-import type { Position } from 'vscode-languageserver-types'
+import type { Position, TextEdit } from 'vscode-languageserver-types'
 import { walkNodes } from './ast-walk.js'
 import { diskIncludes } from './disk-includes.js'
 import { AnchorReplay } from './anchor-replay.js'
 import { ResolverRecord, withResolver } from './snippet-gate.js'
-import type { TextEdit } from 'vscode-languageserver-types'
 import type { CrossrefModel } from './crossref-model.js'
 import type { Position as SourcePosition } from './engine.js'
 import type { IncludeOptions } from './includes.js'
@@ -31,7 +30,7 @@ export class MergedAnchors {
 
   constructor(private readonly index: WorkspaceIndex,
     private readonly includesFor: (uri: string) => IncludeOptions | undefined,
-    private readonly canonical: (uri: string) => string = uri => uri) {}
+    private readonly canonical: (uri: string) => string = uri => uri, private readonly editing = false) {}
 
   active(token: IndexedToken): boolean {
     if (!this.#built) this.build()
@@ -50,6 +49,10 @@ export class MergedAnchors {
       winner = host
     }
     return winner
+  }
+
+  alternatives(usage: IndexedToken): ReadonlySet<IndexedToken | null> | undefined {
+    return this.#own.has(usage) || this.editing ? undefined : this.#answers.get(usage)
   }
 
   reaches(usage: IndexedToken, target: IndexedToken): boolean {
@@ -129,12 +132,12 @@ export class MergedAnchors {
   }
 
   private read(uri: string, source: string, options: IncludeOptions): void {
-    const reads = new ResolverRecord(options.resolver!)
-    const model = referenceModel(source, withResolver(options, reads.recording))
+    const reads = this.editing ? new ResolverRecord(options.resolver!) : undefined
+    const model = referenceModel(source, reads ? withResolver(options, reads.recording) : options)
     const tree = model.crossref
     if (!tree?.merged) return
     const file = this.file(uri)
-    this.#replays.push(new AnchorReplay(file, source, options, reads, tree, this.canonical))
+    if (reads) this.#replays.push(new AnchorReplay(file, source, options, reads, tree.mergedUris(), this.canonical))
     for (const site of model.sites) {
       if (site.kind !== 'heading' || site.declaration || site.implicit) continue
       const usage = this.#usages.get(place(file, site.range.start))
