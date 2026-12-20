@@ -52,8 +52,9 @@ export interface ReferenceModel {
 }
 
 
+/** A label as the engine folds it: runs of space, tab and line feed are one space, at the ends none (a no-break space stays). */
 export function normalizeLabel(label: string): string {
-  return label.replace(/\s+/g, ' ').trim()
+  return label.replace(/[ \t\n]+/g, ' ').replace(/^ | $/g, '')
 }
 
 /** The key a collapsed `[Heading][]` matches heading text by: NFC, collapsed whitespace, case kept (PART 9R R1). */
@@ -210,15 +211,11 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
         const rawRef = ref === undefined ? undefined : text.slice(at.start, at.end)
         if (rawRef !== undefined && ref !== undefined) {
           const key = normalizeLabel(ref)
-          // Which form it is comes from the parser (attributes may follow a collapsed `[label][]`); the label range keeps
-          // the source-text reading it had.
+          // Which form it is comes from the parser (attributes may follow a collapsed `[label][]`).
           const collapsed = node.refForm === 'collapsed'
-          const spelledCollapsed = rawRef.endsWith('[]')
-          const open = rawRef.startsWith('!') ? 2 : 1
-          const rawLabel = spelledCollapsed ? rawRef.slice(open, -3) : rawRef.slice(rawRef.lastIndexOf('[') + 1, -1)
-          const labelStart = spelledCollapsed ? at.start + open : at.end - 1 - rawLabel.length
-          const written = text.slice(labelStart, labelStart + rawLabel.length) === rawLabel
-          const keyRange = written ? range(labelStart, labelStart + rawLabel.length) : null
+          const label = referenceLabel(text, lines, positionAt, node, at.start, at.end)
+          const rawLabel = label ? text.slice(label.start, label.end) : ref
+          const keyRange = label ? range(label.start, label.end) : null
           // The heading a collapsed reference reaches is the one a render links: a snippet in a heading moves ids.
           const resolvedHref = crossref.resolved(node).href
           const target = typeof resolvedHref === 'string' ? resolvedHref : ''
@@ -394,23 +391,129 @@ function quoteMarkers(prefix: string): number {
   return count
 }
 
-// The index of the group's closing character, past escapes and quoted values; the end when unclosed.
-function skipGroup(text: string, open: number, close: string): number {
+// The index of the group's closing character, past escapes and quoted values; `limit` when unclosed before it.
+function skipGroup(text: string, open: number, close: string, limit = text.length): number {
   let quote = ''
-  for (let at = open + 1; at < text.length; at += 1) {
+  for (let at = open + 1; at < limit; at += 1) {
     const char = text[at]
     if (char === '\\') at += 1
     else if (quote !== '') { if (char === quote) quote = '' }
     else if (close === '}' && (char === '"' || char === "'")) quote = char
     else if (char === close) return at
   }
-  return text.length
+  return limit
 }
 
 const COMMENT_LINE = /^\s*(?:>\s*)*%%/
 
 function idRange(line: number, token: AttributeToken): Range {
   return { start: { line, character: token.valueStart }, end: { line, character: token.valueEnd } }
+}
+
+/**
+ * Where the label of a reference is spelled: the bracket the parser's key reads, checked against that key, so an
+ * attribute run after the reference or a bracket inside its text cannot move it. Null when no bracket spells the key.
+ */
+function referenceLabel(
+  text: string, lines: string[], positionAt: (index: number) => Position, node: AstNode, start: number, end: number,
+): { start: number; end: number } | null {
+  const key = normalizeLabel(String(node.key))
+  const from = start + (text[start] === '!' ? 2 : 1)
+  // A continuation line repeats the quote markers of the reference's own line; any further `>` is label text.
+  const depth = () => (CONTAINER_PREFIX.exec(lines[positionAt(start).line] ?? '')?.[0].match(/>/g) ?? []).length
+  const spells = (spanStart: number, spanEnd: number) => spelledAs(text, spanStart, spanEnd, key, depth)
+  if (node.refForm === 'shortcut') return spells(from, end - 1)
+  // The label closes the reference proper: at the node's end, or right before the attribute run that ends the node.
+  // Walking back from the end, every `]` passed lies inside that run, so a long run of them is refused, not rescanned.
+  let checks = 0
+  for (let close = text.lastIndexOf(']', end - 1); close >= from && checks < MAX_RUN_CHECKS; close = text.lastIndexOf(']', close - 1)) {
+    if (escaped(text, close) || (close + 1 < end && text[close + 1] !== '{')) continue
+    checks += 1
+    if (!attributeRunTo(text, close + 1, end)) continue
+    return node.refForm === 'collapsed'
+      ? text.startsWith('][]', close - 2) ? spells(from, close - 2) : null
+      : fullLabel(text, from, close, spells)
+  }
+  return null
+}
+
+const MAX_RUN_CHECKS = 64
+
+// The `[label]` closing at `close` of `[text][label]`: a label holds no unescaped bracket.
+function fullLabel(
+  text: string, from: number, close: number, spells: (start: number, end: number) => { start: number; end: number } | null,
+): { start: number; end: number } | null {
+  for (let at = close - 1; at > from; at -= 1) {
+    const char = text[at]
+    if ((char !== '[' && char !== ']') || escaped(text, at)) continue
+    return char === '[' && text[at - 1] === ']' ? spells(at + 1, close) : null
+  }
+  return null
+}
+
+// Whether `[from, end)` is empty or a run of attribute blocks.
+function attributeRunTo(text: string, from: number, end: number): boolean {
+  let at = from
+  while (at < end && text[at] === '{') at = skipGroup(text, at, '}', end) + 1
+  return at === end
+}
+
+// The span when its text reads as `key`: as written, as a table cell reads it, or without the container prefix (the
+// quote markers of `depth` and indentation) of a continuation line.
+function spelledAs(
+  text: string, start: number, end: number, key: string, depth: () => number,
+): { start: number; end: number } | null {
+  if (start > end) return null
+  const raw = text.slice(start, end)
+  const reads = (reading: string) => normalizeLabel(reading) === key
+  if (reads(raw)) return { start, end }
+  if (raw.includes('\\|') && reads(cellText(raw))) return { start, end }
+  if (raw.includes('\n') && reads(raw.replace(new RegExp(`\\n(?:[ \\t]*>){0,${depth()}}[ \\t]*`, 'g'), '\n'))) return { start, end }
+  return null
+}
+
+// A container prefix: quote markers and list markers, each with its spacing.
+const CONTAINER_PREFIX = /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*/
+
+// A table cell's text as its parser reads it: `\|` unescaped outside code spans.
+function cellText(raw: string): string {
+  let out = ''
+  for (let at = 0; at < raw.length;) {
+    if (raw[at] === '\\') {
+      out += raw[at + 1] === '|' ? '|' : raw.slice(at, at + 2)
+      at += 2
+    } else if (raw[at] === '`') {
+      const after = codeSpanEnd(raw, at, raw.length)
+      out += raw.slice(at, after)
+      at = after
+    } else {
+      out += raw[at]
+      at += 1
+    }
+  }
+  return out
+}
+
+// Past the code span opened by the backtick run at `at`, or past that run when no run of its length closes it.
+function codeSpanEnd(text: string, at: number, end: number): number {
+  const runEnd = backtickRunEnd(text, at, end)
+  for (let scan = text.indexOf('`', runEnd); scan >= 0 && scan < end; scan = text.indexOf('`', scan)) {
+    const close = backtickRunEnd(text, scan, end)
+    if (close - scan === runEnd - at) return close
+    scan = close
+  }
+  return runEnd
+}
+
+function backtickRunEnd(text: string, at: number, end: number): number {
+  while (at < end && text[at] === '`') at += 1
+  return at
+}
+
+function escaped(text: string, at: number): boolean {
+  let backslashes = 0
+  while (text[at - 1 - backslashes] === '\\') backslashes += 1
+  return backslashes % 2 === 1
 }
 
 function inlineText(nodes: AstNode[]): string {
