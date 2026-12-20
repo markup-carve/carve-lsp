@@ -52,8 +52,9 @@ export interface ReferenceModel {
 }
 
 
+/** A label as the engine folds it: runs of space, tab and line feed are one space, at the ends none (a no-break space stays). */
 export function normalizeLabel(label: string): string {
-  return label.replace(/\s+/g, ' ').trim()
+  return label.replace(/[ \t\n]+/g, ' ').replace(/^ | $/g, '')
 }
 
 /** The key a collapsed `[Heading][]` matches heading text by: NFC, collapsed whitespace, case kept (PART 9R R1). */
@@ -210,15 +211,11 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
         const rawRef = ref === undefined ? undefined : text.slice(at.start, at.end)
         if (rawRef !== undefined && ref !== undefined) {
           const key = normalizeLabel(ref)
-          // Which form it is comes from the parser (attributes may follow a collapsed `[label][]`); the label range keeps
-          // the source-text reading it had.
+          // Which form it is comes from the parser (attributes may follow a collapsed `[label][]`).
           const collapsed = node.refForm === 'collapsed'
-          const spelledCollapsed = rawRef.endsWith('[]')
-          const open = rawRef.startsWith('!') ? 2 : 1
-          const rawLabel = spelledCollapsed ? rawRef.slice(open, -3) : rawRef.slice(rawRef.lastIndexOf('[') + 1, -1)
-          const labelStart = spelledCollapsed ? at.start + open : at.end - 1 - rawLabel.length
-          const written = text.slice(labelStart, labelStart + rawLabel.length) === rawLabel
-          const keyRange = written ? range(labelStart, labelStart + rawLabel.length) : null
+          const label = referenceLabel(text, at.start + (text[at.start] === '!' ? 2 : 1), at.end)
+          const rawLabel = label ? text.slice(label.start, label.end) : ref
+          const keyRange = label ? range(label.start, label.end) : null
           // The heading a collapsed reference reaches is the one a render links: a snippet in a heading moves ids.
           const resolvedHref = crossref.resolved(node).href
           const target = typeof resolvedHref === 'string' ? resolvedHref : ''
@@ -411,6 +408,50 @@ const COMMENT_LINE = /^\s*(?:>\s*)*%%/
 
 function idRange(line: number, token: AttributeToken): Range {
   return { start: { line, character: token.valueStart }, end: { line, character: token.valueEnd } }
+}
+
+/**
+ * The label of `[text][label]`, `[label][]` or `[label]` whose text opens at `from`, read through the reference's own
+ * brackets: an attribute run after it or a `]` inside a code span or escape in the text cannot move it.
+ */
+function referenceLabel(text: string, from: number, end: number): { start: number; end: number } | null {
+  const textClose = closingBracket(text, from, end, true)
+  if (textClose < 0) return null
+  if (text[textClose + 1] !== '[') return { start: from, end: textClose }
+  const labelClose = closingBracket(text, textClose + 2, end, false)
+  if (labelClose < 0) return null
+  return labelClose === textClose + 2 ? { start: from, end: textClose } : { start: textClose + 2, end: labelClose }
+}
+
+// The index of the `]` closing a bracket opened before `at`; -1 when none closes it before `end`.
+function closingBracket(text: string, at: number, end: number, codeSpans: boolean): number {
+  let depth = 0
+  while (at < end) {
+    const char = text[at]
+    if (char === '\\') at += 2
+    else if (char === '`' && codeSpans) at = codeSpanEnd(text, at, end)
+    else if (char === '[') { depth += 1; at += 1 }
+    else if (char === ']') { if (depth === 0) return at; depth -= 1; at += 1 }
+    else at += 1
+  }
+  return -1
+}
+
+// Past a code span opened by the backtick run at `at`, or past the run alone when no run of its length closes it.
+function codeSpanEnd(text: string, at: number, end: number): number {
+  const runEnd = backtickRunEnd(text, at, end)
+  for (let scan = runEnd; scan < end;) {
+    if (text[scan] !== '`') { scan += 1; continue }
+    const close = backtickRunEnd(text, scan, end)
+    if (close - scan === runEnd - at) return close
+    scan = close
+  }
+  return runEnd
+}
+
+function backtickRunEnd(text: string, at: number, end: number): number {
+  while (at < end && text[at] === '`') at += 1
+  return at
 }
 
 function inlineText(nodes: AstNode[]): string {
