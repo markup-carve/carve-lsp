@@ -8,6 +8,7 @@ import { resolveIncludes, v2IncludeConfig, type IncludeOptions } from './include
 import { portableIncludePaths } from './include-paths.js'
 import { walkNodes } from './ast-walk.js'
 import { crossrefScopeNodes } from './crossref-scope.js'
+import { holdsInclude } from './crossref-model.js'
 import { citationInUsage, collapsedReferenceAt, crossrefUsageAt, inVerbatim, referenceModel, siteAt, type ReferenceModel, type ReferenceSite } from './reference-sites.js'
 
 /**
@@ -42,7 +43,7 @@ export function definitionLookup(
   source: string,
   position: Position,
   includes?: IncludeOptions,
-): { location: Location | null, final: boolean, usage?: { key: string, xref: boolean } } {
+): DefinitionLookup {
   const model = modelAt(source, position, includes)
   const crossref = crossrefUsageAt(model, position)
   // The directive's path opens the included file; a reference in a code include's caption is still a reference.
@@ -72,6 +73,46 @@ export function definitionLookup(
   }
 
   return { location: otherDefinition(uri, source, model, line, position, includes), final: false }
+}
+
+/** A definition and whether it is final; `usage` is the crossref or fragment link under the cursor. */
+export interface DefinitionLookup {
+  location: Location | null
+  final: boolean
+  usage?: { key: string, xref: boolean }
+}
+
+/** A document's heading usage lookups, and whether its parse holds an include a resolver would merge. */
+export interface UsageDefinitions {
+  includes: boolean
+  usages: Array<{ position: Position, lookup: DefinitionLookup }>
+}
+
+/**
+ * The heading usages of a document, each with its lookup, from one model: the merged one when `includes` has a
+ * resolver, as go to definition reads a crossref.
+ */
+export function usageDefinitions(uri: string, source: string, includes?: IncludeOptions): UsageDefinitions {
+  const model = referenceModel(source, includes?.resolver ? includes : undefined)
+  // Many usages share a target: each distinct one is located once.
+  const located = new Map<string, Location | null>()
+  const usages = model.sites.filter((site) => site.kind === 'heading' && !site.declaration && !site.implicit && site.keyRange)
+    .map((site) => {
+      const xref = site.node?.type === 'xref'
+      // A usage the render drops (an unreferenced footnote, a shadowed snippet body) reaches nothing anywhere.
+      if (model.crossref && site.node && !model.crossref.anchored(site.node)) {
+        return { position: site.keyRange!.start, lookup: { location: null, final: true } }
+      }
+      const cacheKey = `${xref}\u0000${site.key}`
+      let location = located.get(cacheKey)
+      if (location === undefined) {
+        location = crossrefDefinition(uri, source, model, site)
+        located.set(cacheKey, location)
+      }
+      const lookup: DefinitionLookup = { location, final: model.crossref?.merged ?? false, usage: { key: site.key, xref } }
+      return { position: site.keyRange!.start, lookup }
+    })
+  return { includes: model.doc !== null && holdsInclude(model.doc), usages }
 }
 
 /**
@@ -181,7 +222,7 @@ function crossrefDefinition(uri: string, source: string, model: ReferenceModel, 
   // A captioned host in the open document has no single definition line (its id sits above it, its caption below):
   // the jump lands on the host's own first line.
   if (target.kind !== 'heading' && (target.pos as { file?: string }).file === undefined) {
-    return locationAtLine(uri, ownStartLine(target.pos, sourceLines(source)))
+    return locationAtLine(uri, ownStartLine(target.pos, crossref.rootLines(source)))
   }
   return crossref.locate(uri, target.pos, source)
 }

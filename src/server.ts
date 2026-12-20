@@ -43,7 +43,7 @@ import {
 import { TextDocument, type TextDocumentContentChangeEvent } from 'vscode-languageserver-textdocument'
 import { encodeTree, format, parse } from './engine.js'
 import { fixOptions, type Analysis } from './analyze.js'
-import { includesPossible, jobIncludeOptions, newAnalysisCaches, type IncludeGate, type OpenDocument } from './analysis-job.js'
+import { includesPossible, jobIncludeOptions, lazyIncludeOptions, newAnalysisCaches, type IncludeGate, type OpenDocument } from './analysis-job.js'
 import { AnalysisRunner, SupersededError } from './analysis-runner.js'
 import { previewHtml, previewMarkdown } from './preview.js'
 import { EXPORT_KIND, exportCodeActions, exportSupport, pdfCodeAction, resolveExportAction, type ExportFormat, type ExportSupport } from './export-actions.js'
@@ -87,7 +87,7 @@ import { bareListMarkerHints, editedLine } from './list-marker-hints.js'
 import { selectionRanges } from './selection.js'
 import { WorkspaceIndex } from './workspace-index.js'
 import { fileRenameEdits } from './file-rename-links.js'
-import { backlinks, generatedNavigation, rebuildImpact, workspaceGraph } from './workspace-graph.js'
+import { backlinks, generatedNavigation, rebuildImpact, workspaceGraph, type GraphOptions } from './workspace-graph.js'
 import { indexWorkspace } from './workspace-loader.js'
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
@@ -558,10 +558,10 @@ connection.onRequest(ExecuteCommandRequest.type, async (params) => {
     }
   }
   if (params.command === UPGRADE_COMMAND) return upgradeCommand(uri, params.arguments?.[1])
-  if (params.command === 'carve.workspaceGraph') return workspaceGraph(workspaceIndex)
-  if (params.command === 'carve.backlinks') return uri ? backlinks(workspaceIndex, uri) : []
+  if (params.command === 'carve.workspaceGraph') return workspaceGraph(workspaceIndex, graphOptions())
+  if (params.command === 'carve.backlinks') return uri ? backlinks(workspaceIndex, uri, graphOptions()) : []
   if (params.command === 'carve.generatedNavigation') return generatedNavigation(workspaceIndex, uri)
-  if (params.command === 'carve.rebuildImpact') return uri ? rebuildImpact(workspaceIndex, uri) : []
+  if (params.command === 'carve.rebuildImpact') return uri ? rebuildImpact(workspaceIndex, uri, graphOptions()) : []
   const document = uri ? documents.get(uri) : undefined
   if (!document) return null
   if (params.command === 'carve.previewHtml') return previewHtml(document.getText(), previewIncludeOptions(document), carveSettings.headingShift)
@@ -936,6 +936,20 @@ function openDocumentsByPath(): OpenDocument[] {
     try { open.push({ path: realpathSync(target), source: document.getText(), version: document.version }) } catch { /* no disk identity */ }
   }
   return open
+}
+
+// One include gate serves every file a graph request merges, built only once a document can include. Real paths are
+// memoized for the one request only: a symlink can be retargeted without any indexed source changing.
+function graphOptions(): GraphOptions {
+  const canonical = new Map<string, string>()
+  return {
+    includesFor: lazyIncludeOptions(() => includeGate(), mainCaches),
+    canonical: (uri) => {
+      let real = canonical.get(uri)
+      if (real === undefined) canonical.set(uri, real = canonicalUri(uri))
+      return real
+    },
+  }
 }
 
 function includeOptions(document: TextDocument) {

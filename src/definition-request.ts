@@ -1,6 +1,6 @@
 import { type Location, type Position } from 'vscode-languageserver-types'
-import { definitionLookup } from './definition.js'
-import { crossrefDeclaration, type WorkspaceIndex } from './workspace-index.js'
+import { definitionLookup, type DefinitionLookup } from './definition.js'
+import { crossrefDeclaration, type IndexedToken, type WorkspaceIndex } from './workspace-index.js'
 import { type IncludeOptions } from './includes.js'
 
 /**
@@ -14,9 +14,16 @@ export function definitionRequest(
   position: Position,
   includes?: IncludeOptions,
 ): Location | null {
-  const local = definitionLookup(uri, source, position, includes)
+  return workspaceDefinition(index, uri, definitionLookup(uri, source, position, includes), () => index.tokenAt(uri, position))
+}
+
+/**
+ * Where a usage goes when its own document's lookup gives `local`: that answer, else the workspace index's. The index
+ * token is read only on a miss, since reading it may rescan the document.
+ */
+export function workspaceDefinition(index: WorkspaceIndex, uri: string, local: DefinitionLookup, tokenAt: () => IndexedToken | null): Location | null {
   if (local.location || local.final) return local.location
-  const token = index.tokenAt(uri, position)
+  const token = tokenAt()
   // A usage is looked up by its own id, not as the heading whose line holds it, and only in other files: the open
   // document's resolution already found nothing here that it reaches. A citation or footnote written inside the link
   // text is its own token. A crossref reaches a heading or the numbered host, a fragment link the host the render gives the id first.

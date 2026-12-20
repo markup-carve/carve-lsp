@@ -1,6 +1,10 @@
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { crossrefDeclaration, type IndexedToken, type WorkspaceIndex } from './workspace-index.js'
+import { type Position } from 'vscode-languageserver-types'
+import { usageDefinitions, type DefinitionLookup } from './definition.js'
+import { workspaceDefinition } from './definition-request.js'
+import { type IncludeOptions } from './includes.js'
+import { type WorkspaceIndex } from './workspace-index.js'
 
 export type WorkspaceEdgeKind = 'reference' | 'citation' | 'asset' | 'document-link' | 'include'
 
@@ -24,21 +28,38 @@ export interface NavigationEntry {
   line: number
 }
 
-/** Semantic and file dependencies used by navigation, audits, and rebuild tooling. */
-export function workspaceGraph(index: WorkspaceIndex): WorkspaceGraphSnapshot {
+/** How the graph reads each document as go to definition does. */
+export interface GraphOptions {
+  /** The include options a document merges with. */
+  includesFor?: (uri: string) => IncludeOptions | undefined
+  /** A file's identity: a merge reports the real path, the index the uri the file was opened under. */
+  canonical?: (uri: string) => string
+}
+
+/**
+ * Semantic and file dependencies used by navigation, audits, and rebuild tooling. An edge goes where go to definition
+ * goes in that document, named by the uri the index holds the target under.
+ */
+export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}): WorkspaceGraphSnapshot {
   const documents = index.documents()
   const known = new Set(documents.map(({ uri }) => uri))
+  const indexedUri = indexedAlias(known, options.canonical)
+  const cache = lookupCache(index, known)
   const edges: WorkspaceGraphEdge[] = []
 
   for (const document of documents) {
-    for (const token of document.tokens.filter((item) => !item.declaration)) {
-      // The declaration go to definition picks: a crossref reaches only a heading or a numbered host.
-      const candidates = index.definitions(token.kind, token.key, document.uri)
-      const definition = token.crossref ? crossrefDeclaration(candidates) : candidates[0]
+    const usages = document.tokens.filter((item) => !item.declaration)
+    // A crossref or fragment link resolves in its own document first, as go to definition does.
+    const lookups = usages.some((token) => token.kind === 'heading')
+      ? usageLookups(cache, document, includesOf(document, options))
+      : new Map<string, DefinitionLookup>()
+    for (const token of usages) {
+      const local = lookups.get(positionKey(token.range.start)) ?? { location: null, final: false }
+      const definition = workspaceDefinition(index, document.uri, local, () => token)
       edges.push({
         kind: token.kind === 'citation' ? 'citation' : 'reference',
         from: document.uri,
-        to: definition?.uri ?? null,
+        to: definition ? indexedUri(definition.uri) : null,
         key: token.key,
       })
     }
@@ -54,25 +75,26 @@ export function workspaceGraph(index: WorkspaceIndex): WorkspaceGraphSnapshot {
   }
 }
 
-export function backlinks(index: WorkspaceIndex, uri: string): WorkspaceGraphEdge[] {
-  return workspaceGraph(index).edges.filter((edge) => edge.to === uri)
+export function backlinks(index: WorkspaceIndex, uri: string, options: GraphOptions = {}): WorkspaceGraphEdge[] {
+  const target = sameFile(uri, options.canonical)
+  return workspaceGraph(index, options).edges.filter((edge) => target(edge.to))
 }
 
 /** Documents which must be reconsidered when `uri` changes, transitively. */
-export function rebuildImpact(index: WorkspaceIndex, uri: string): string[] {
-  const edges = workspaceGraph(index).edges
+export function rebuildImpact(index: WorkspaceIndex, uri: string, options: GraphOptions = {}): string[] {
+  const edges = workspaceGraph(index, options).edges
   const affected = new Set<string>()
   const pending = [uri]
   while (pending.length > 0) {
-    const target = pending.pop()!
+    const target = sameFile(pending.pop()!, options.canonical)
     for (const edge of edges) {
-      if (edge.to !== target || affected.has(edge.from)) continue
+      if (!target(edge.to) || affected.has(edge.from)) continue
       affected.add(edge.from)
       pending.push(edge.from)
     }
   }
-  affected.delete(uri)
-  return [...affected].sort()
+  const changed = sameFile(uri, options.canonical)
+  return [...affected].filter((dependent) => !changed(dependent)).sort()
 }
 
 export function generatedNavigation(index: WorkspaceIndex, uri?: string): NavigationEntry[] {
@@ -85,6 +107,87 @@ export function generatedNavigation(index: WorkspaceIndex, uri?: string): Naviga
       line: token.range.start.line,
     }))
     .sort((left, right) => left.uri.localeCompare(right.uri) || left.line - right.line)
+}
+
+/**
+ * An indexed uri stays as it is; another names the same file's first indexed alias in uri order. The aliases are mapped
+ * only once a target misses the index, each indexed uri canonicalized once, since `canonical` may hit the disk.
+ */
+function indexedAlias(known: ReadonlySet<string>, canonical?: (uri: string) => string): (uri: string) => string {
+  let aliases: Map<string, string> | undefined
+  return (uri) => {
+    if (known.has(uri) || !canonical) return uri
+    if (!aliases) {
+      aliases = new Map()
+      for (const indexed of [...known].sort()) {
+        const real = canonical(indexed)
+        if (!aliases.has(real)) aliases.set(real, indexed)
+      }
+    }
+    return aliases.get(canonical(uri)) ?? uri
+  }
+}
+
+/**
+ * Whether an edge target is the file `uri` names: an edge keeps the uri the index or the merge named, which may be
+ * another alias of the file a query names (a symlinked open buffer next to its real-path snapshot).
+ */
+function sameFile(uri: string, canonical?: (uri: string) => string): (target: string | null) => boolean {
+  let real: string | undefined
+  return (target) => {
+    if (target === null) return false
+    if (target === uri) return true
+    if (!canonical) return false
+    real ??= canonical(uri)
+    return canonical(target) === real
+  }
+}
+
+// Include options may touch the disk, so only a document that can hold an include asks for them.
+function includesOf(document: { uri: string, source: string }, options: GraphOptions): IncludeOptions | undefined {
+  return document.source.includes('{{') ? options.includesFor?.(document.uri) : undefined
+}
+
+type UsageCompute = typeof usageDefinitions
+type LookupCache = Map<string, { source: string, includes: boolean, lookups: Map<string, DefinitionLookup> }>
+
+// Per index, each document's standalone lookups with the source they were read from.
+const standalone = new WeakMap<WorkspaceIndex, LookupCache>()
+
+/** The index's lookup cache, without documents the index no longer holds. */
+export function lookupCache(index: WorkspaceIndex, known: ReadonlySet<string>): LookupCache {
+  let cache = standalone.get(index)
+  if (!cache) standalone.set(index, cache = new Map())
+  for (const uri of cache.keys()) if (!known.has(uri)) cache.delete(uri)
+  return cache
+}
+
+/**
+ * A document's heading usage lookups by position. Unless its parse holds an include a resolver merges, they depend on
+ * its source alone, so an unchanged document is not parsed again on the next request; a merge reads other files and
+ * is always recomputed.
+ */
+export function usageLookups(
+  cache: LookupCache,
+  document: { uri: string, source: string },
+  includes: IncludeOptions | undefined,
+  compute: UsageCompute = usageDefinitions,
+): Map<string, DefinitionLookup> {
+  const merges = (entry: { includes: boolean }): boolean => entry.includes && includes?.resolver !== undefined
+  const cached = cache.get(document.uri)
+  if (cached?.source === document.source && !merges(cached)) return cached.lookups
+  const result = compute(document.uri, document.source, includes)
+  const lookups = lookupsByPosition(result.usages)
+  if (!merges(result)) cache.set(document.uri, { source: document.source, includes: result.includes, lookups })
+  return lookups
+}
+
+function lookupsByPosition(usages: Array<{ position: Position, lookup: DefinitionLookup }>): Map<string, DefinitionLookup> {
+  return new Map(usages.map(({ position, lookup }) => [positionKey(position), lookup]))
+}
+
+function positionKey(position: Position): string {
+  return `${position.line}:${position.character}`
 }
 
 function scanFileDependencies(uri: string, source: string): WorkspaceGraphEdge[] {

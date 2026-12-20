@@ -1,7 +1,7 @@
 import { type Location } from 'vscode-languageserver-types'
 import { type Document, type Position as SourcePosition } from './engine.js'
 import { type AstNode, walkNodes } from './ast-walk.js'
-import { captionTargets, crossrefTargetById, type CaptionTarget } from './captions.js'
+import { captionTargets, crossrefTargetById, isPanel, type CaptionTarget } from './captions.js'
 import { anchorHeadingId, crossrefScopeNodes, inCrossrefScope, markComplete, reachedCount, rendersNotes, resolvedNode } from './crossref-scope.js'
 import { ResolverRecord, SnippetGate, withResolver } from './snippet-gate.js'
 import { resolveIncludes, type IncludeOptions, type IncludeResolution } from './includes.js'
@@ -16,6 +16,9 @@ export type CrossrefTarget =
   | { kind: 'heading', node: Heading, pos: SourcePosition }
   | { kind: 'caption', node: CaptionTarget, pos: SourcePosition }
   | { kind: 'block', node: AstNode, pos: SourcePosition }
+
+// The anchor a crossref links, kept with its node so a lookup does not elect another host of the same spelling.
+type XrefWinner = { id: string, kind: 'heading', node: Heading } | { id: string, kind: 'caption', node: CaptionTarget }
 
 /**
  * The one tree every crossref feature resolves against (#731). When a resolver is configured and the document
@@ -111,6 +114,11 @@ export class CrossrefModel {
    */
   target(id: string, xref: boolean, collapsed = false): CrossrefTarget | null {
     const doc = this.targets
+    if (xref && !collapsed) {
+      const winner = this.xrefWinner(id)
+      if (winner?.kind === 'heading' && winner.node.pos) return { kind: 'heading', node: winner.node, pos: winner.node.pos }
+      if (winner?.kind === 'caption' && winner.node.pos) return { kind: 'caption', node: winner.node, pos: this.authoredAt(winner.node.pos) }
+    }
     const heading = this.headingIds().get(id)
     if (collapsed) return heading?.pos ? { kind: 'heading', node: heading, pos: heading.pos } : null
     if (xref) {
@@ -121,6 +129,35 @@ export class CrossrefModel {
     }
     const first = this.fragmentIds().get(id)
     return first && first.kind !== 'heading' ? { ...first, pos: this.authoredAt(first.pos) } : first ?? null
+  }
+
+  private normalized: Map<string, XrefWinner> | undefined
+
+  /** The anchor id a `</#id>` links (carve-js `resolveXrefs`); null when none. */
+  xrefId(id: string): string | null {
+    const winner = this.xrefWinner(id)
+    return winner ? winner.id : null
+  }
+
+  /**
+   * The anchor a `</#id>` links: the first heading id, then the first numbered host id, of the same NFC form, the
+   * rendered anchors before a fallback kept only for a file that may include this one.
+   */
+  private xrefWinner(id: string): XrefWinner | null {
+    if (!this.normalized) {
+      const normalized = new Map<string, XrefWinner>()
+      const add = (winner: XrefWinner): void => {
+        const form = winner.id.normalize('NFC')
+        if (!normalized.has(form)) normalized.set(form, winner)
+      }
+      const numbered = captionTargets(this.targets).filter((caption) => caption.text !== null)
+      for (const reached of [true, false]) {
+        for (const [anchor, heading] of this.headingIds()) if (this.reachesPos(heading.pos) === reached) add({ id: anchor, kind: 'heading', node: heading })
+        for (const caption of numbered) if (this.reachesPos(caption.pos) === reached) add({ id: caption.id, kind: 'caption', node: caption })
+      }
+      this.normalized = normalized
+    }
+    return this.normalized.get(id.normalize('NFC')) ?? null
   }
 
   private directives: Map<object, SourcePosition> | undefined
@@ -214,6 +251,39 @@ export class CrossrefModel {
     return pos !== undefined && this.reachedPositions.has(pos)
   }
 
+  private scopeOrder: Map<object, number> | undefined
+
+  /**
+   * Whether the host at `pos` comes before the one at `other` in the order a render numbers hosts: crossref scope order
+   * (body, referenced notes, then fallbacks), by source offset when either sits outside the scope.
+   */
+  precedes(pos: SourcePosition, other: SourcePosition | undefined): boolean {
+    if (other === undefined) return false
+    if (!this.scopeOrder) {
+      const order = new Map<object, number>()
+      crossrefScopeNodes(this.targets).forEach((node, at) => { if (node.pos && !order.has(node.pos as object)) order.set(node.pos as object, at) })
+      // A code include's target is its directive, which stands where the code block it becomes stands.
+      walkNodes(this.targets, (node) => {
+        const block = node.type === 'include' && Array.isArray(node.children) ? (node.children as AstNode[])[0] : undefined
+        const at = block?.pos ? order.get(block.pos as object) : undefined
+        if (at !== undefined && node.pos && !order.has(node.pos as object)) order.set(node.pos as object, at)
+      })
+      // A group registers its panels with its own caption, before any listing in its body (carve-js `panelAnchors`).
+      walkNodes(this.targets, (node) => {
+        const at = node.type === 'figure_group' && node.pos ? order.get(node.pos as object) : undefined
+        if (at === undefined) return
+        for (const child of (node.children ?? []) as AstNode[]) {
+          if (child.type !== 'include' && child.pos && isPanel(child as Parameters<typeof isPanel>[0])) order.set(child.pos as object, at)
+        }
+      })
+      this.scopeOrder = order
+    }
+    const at = this.scopeOrder.get(pos)
+    const otherAt = this.scopeOrder.get(other)
+    if (at !== undefined && otherAt !== undefined) return at < otherAt
+    return pos.startOffset !== undefined && other.startOffset !== undefined && pos.startOffset < other.startOffset
+  }
+
   /** Whether a root node is the host `id` resolves to. */
   owns(id: string, node: AstNode | undefined): boolean {
     const pos = node === undefined ? undefined : this.twin(node)?.pos
@@ -258,10 +328,18 @@ export class CrossrefModel {
    * column. The location is a child's `watch` path, never its id: a virtual-filesystem resolver can return an id that
    * looks like a path and opens nothing.
    */
+  private splitRoot: { source: string, lines: string[] } | undefined
+
+  /** The root document's lines, split once: one model locates many targets in the same source. */
+  rootLines(source: string): string[] {
+    if (this.splitRoot?.source !== source) this.splitRoot = { source, lines: sourceLines(source) }
+    return this.splitRoot.lines
+  }
+
   locate(rootUri: string, pos: SourcePosition, rootSource: string): Location | null {
     const child = this.fileOf(pos)
     if (child === null) return null
-    const file = child ?? { uri: rootUri, lines: sourceLines(rootSource) }
+    const file = child ?? { uri: rootUri, lines: this.rootLines(rootSource) }
     const lines = file.lines
     const line = ownStartLine(pos, lines)
     // The end column counts codepoints, the range UTF-16 code units; without one, 199 stands for the whole line.
@@ -387,7 +465,8 @@ function placementDirective(doc: Document): AstNode | undefined {
 
 const holdsIncludeByDoc = new WeakMap<Document, boolean>()
 
-function holdsInclude(doc: Document): boolean {
+/** Whether a parse holds an include node, the only thing a merge expands from another file. */
+export function holdsInclude(doc: Document): boolean {
   let found = holdsIncludeByDoc.get(doc)
   if (found === undefined) {
     found = false
