@@ -7,6 +7,7 @@ import { referencesAt } from './references.js'
 import { referencesRequest } from './references-request.js'
 import { WorkspaceIndex } from './workspace-index.js'
 import type { IncludeResolved, IncludeResolver } from './include-path.js'
+import type { IncludeOptions } from './includes.js'
 
 const URI = 'file:///doc.crv'
 const withDecl = { includeDeclaration: true }
@@ -194,5 +195,61 @@ test('citation shapes answer one group from every column, in both paths (#776)',
       const found = both(source, { line, character })
       assert.deepEqual({ at: found.at?.sort() ?? null, request: found.request?.sort() ?? null }, { at: group, request: group }, `${source} ${line}:${character}`)
     }
+  }
+})
+
+test('a citation with a very large key group indexes without overflowing the call stack', () => {
+  const source = `:cite[${'k;'.repeat(130_000)}k]\n`
+  const index = new WorkspaceIndex()
+  index.update(URI, source, 1)
+  assert.equal(index.tokens().filter((token) => token.kind === 'citation').length, 130_001)
+})
+
+test('an email address in a fragment link text answers the link, not a citation (#776)', () => {
+  const source = '# x\n\nSee [a@b.com](#x).\n'
+  const onText = both(source, { line: 2, character: 5 })
+  assert.deepEqual(onText.request, ['0:0', '2:4'])
+  for (const character of [6, 7, 8, 10]) assert.deepEqual(both(source, { line: 2, character }), onText, `at ${character}`)
+})
+
+test('the prefix of a nested citation answers the citation that owns it (#776)', () => {
+  const source = '# x\n\nA :cite[outer :cite[doe]] and :cite[doe].\n'
+  const outer = both(source, { line: 2, character: 8 })
+  const inner = both(source, { line: 2, character: 20 })
+  assert.deepEqual(inner, { at: ['2:20', '2:36'], request: ['2:20', '2:36'] })
+  for (let character = 2; character <= 7; character += 1) assert.deepEqual(both(source, { line: 2, character }), outer, `outer prefix at ${character}`)
+  for (let character = 14; character <= 19; character += 1) assert.deepEqual(both(source, { line: 2, character }), inner, `inner prefix at ${character}`)
+})
+
+// #778: a workspace opened through a symlink keeps its root when the index also holds the real path.
+test('incoming references through a symlinked workspace root keep the workspace include root (#778)', () => {
+  const book: Record<string, string> = {
+    '/real/sub/top.crv': '{{ ../middle.crv }}\n\nSee </#A>.\n',
+    '/real/middle.crv': '{{ b.crv }}\n\n# A\n',
+    '/real/b.crv': 'b\n',
+  }
+  const real = (file: string): string => file.startsWith('/ws/') ? `/real/${file.slice(4)}` : file
+  const uri = (file: string): string => pathToFileURL(file).toString()
+  const canonical = (at: string): string => uri(real(new URL(at).pathname))
+  const includesFor = (at: string): IncludeOptions => {
+    const file = new URL(at).pathname
+    const root = file.startsWith('/ws/') ? '/real' : path.posix.dirname(file)
+    const resolver: IncludeResolver = (written, context): IncludeResolved => {
+      const from = context.stack.at(-1) ?? context.sourcePath ?? file
+      const id = real(path.posix.join(path.posix.dirname(from), written))
+      if (!id.startsWith(`${root}/`)) return { ok: false, id: written, denial: 'outside-root' }
+      const source = book[id]
+      return source === undefined ? { ok: false, id, denial: 'not-found' } : { ok: true, id, watch: id, source, bytes: Buffer.byteLength(source, 'utf8') }
+    }
+    return { resolver, sourcePath: file, includeRoot: root }
+  }
+  for (const order of [['/ws/sub/top.crv', '/real/sub/top.crv'], ['/real/sub/top.crv', '/ws/sub/top.crv']]) {
+    const index = new WorkspaceIndex()
+    for (const file of order) index.update(uri(file), book['/real/sub/top.crv']!, 'disk:1')
+    index.update(uri('/ws/middle.crv'), book['/real/middle.crv']!, 'disk:1')
+    const found = referencesRequest(index, uri('/ws/middle.crv'), book['/real/middle.crv']!, { line: 2, character: 2 }, { includeDeclaration: false },
+      includesFor(uri('/ws/middle.crv')), { includesFor, canonical })
+    assert.deepEqual((found ?? []).map((location) => `${location.uri.split('/').at(-1)} ${location.range.start.line}:${location.range.start.character}`),
+      ['top.crv 2:7'], order.join(' then '))
   }
 })

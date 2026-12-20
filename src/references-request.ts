@@ -1,4 +1,4 @@
-import { type Location, type Position, type ReferenceContext } from 'vscode-languageserver-types'
+import { type Location, type Position, type Range, type ReferenceContext } from 'vscode-languageserver-types'
 import { citationKeyAt, documentReferences, referencesFromIncluder, referencesIn, type DeclaredHost } from './references.js'
 import { citationInUsage, collapsedReferenceAt, crossrefUsageAt, inVerbatim, referenceModel, type ReferenceModel } from './reference-sites.js'
 import { type IndexedToken, type WorkspaceIndex } from './workspace-index.js'
@@ -23,10 +23,10 @@ export function referencesRequest(
   const built = (): ReferenceModel => model ??= referenceModel(source, includes)
   const indexed = index.tokenAt(uri, position)
   // A citation answers its own group from anywhere on it, inside a link or a heading line too (#776).
-  // Only where the document's model is built anyway, or a link reference's label holds a citation: a footnote or a plain
-  // link reference token answers by itself.
-  const label = indexed?.kind === 'linkref' && sourceLines(source, indexed.range.start.line, indexed.range.end.line).includes(':cite[')
-  const key = indexed === null || indexed.kind === 'heading' || indexed.kind === 'caption' || label ? citationKeyAt(built(), position) : undefined
+  // Only where the document's model is built anyway, or a link reference's label or a citation key holds a `:cite[`
+  // (whose prefix is the nested citation's own): a footnote or a plain link reference token answers by itself.
+  const nests = (indexed?.kind === 'linkref' || indexed?.kind === 'citation') && rangeSource(source, indexed.range).includes(':cite[')
+  const key = indexed === null || indexed.kind === 'heading' || indexed.kind === 'caption' || nests ? citationKeyAt(built(), position) : undefined
   if (key === null) return []
   if (key !== undefined) return index.references('citation', key, context.includeDeclaration, uri)
   const token = indexed ?? usageToken(index, uri, built(), position)
@@ -77,8 +77,11 @@ export function referencesRequest(
 
 
 // The index holds a usage by its id only: anywhere else inside the usage (`</#`, a link's text) asks for that id (#774).
-function sourceLines(source: string, from: number, to: number): string {
-  return source.split('\n', to + 1).slice(from).join('\n')
+function rangeSource(source: string, range: Range): string {
+  const lines = source.split('\n', range.end.line + 1).slice(range.start.line)
+  lines[lines.length - 1] = lines.at(-1)!.slice(0, range.end.character)
+  lines[0] = lines[0]!.slice(range.start.character)
+  return lines.join('\n')
 }
 
 function rendersUsageAt(model: ReferenceModel, position: Position): boolean {
@@ -121,13 +124,14 @@ function includingReferences(index: WorkspaceIndex, uri: string, host: DeclaredH
   // One source per file: the index can hold a disk snapshot under the real path beside a buffer open under a link.
   // Without an open buffer, of two disk reads of one file the later wins: a close refreshes only the alias it closed.
   const files = new Map<string, { uri: string, source: string, read?: number, disk?: boolean }>()
+  const aliases = new Map<string, Set<string>>()
   for (const document of index.sources()) {
     const file = canonical(document.uri)
     const known = files.get(file)
+    if (document.disk) aliases.set(file, (aliases.get(file) ?? new Set([file])).add(document.uri))
     if (known === undefined) files.set(file, buffer(file) ?? document)
     else if (known.disk && document.disk) {
-      // Of two disk reads, the later's text; relative includes resolve from the real path whenever the index holds it,
-      // whichever alias it read first (#778), and else from the first alias, which keeps its workspace root.
+      // Of two disk reads, the later's text, under the real path's uri whenever the index holds it.
       const text = document.read > known.read! ? document : known
       files.set(file, { ...text, uri: document.uri === file ? document.uri : known.uri })
     }
@@ -135,7 +139,7 @@ function includingReferences(index: WorkspaceIndex, uri: string, host: DeclaredH
   const readers = new Map<string, Location[]>()
   for (const [file, document] of files) {
     if (!document.source.includes('{{') || answered.has(file)) continue
-    const includes = includesFor(document.uri)
+    const includes = document.disk ? diskIncludes(file, aliases.get(file)!, includesFor) : includesFor(document.uri)
     const found = includes?.resolver ? referencesFromIncluder(document.uri, document.source, includes, target, host, canonical) : null
     if (found) readers.set(file, found)
   }
@@ -153,6 +157,25 @@ function includingReferences(index: WorkspaceIndex, uri: string, host: DeclaredH
     }
   }
   return kept
+}
+
+// A disk snapshot resolves relative includes from its real path, whichever alias the index read first (#778), inside
+// the widest root an alias gets that holds that path: a workspace opened through a symlink takes its root from the link.
+function diskIncludes(file: string, aliases: Set<string>, includesFor: (uri: string) => IncludeOptions | undefined): IncludeOptions | undefined {
+  const url = URL.canParse(file) ? new URL(file) : undefined
+  const real = url?.protocol === 'file:' ? decodeURIComponent(url.pathname) : undefined
+  if (real === undefined) return includesFor(file)
+  // Every root holding the real path is one of its ancestors, so the shortest is the widest.
+  const span = (options: IncludeOptions): number => options.includeRoot?.length ?? Infinity
+  let widest: IncludeOptions | undefined
+  for (const alias of [...aliases].sort()) {
+    const options = includesFor(alias)
+    const root = options?.includeRoot
+    if (!options || (root !== undefined && !real.startsWith(root.endsWith('/') ? root : `${root}/`))) continue
+    if (!widest || span(options) < span(widest)) widest = options
+  }
+  widest ??= includesFor(file)
+  return widest && { ...widest, sourcePath: real }
 }
 
 // Without a host's per-file options, the open document's resolver serves every file, each merged as its own root.

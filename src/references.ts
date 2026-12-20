@@ -608,9 +608,10 @@ export function citationKeyAt(model: ReferenceModel, position: Position): string
   if (!span && !line.includes('::') && !LEGACY_GROUP.test(line)) return undefined
   // A usage written inside the citation's text navigates on its own; a heading the citation makes up does not.
   if (span && siteAt(model, position, (site) => !site.declaration && within(model, site.range, span))) return undefined
+  // One citation can sit in another's text: inside a `:cite[...]`, only the keys it owns answer, not a nested one's.
   const tokens = documentCitations(model)
-  // The innermost key: one citation can sit in another's text.
-  const under = tokens.filter((token) => contains(token.range, position))
+  const owned = (token: IndexedToken): boolean => !span || citeSpanAt(model, model.offsetAt(token.range.start)) === span
+  const under = tokens.filter((token) => contains(token.range, position) && owned(token))
     .sort((a, b) => model.offsetAt(a.range.end) - model.offsetAt(a.range.start) - (model.offsetAt(b.range.end) - model.offsetAt(b.range.start)))[0]
   if (under) return under.key
   // On the `@` or `-@` before a bracketed key.
@@ -618,7 +619,7 @@ export function citationKeyAt(model: ReferenceModel, position: Position): string
     ['@', '-@'].includes(line.slice(position.character, token.range.start.character)))
   if (marked) return marked.key
   if (!span) return undefined
-  const inside = tokens.filter((token) => !token.declaration && within(model, token.range, span))
+  const inside = tokens.filter((token) => !token.declaration && within(model, token.range, span) && owned(token))
   return inside.length === 1 ? inside[0]!.key : null
 }
 
