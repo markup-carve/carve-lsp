@@ -259,3 +259,9 @@ test('a compact root with frontmatter followed by a dash line gets the render an
   const root = '---\ntitle: T\n---\n--- Introduction\n***\n{$s}: Foo\n{{ child.crv #B }}\nSee </#x>.\n```\nopen\n'
   agrees(root, 'x', 'Foo 1', includesOf({ '/book/child.crv': child }))
 })
+
+test('crossref completion offers a root id an included numbered host wins over an unnumbered root host (#745)', () => {
+  const root = '{{ child.crv }}\n\n{#x}\n> q\n^ plain caption\n\nSee </#x>.\n'
+  const includes = includesOf({ '/book/child.crv': '{#x}\n| a |\n^ Table #: Child\n' })
+  completionAgrees(root, 'x', 'Table 1', 'Table 1 (table)', includes)
+})
