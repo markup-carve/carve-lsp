@@ -98,3 +98,51 @@ test('one lookup per source, even with repeated merged usages (#769)', () => {
   assert.equal(edits?.changes?.[root]?.length, 1000)
   assert.ok(reads < 10, String(reads))
 })
+
+test('a generated id shifted by an include still identifies its authored heading (#769)', () => {
+  const { index, includes } = book('See </#Intro-2>.', '# Intro')
+  const source = '# Intro\n\n{{ child.crv }}\n\nSee </#Intro-2>.'
+  index.update(root, source, 2)
+  const options = (uri: string) => uri === root ? includes : undefined
+  const edit = renameRequest(index, child, '# Intro', { line: 0, character: 2 }, 'B', undefined, options)
+  assert.equal(edit?.changes?.[root]?.[0]?.range.start.line, 4)
+  assert.equal(edit?.changes?.[child]?.length, 1)
+  assert.deepEqual(renameRequest(index, root, source, { line: 4, character: 8 }, 'B', includes), edit)
+})
+
+test('conflicting local and included ownership refuses an edit (#769)', () => {
+  const contents = '# Intro\n\nSee </#Intro>.'
+  const { index, includes } = book('', contents)
+  index.update(root, '# Intro\n\n{{ child.crv }}', 2)
+  const options = (uri: string) => uri === root ? includes : undefined
+  for (const line of [0, 2]) {
+    assert.equal(renameRequest(index, child, contents, { line, character: line ? 8 : 2 }, 'B', undefined, options), null)
+  }
+})
+
+test('a missing included host does not veto an unrelated local rename (#769)', () => {
+  const { index, includes } = book('See </#X>.', '# X')
+  index.remove(child)
+  const file = 'file:///book/local.crv'
+  const source = '# X\n\nSee </#X>.'
+  index.update(file, source, 1)
+  const edit = renameRequest(index, file, source, { line: 0, character: 2 }, 'B', undefined, () => includes)
+  assert.equal(edit?.changes?.[file]?.length, 2)
+})
+
+test('a dropped note and an expanded snippet in a child follow render ownership (#769)', () => {
+  const contents = '{$m}: See </#Cafe\u0301>.\n\n{{ $m }}\n\n[^n]: See </#Cafe\u0301>.'
+  const { index, includes, source } = book('# Café', contents)
+  const edit = renameRequest(index, root, source, { line: 2, character: 2 }, 'B', includes)
+  assert.deepEqual(edit?.changes?.[child]?.map(e => e.range.start.line), [0])
+})
+
+test('the open buffer wins over a disk alias of the included heading (#769)', () => {
+  const { index, includes, source } = book('See </#X>.', '# X')
+  const alias = 'file:///link/child.crv'
+  index.update(alias, '# X', 2)
+  index.update(child, '# X', 'disk:1')
+  const edit = renameRequest(index, root, source, { line: 2, character: 7 }, 'B', includes, undefined,
+    uri => uri.replace('/link/', '/book/'))
+  assert.deepEqual(Object.keys(edit?.changes ?? {}).sort(), [root, alias])
+})

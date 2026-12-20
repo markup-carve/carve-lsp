@@ -1,9 +1,7 @@
+import type { MergedAnchors } from './merged-anchors.js'
 import type { IndexedToken, ReferenceOrigin } from './workspace-index.js'
 
 type Anchor = Pick<IndexedToken, 'uri' | 'key' | 'crossref'>
-
-/** The merged lookup is final, even on a miss. Undefined means no merge ran. */
-export type MergedTarget = (usage: IndexedToken) => IndexedToken | null | undefined
 
 function rank(host: IndexedToken, key: string): number {
   const heading = host.kind === 'heading'
@@ -16,9 +14,9 @@ export class AnchorIdentity {
   readonly #hosts: IndexedToken[]
   readonly #form: string
 
-  constructor(tokens: IndexedToken[], key: string, private readonly merged?: MergedTarget) {
+  constructor(tokens: IndexedToken[], key: string, private readonly merged?: MergedAnchors) {
     this.#form = key.normalize()
-    this.#hosts = tokens.filter(token => token.declaration && !token.localDrop && this.related(token))
+    this.#hosts = tokens.filter(token => token.declaration && !token.localDrop && this.related(token) && (!merged || merged.active(token)))
   }
 
   related(token: IndexedToken): boolean {
@@ -46,13 +44,21 @@ export class AnchorIdentity {
 
   private identity(token: IndexedToken): IndexedToken | string | null {
     if (token.declaration) return token
-    const merged = this.merged?.(token)
+    const merged = this.merged?.target(token)
     return merged === undefined ? this.resolve(token) : merged
   }
 
   matches(tokens: IndexedToken[], uri: string, key: string, origin: ReferenceOrigin): IndexedToken[] {
     const target = 'range' in origin ? this.identity(origin as IndexedToken) : this.resolve({ uri, key, crossref: origin.crossref })
     if (target === null) return []
-    return tokens.filter(token => this.related(token) && this.identity(token) === target)
+    // A merge can disambiguate a generated id. The authored declaration still owns every mapped usage.
+    const group = typeof target !== 'string' && !this.related(target)
+      ? new AnchorIdentity(tokens, target.key, this.merged) : this
+    return tokens.filter(token => {
+      if (token.kind !== 'heading' && token.kind !== 'caption') return false
+      if (token.declaration) return token === target
+      const answer = this.merged?.target(token)
+      return answer === undefined ? group.related(token) && group.resolve(token) === target : answer === target
+    })
   }
 }

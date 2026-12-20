@@ -153,7 +153,6 @@ export function renameRequest(
     return !contexts.get(token.uri)?.headingLabel(token)
   }
   const merged = new MergedAnchors(index, file => file === uri ? includes : includesFor?.(file), canonical)
-  const edit = index.rename(uri, position, newName, editable, token => merged.target(token)) ?? (fallback ? renameEdits(uri, source, position, newName, context?.plain) : null)
-  if (merged.unsafe) return null
+  const edit = index.rename(uri, position, newName, editable, merged) ?? (fallback ? renameEdits(uri, source, position, newName, context?.plain) : null)
   return edit && withoutHeadingLabels(context, uri, position, edit)
 }

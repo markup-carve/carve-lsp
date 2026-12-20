@@ -14,20 +14,33 @@ function place(uri: string, position: Position): string {
 export class MergedAnchors {
   readonly #hosts = new Map<string, IndexedToken | null>()
   readonly #usages = new Map<string, IndexedToken>()
-  readonly #answers = new Map<IndexedToken, IndexedToken | null>()
+  readonly #answers = new Map<IndexedToken, Set<IndexedToken | null>>()
+  readonly #ignored = new Set<string>()
+  readonly #generated = new Map<string, IndexedToken>()
+  readonly #dropped = new Set<IndexedToken>()
+  readonly #local = new Map<string, IndexedToken>()
   readonly #files = new Map<string, string>()
-  readonly #ambiguous = new Set<IndexedToken>()
+  readonly #unsafe = new Set<IndexedToken>()
   #built = false
-  unsafe = false
 
   constructor(private readonly index: WorkspaceIndex,
     private readonly includesFor: (uri: string) => IncludeOptions | undefined,
     private readonly canonical: (uri: string) => string = uri => uri) {}
 
-  target(token: IndexedToken): IndexedToken | null | undefined {
+  active(token: IndexedToken): boolean {
     if (!this.#built) this.build()
-    if (this.#ambiguous.has(token)) this.unsafe = true
-    return this.#answers.get(token)
+    return !this.#ignored.has(token.uri)
+  }
+
+  target(token: IndexedToken): IndexedToken | null | undefined {
+    if (!this.active(token)) return null
+    const answers = this.#answers.get(token)
+    if (!answers) return this.#dropped.has(token) ? null : undefined
+    return answers.size === 1 ? answers.values().next().value : null
+  }
+
+  unsafe(token: IndexedToken): boolean {
+    return this.#unsafe.has(token)
   }
 
   private file(uri: string): string {
@@ -38,21 +51,38 @@ export class MergedAnchors {
 
   private build(): void {
     this.#built = true
-    const roots = this.index.sources().filter(doc => doc.source.includes('{{'))
-    if (!roots.length) return
-    for (const token of this.index.tokens()) {
-      if (token.hostLine === undefined && !token.usageStart) continue
-      const uri = this.file(token.uri)
-      if (token.usageStart) this.#usages.set(place(uri, token.usageStart), token)
-      else {
-        const key = `${uri}\0${token.hostLine}\0${token.key}`
-        this.#hosts.set(key, this.#hosts.has(key) ? null : token)
-      }
+    const sources = this.index.sources()
+    if (!sources.some(doc => doc.source.includes('{{'))) return
+    const chosen = new Map<string, typeof sources[number]>()
+    for (const doc of sources) {
+      const file = this.file(doc.uri)
+      const prior = chosen.get(file)
+      if (!prior || (prior.disk !== doc.disk ? prior.disk : prior.read < doc.read)) chosen.set(file, doc)
     }
-    for (const { uri, source } of roots) {
+    for (const doc of sources) if (chosen.get(this.file(doc.uri)) !== doc) this.#ignored.add(doc.uri)
+    for (const token of this.index.tokens()) if (!this.#ignored.has(token.uri)) this.add(token)
+    for (const { uri, source } of chosen.values()) {
+      if (!source.includes('{{')) continue
       const options = this.includesFor(uri)
       if (options?.resolver) this.read(uri, source, options)
     }
+    for (const [usage, answers] of this.#answers) {
+      if (answers.size < 2) continue
+      this.#unsafe.add(usage)
+      for (const target of answers) if (target) this.#unsafe.add(target)
+    }
+  }
+
+  private add(token: IndexedToken): void {
+    const uri = this.file(token.uri)
+    if (token.usageStart) this.#usages.set(place(uri, token.usageStart), token)
+    if (token.hostLine === undefined) return
+    const line = `${uri}\0${token.hostLine}`
+    const key = `${line}\0${token.key}`
+    this.#hosts.set(key, this.#hosts.has(key) ? null : token)
+    if (token.generated) this.#generated.set(line, token)
+    if (token.xref) this.#local.set(`${uri}\0true\0${token.key}`, token)
+    if (token.fragment) this.#local.set(`${uri}\0false\0${token.key}`, token)
   }
 
   private read(uri: string, source: string, options: IncludeOptions): void {
@@ -70,23 +100,34 @@ export class MergedAnchors {
       const at = tree.span(node.pos as SourcePosition)
       if (!at) return
       const usage = this.#usages.get(place(this.file(at.uri), at.range.start))
-      if (!usage || !tree.rendered(node)) return
+      if (!usage) return
+      if (!tree.rendered(node)) {
+        this.#dropped.add(usage)
+        return
+      }
       const href = tree.resolvedTarget(node).href
       const authored = usage.crossref && ancestors.some(parent => parent.type === 'snippet_definition')
       const id = typeof href === 'string' && href.startsWith('#') ? href.slice(1) : authored ? usage.key : undefined
+      const local = this.#local.get(`${this.file(usage.uri)}\0${!!usage.crossref}\0${usage.key}`)
+      if (local) this.answer(usage, local)
       this.record(usage, tree, uri, source, id)
     })
   }
 
   private record(usage: IndexedToken, tree: CrossrefModel, uri: string, source: string, id?: string): void {
-    const host = id ? tree.target(id, !!usage.crossref) : null
+    const key = id && usage.crossref ? tree.xrefId(id) ?? id : id
+    const host = key ? tree.target(key, !!usage.crossref) : null
     const at = host && tree.locate(uri, host.pos, source)
-    const mapped = at && this.#hosts.get(`${this.file(at.uri)}\0${at.range.start.line}\0${id}`)
-    const target = mapped ?? null
-    if (host && !target) this.#ambiguous.add(usage)
-    if (this.#answers.has(usage) && this.#answers.get(usage) !== target) {
-      this.#answers.set(usage, null)
-      this.#ambiguous.add(usage)
-    } else this.#answers.set(usage, target)
+    if (!at) return this.answer(usage, null)
+    const line = `${this.file(at.uri)}\0${at.range.start.line}`
+    const target = this.#hosts.get(`${line}\0${key}`) ??
+      (host.kind === 'heading' ? this.#generated.get(line) : undefined)
+    this.answer(usage, target ?? null)
+  }
+
+  private answer(usage: IndexedToken, target: IndexedToken | null): void {
+    let answers = this.#answers.get(usage)
+    if (!answers) this.#answers.set(usage, answers = new Set())
+    answers.add(target)
   }
 }

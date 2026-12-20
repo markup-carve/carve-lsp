@@ -1,4 +1,5 @@
-import { AnchorIdentity, type MergedTarget } from './anchor-identity.js'
+import type { MergedAnchors } from './merged-anchors.js'
+import { AnchorIdentity } from './anchor-identity.js'
 import { ownStartLine } from './tree.js'
 import { citationRenamePreservesKeys } from './citation-rename.js'
 import {
@@ -229,7 +230,7 @@ export class WorkspaceIndex {
    * Asked from a crossref, only declarations it reaches count, and nothing when there is none; asked from a
    * declaration, crossref usages count when it is one they reach; otherwise when any declaration is.
    */
-  references(kind: IndexedKind, key: string, includeDeclaration = false, from?: string, origin?: ReferenceOrigin, merged?: MergedTarget): Location[] {
+  references(kind: IndexedKind, key: string, includeDeclaration = false, from?: string, origin?: ReferenceOrigin, merged?: MergedAnchors): Location[] {
     const tokens = this.tokens()
     // A shadowed or dropped declaration can still be the target of a partial include.
     // Without that parent's merge the only available evidence is the authored spelling.
@@ -293,7 +294,7 @@ export class WorkspaceIndex {
     return diagnostics
   }
 
-  rename(uri: string, position: Position, newName: string, editable: (token: IndexedToken) => boolean = () => true, merged?: MergedTarget): WorkspaceEdit | null {
+  rename(uri: string, position: Position, newName: string, editable: (token: IndexedToken) => boolean = () => true, merged?: MergedAnchors): WorkspaceEdit | null {
     const target = this.renameTarget(uri, position)
     if (target?.kind === 'snippet' && newName.startsWith('$')) newName = newName.slice(1)
     if (!target || !editable(target)) return null
@@ -301,7 +302,7 @@ export class WorkspaceIndex {
     const matches = anchorKind(target.kind)
       ? new AnchorIdentity(tokens, target.key, merged).matches(tokens, uri, target.key, target)
       : tokens.filter(token => sameIdentity(token, target.kind, target.key, uri) && editable(token))
-    if (!matches.length) return null
+    if (!matches.length || matches.some(token => merged?.unsafe(token))) return null
     if (matches.some((token) => token.unsafeRename)) return null
     const legacyCitation = target.kind === 'citation' && matches.some((token) =>
       isLegacyCitation(this.#documents.get(token.uri)?.source, token.range))
