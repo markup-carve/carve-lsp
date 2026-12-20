@@ -1,4 +1,4 @@
-import { MergedRename } from './merged-rename.js'
+import { MergedAnchors } from './merged-anchors.js'
 import { type Position, type Range, type WorkspaceEdit } from 'vscode-languageserver-types'
 import { prepareRename, renameEdits } from './rename.js'
 import { contains, referenceModel, siteAt, type ReferenceModel, type ReferenceSite } from './reference-sites.js'
@@ -130,13 +130,14 @@ export function prepareRenameRequest(
   if (local && local.range.start.line === local.range.end.line && !/[[@<{]/.test(local.placeholder)) return local
   const token = index.tokenAt(uri, position, plain)
   if (local && (!token || token.kind === 'linkref' || token.kind === 'footnote')) return local
-  return token && index.canRename(uri, position, true) ? { range: token.range, placeholder: token.key } : null
+  if (!token || token.unsafeRename || !index.canRename(uri, position, token.kind !== 'citation')) return null
+  return { range: token.range, placeholder: token.key }
 }
 
 /** `textDocument/rename`: the index's edit across files, else the open document's label edit. */
 export function renameRequest(
   index: WorkspaceIndex, uri: string, source: string, position: Position, newName: string, includes?: IncludeOptions,
-  includesFor?: (file: string) => IncludeOptions | undefined,
+  includesFor?: (file: string) => IncludeOptions | undefined, canonical?: (file: string) => string,
 ): WorkspaceEdit | null {
   const context = RenameContext.of(source, includes)
   const renamer = renamerAt(context, index, uri, position)
@@ -151,7 +152,8 @@ export function renameRequest(
     }
     return !contexts.get(token.uri)?.headingLabel(token)
   }
-  const merged = new MergedRename(index, file => file === uri ? includes : includesFor?.(file))
+  const merged = new MergedAnchors(index, file => file === uri ? includes : includesFor?.(file), canonical)
   const edit = index.rename(uri, position, newName, editable, token => merged.target(token)) ?? (fallback ? renameEdits(uri, source, position, newName, context?.plain) : null)
+  if (merged.unsafe) return null
   return edit && withoutHeadingLabels(context, uri, position, edit)
 }

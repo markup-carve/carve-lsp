@@ -1,3 +1,4 @@
+import { MergedAnchors } from './merged-anchors.js'
 import { type Location, type Position, type Range, type ReferenceContext } from 'vscode-languageserver-types'
 import { activeCitationInUsage, citationKeyAt, documentReferences, referencesFromIncluder, referencesIn, type DeclaredHost } from './references.js'
 import { collapsedReferenceAt, crossrefUsageAt, inVerbatim, referenceModel, type ReferenceModel } from './reference-sites.js'
@@ -71,9 +72,11 @@ export function referencesRequest(
   // A usage inside a heading groups other files by its own id, not by the heading the index found around it.
   const inner = token.declaration && local.usage !== undefined
   // Grouped by spelling, but in this document only usages the render writes.
+  const anchors = new MergedAnchors(index, incoming?.includesFor ?? sameResolver(includes), incoming?.canonical)
+  const merged = (usage: IndexedToken) => anchors.target(usage)
   const workspace = (inner
-    ? index.references('heading', local.usage!, context.includeDeclaration, uri, { kind: 'heading', declaration: false, crossref: local.crossref })
-    : index.references(token.kind, token.key, context.includeDeclaration, uri, token))
+    ? index.references('heading', local.usage!, context.includeDeclaration, uri, { kind: 'heading', declaration: false, crossref: local.crossref }, merged)
+    : index.references(token.kind, token.key, context.includeDeclaration, uri, token, merged))
     .filter((found) => found.uri !== uri || !local.unrendered.has(`${found.range.start.line}:${found.range.start.character}`))
   const declaration = token.declaration && !inner
   if (local.locations === null || (!declaration && local.locations.length === 0)) return workspace

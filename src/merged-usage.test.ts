@@ -1,3 +1,4 @@
+import { referencesRequest } from './references-request.js'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { IncludeOptions } from './includes.js'
@@ -52,4 +53,48 @@ test('rename follows the included numbered target over an unrelated heading (#76
   assert.deepEqual(Object.keys(edit?.changes ?? {}).sort(), [child, root])
   index.remove(child)
   assert.equal(renameRequest(index, root, source, { line: 2, character: 8 }, 'B', includes), null)
+})
+
+test('a child usage follows the including table, not a workspace heading (#769)', () => {
+  const { index, includes, source } = book('{#X}\n| t |\n^ Table #: T', 'See </#X>.')
+  const other = 'file:///book/unrelated.crv'
+  index.update(other, '# X', 1)
+  const options = (uri: string) => uri === root ? includes : undefined
+  const edit = renameRequest(index, root, source, { line: 2, character: 2 }, 'B', includes, options)
+  assert.deepEqual(Object.keys(edit?.changes ?? {}).sort(), [child, root])
+  const unrelated = renameRequest(index, other, '# X', { line: 0, character: 2 }, 'B', undefined, options)
+  assert.deepEqual(Object.keys(unrelated?.changes ?? {}), [other])
+})
+
+test('incoming references and rename use the indexed alias of the included host (#769)', () => {
+  const table = '{#X}\n| t |\n^ Table #: T'
+  const { index, includes, source } = book('See </#X>.', table)
+  const alias = 'file:///link/child.crv'
+  const canonical = (file: string) => file.replace('/link/', '/book/')
+  index.remove(child)
+  index.update(alias, table, 1)
+  index.update('file:///book/other.crv', '# X', 1)
+  const includesFor = (file: string) => file === root ? includes : undefined
+  const edit = renameRequest(index, root, source, { line: 2, character: 8 }, 'B', includes, includesFor, canonical)
+  assert.deepEqual(Object.keys(edit?.changes ?? {}).sort(), [root, alias])
+  const found = referencesRequest(index, alias, table, { line: 0, character: 2 }, { includeDeclaration: false }, undefined, { includesFor, canonical })
+  assert.deepEqual(found?.map(location => location.uri), [root])
+})
+
+test('prepare refuses a citation with unsafe occurrences elsewhere (#790)', () => {
+  const { index, source } = book(':cite[foo]', ':cite[foo :index[bar]; other]')
+  assert.equal(prepareRenameRequest(index, root, source, { line: 2, character: 7 }), null)
+})
+
+test('one lookup per source, even with repeated merged usages (#769)', () => {
+  const { index, includes, source } = book('See </#X>. '.repeat(1000), '# X')
+  let reads = 0
+  const tokens = index.tokens.bind(index)
+  index.tokens = file => {
+    reads++
+    return tokens(file)
+  }
+  const edits = renameRequest(index, root, source, { line: 2, character: 8 }, 'B', includes)
+  assert.equal(edits?.changes?.[root]?.length, 1000)
+  assert.ok(reads < 10, String(reads))
 })

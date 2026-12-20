@@ -748,7 +748,7 @@ connection.onRequest(RenameRequest.type, (params) => {
   const document = documents.get(params.textDocument.uri)
   if (!document) return null
   const source = document.getText()
-  return renameRequest(workspaceIndex, document.uri, source, params.position, params.newName, renameIncludeOptions(document, source), graphOptions().includesFor)
+  return renameRequest(workspaceIndex, document.uri, source, params.position, params.newName, renameIncludeOptions(document, source), graphOptions().includesFor, canonicalUri)
 })
 
 // Rename merges includes only for text that holds a directive; skip collecting the open buffers otherwise.

@@ -53,6 +53,7 @@ export interface IndexedToken {
   /** A caption declaration that spells a number its own document may not give it, which an including document can. */
   numberable?: boolean
   hostLine?: number
+  usageStart?: Position
 }
 
 /** Where a references query starts: a declaration or a usage, and whether that usage is a crossref. */
@@ -227,13 +228,13 @@ export class WorkspaceIndex {
    * Asked from a crossref, only declarations it reaches count, and nothing when there is none; asked from a
    * declaration, crossref usages count when it is one they reach; otherwise when any declaration is.
    */
-  references(kind: IndexedKind, key: string, includeDeclaration = false, from?: string, origin?: ReferenceOrigin): Location[] {
+  references(kind: IndexedKind, key: string, includeDeclaration = false, from?: string, origin?: ReferenceOrigin, merged?: MergedTarget): Location[] {
     const tokens = this.tokens()
     // A shadowed or dropped declaration can still be the target of a partial include.
     // Without that parent's merge the only available evidence is the authored spelling.
     const needsParent = origin?.declaration && !origin.xref && !origin.fragment
     const matches = (anchorKind(kind) && origin && !needsParent && from !== undefined
-      ? new AnchorIdentity(tokens, key).matches(tokens, from, key, origin)
+      ? new AnchorIdentity(tokens, key, merged).matches(tokens, from, key, origin)
       : tokens.filter(token => sameIdentity(token, kind, key, from))).filter(token => !token.localDrop)
     const reached = matches.some((token) => token.declaration && crossrefReaches(token))
     if (origin?.crossref && !reached) return []
@@ -335,6 +336,7 @@ function scanTokens(uri: string, source: string, model = referenceModel(source))
     const range = site.keyRange ?? (site.generated ? site.range : null)
     if (!range) continue
     const token: IndexedToken = { kind: site.kind, key: site.key, uri, declaration: site.declaration, range }
+    if (site.kind === 'heading' && !site.declaration) token.usageStart = site.range.start
     if (site.declaration && anchorKind(site.kind) && site.node?.pos) token.hostLine = ownStartLine(site.node.pos, model.lines)
     if (site.generated) token.generated = true
     if (site.localDrop) token.localDrop = true
