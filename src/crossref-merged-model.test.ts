@@ -589,3 +589,11 @@ test('a host nested in a numbered quote answers for itself on their shared line'
   const found = referencesRequest(indexOf({ [ROOT]: source }), ROOT, source, { line: 2, character: 4 }, { includeDeclaration: false })
   assert.deepEqual(found?.map((location) => location.range.start.character), [source.split('\n')[6]!.indexOf('</#inner>')])
 })
+
+test('a merge that renders a snippet-dependent id answers its references (#746)', () => {
+  const source = '{{ child.crv }}\n\n{#x}\n{% hidden %}{{ $s }}\n\nSee [go](#x).\n\n{$s}: {% hi %}\n'
+  const includes = includesOf({ '/book/child.crv': '{$s}: First\n' })
+  assert.match(rendered(source, includes), /<p id="x">First<\/p>/)
+  const index = indexOf({ [ROOT]: source })
+  assert.deepEqual(spots(referencesRequest(index, ROOT, source, on(source, '{#x}'), { includeDeclaration: false }, includes)), [[ROOT, 5, 4]])
+})

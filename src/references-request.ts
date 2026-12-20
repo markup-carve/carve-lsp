@@ -19,8 +19,6 @@ export function referencesRequest(
 ): Location[] | null {
   const token = index.tokenAt(uri, position)
   if (!token) return referencesAt(uri, source, position, context, includes)
-  // An id this document's render drops has no usages here; files that include it resolve it themselves.
-  if (token.localDrop) return context.includeDeclaration ? [{ uri, range: token.range }] : []
   const crossrefToken = token.kind === 'heading' || token.kind === 'caption'
   // The standalone index reads a collapsed reference only a merge resolves as a link reference.
   const collapsed = token.kind === 'linkref' && includes?.resolver !== undefined &&
@@ -31,6 +29,8 @@ export function referencesRequest(
   // answer, a miss or a declaration another host shadows included, is the render's: no file is matched by spelling.
   const local = documentReferences(uri, source, position, context, includes, !token.declaration)
   if (local.merged && (crossrefToken || local.usage !== undefined)) return local.locations ?? []
+  // Unmerged, an id this document's render drops has no usages here; files that include it resolve it themselves.
+  if (token.localDrop) return context.includeDeclaration ? [{ uri, range: token.range }] : []
   if (!crossrefToken) return index.references(token.kind, token.key, context.includeDeclaration, uri)
   // A usage inside a heading groups other files by its own id, not by the heading the index found around it.
   const inner = token.declaration && local.usage !== undefined

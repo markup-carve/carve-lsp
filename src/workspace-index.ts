@@ -146,9 +146,11 @@ export class WorkspaceIndex {
     return this.tokens().filter((token) => token.declaration && sameIdentity(token, kind, key, from))
   }
 
+  /** A declaration `from`'s own render drops is left out: it answers only files that include `from`. */
   references(kind: IndexedKind, key: string, includeDeclaration = false, from?: string): Location[] {
     return this.tokens()
-      .filter((token) => (includeDeclaration || !token.declaration) && sameIdentity(token, kind, key, from))
+      .filter((token) => (includeDeclaration || !token.declaration) && sameIdentity(token, kind, key, from) &&
+        !(token.localDrop && token.uri === from))
       .map(({ uri, range }) => ({ uri, range }))
   }
 
