@@ -1,5 +1,6 @@
 import type { Position } from 'vscode-languageserver-types'
 import { walkNodes } from './ast-walk.js'
+import { anchorHeadingId, crossrefScopeNodes } from './crossref-scope.js'
 import type { CrossrefModel } from './crossref-model.js'
 import type { Position as SourcePosition } from './engine.js'
 import type { IncludeOptions } from './includes.js'
@@ -38,6 +39,10 @@ export class MergedAnchors {
     const answers = this.#answers.get(token)
     if (!answers) return this.#children.has(token) ? null : undefined
     return answers.size === 1 ? answers.values().next().value : null
+  }
+
+  reaches(usage: IndexedToken, target: IndexedToken): boolean {
+    return this.#answers.get(usage)?.has(target) ?? false
   }
 
   unsafe(token: IndexedToken): boolean {
@@ -109,10 +114,13 @@ export class MergedAnchors {
     if (!tree?.merged) return
     const file = this.file(uri)
     this.#merged.add(file)
+    const linked = new Set<string>()
     for (const site of model.sites) {
       if (site.kind !== 'heading' || site.declaration || site.implicit) continue
       const usage = this.#usages.get(place(file, site.range.start))
-      if (usage) this.record(usage, tree, uri, source, site.node && tree.anchored(site.node) ? site.key : undefined)
+      const id = site.node && tree.anchored(site.node) ? site.key : undefined
+      if (id) linked.add(id)
+      if (usage) this.record(usage, tree, uri, source, id)
     }
     walkNodes(tree.targets, (node, ancestors) => {
       if (!node.pos || !('file' in node.pos) || !['xref', 'link', 'image'].includes(node.type!)) return
@@ -125,8 +133,29 @@ export class MergedAnchors {
       const href = tree.resolvedTarget(node).href
       const authored = usage.crossref && ancestors.some(parent => parent.type === 'snippet_definition')
       const id = typeof href === 'string' && href.startsWith('#') ? href.slice(1) : authored ? usage.key : undefined
+      if (id) linked.add(id)
       this.record(usage, tree, uri, source, id)
     })
+    this.guardRenumbering(tree, uri, source, linked)
+  }
+
+  /** Materializing an earlier id can renumber every later occurrence of the same generated name. */
+  private guardRenumbering(tree: CrossrefModel, uri: string, source: string, linked: ReadonlySet<string>): void {
+    const later = new Set<string>()
+    const nodes = crossrefScopeNodes(tree.targets)
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      const node = nodes[i]!
+      if (node.type !== 'heading' || !node.pos) continue
+      const id = anchorHeadingId(tree.targets, node as { generatedId?: string; attrs?: { id?: string } })
+      if (!id) continue
+      const at = tree.locate(uri, node.pos as SourcePosition, source)
+      if (!at) continue
+      const line = `${this.file(at.uri)}\0${at.range.start.line}`
+      const token = this.#generated.get(line) ?? this.#hosts.get(`${line}\0heading\0${id}`)
+      const base = id.replace(/-[0-9]+$/, '')
+      if (token && (later.has(id) || later.has(base))) this.#unsafe.add(token)
+      if (token?.generated && base !== id && linked.has(id)) later.add(base)
+    }
   }
 
   private record(usage: IndexedToken, tree: CrossrefModel, uri: string, source: string, id?: string): void {

@@ -207,3 +207,49 @@ test('a nested includer resolves through its own merge before standalone lookup 
   const edit = renameRequest(index, child, '# X', { line: 0, character: 2 }, 'B', undefined, includesFor)
   assert.deepEqual(edit?.changes?.[mid]?.map(change => change.range.start.line), [4])
 })
+
+test('renaming a shifted heading cannot renumber a later link (#769)', () => {
+  const source = '# A\n\n{{ a.crv }}\n\n{{ b.crv }}\n\nSee </#A-2> and </#A-3>.'
+  const index = new WorkspaceIndex()
+  index.update(root, source, 1)
+  for (const name of ['a', 'b']) index.update(`file:///book/${name}.crv`, '# A', 1)
+  const options: IncludeOptions = {
+    sourcePath: '/book/top.crv', includeRoot: '/book',
+    resolver: path => ({ ok: true, id: '/book/' + path, watch: '/book/' + path, source: '# A', bytes: 3 }),
+  }
+  assert.equal(renameRequest(index, root, source, { line: 6, character: 8 }, 'Z', options), null)
+})
+
+test('both parent resolutions count for references while rename refuses the shared usage (#769)', () => {
+  const index = new WorkspaceIndex()
+  const contents = 'See </#X>.'
+  index.update(child, contents, 1)
+  const hosts = ['a', 'b']
+  for (const name of hosts) {
+    index.update(`file:///book/${name}.crv`, '# X', 1)
+    index.update(`file:///book/top-${name}.crv`, `{{ ${name}.crv }}\n\n{{ child.crv }}`, 1)
+  }
+  const includesFor = (file: string): IncludeOptions => ({
+    sourcePath: new URL(file).pathname, includeRoot: '/book',
+    resolver: path => {
+      const source = path === 'child.crv' ? contents : '# X'
+      return { ok: true, id: '/book/' + path, watch: '/book/' + path, source, bytes: Buffer.byteLength(source) }
+    },
+  })
+  for (const name of hosts) {
+    const uri = `file:///book/${name}.crv`
+    const pos = { line: 0, character: 2 }
+    const refs = referencesRequest(index, uri, '# X', pos, { includeDeclaration: false }, undefined, { includesFor })
+    assert.deepEqual(refs?.map(ref => ref.uri), [child])
+    assert.equal(renameRequest(index, uri, '# X', pos, 'Z', undefined, includesFor), null)
+  }
+})
+
+test('a hidden usage cannot enter workspace fallback by normalization (#769)', () => {
+  const index = new WorkspaceIndex()
+  index.update(root, '# Café', 1)
+  index.update(child, '[^n]: See </#Cafe\u0301>.', 1)
+  const position = { line: 0, character: 2 }
+  assert.deepEqual(referencesRequest(index, root, '# Café', position, { includeDeclaration: false }), [])
+  assert.deepEqual(Object.keys(renameRequest(index, root, '# Café', position, 'B')?.changes ?? {}), [root])
+})

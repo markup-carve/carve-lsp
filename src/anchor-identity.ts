@@ -45,7 +45,7 @@ export class AnchorIdentity {
   private identity(token: IndexedToken): IndexedToken | string | null {
     if (token.declaration) return token
     const merged = this.merged?.target(token)
-    return merged === undefined ? this.resolve(token) : merged
+    return merged === undefined ? token.locallyHidden ? null : this.resolve(token) : merged
   }
 
   matches(tokens: IndexedToken[], uri: string, key: string, origin: ReferenceOrigin): IndexedToken[] {
@@ -58,7 +58,8 @@ export class AnchorIdentity {
       if (token.kind !== 'heading' && token.kind !== 'caption') return false
       if (token.declaration) return token === target
       const answer = this.merged?.target(token)
-      return answer === undefined ? group.related(token) && group.resolve(token) === target : answer === target
+      if (answer !== undefined) return typeof target !== 'string' && this.merged!.reaches(token, target)
+      return !token.locallyHidden && group.related(token) && group.resolve(token) === target
     })
   }
 }
