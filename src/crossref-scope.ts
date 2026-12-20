@@ -1,6 +1,7 @@
 import { renderView, type Document } from './engine.js'
 import { type AstNode } from './ast-walk.js'
 import { headingId } from './tree.js'
+import type { SnippetGate } from './snippet-gate.js'
 
 /**
  * The nodes a `</#id>` can resolve against, in the order the engine registers
@@ -47,14 +48,14 @@ export function resolvedNode<T>(doc: Document, node: T): T {
 type Scope = { nodes: AstNode[], resolved: Map<AstNode, AstNode>, notes: boolean, reached: number, members?: Set<unknown> }
 
 const scopeByDoc = new WeakMap<Document, Scope>()
-const completeDocs = new WeakSet<Document>()
+const completeDocs = new WeakMap<Document, SnippetGate | undefined>()
 
 /**
  * Marks a merged document, which holds every file a render sees: its scope keeps only the snippet bodies the render
  * expands. A standalone file keeps every winning body, since a file that includes it may expand one.
  */
-export function markComplete(doc: Document): void {
-  completeDocs.add(doc)
+export function markComplete(doc: Document, selection?: SnippetGate): void {
+  completeDocs.set(doc, selection)
 }
 
 function scopeOf(doc: Document): Scope {
@@ -68,9 +69,12 @@ function scopeOf(doc: Document): Scope {
 
 function collectScope(doc: Document): Scope {
   const complete = completeDocs.has(doc)
-  const own = new ScopeWalk(doc as unknown as AstNode, complete)
-  // Snippet expansion is the one step `parse` skips and a render runs; without a use the two trees resolve alike.
-  if (!own.sawSnippetUse) return { nodes: own.nodes, resolved: new Map(), notes: own.notes, reached: own.reached }
+  const selection = completeDocs.get(doc)
+  const own = new ScopeWalk(doc as unknown as AstNode, complete, doc as unknown as AstNode, selection)
+  // Snippet expansion is the one step `parse` skips and a render runs; without a use the two trees resolve alike. A
+  // render with uses only in captions expands nothing either (carve-js 6674), so its caption labels and numbers are
+  // the parse tree's (#741).
+  if (!own.sawSnippetUse || !own.captionSnippets) return { nodes: own.nodes, resolved: new Map(), notes: own.notes, reached: own.reached }
   let view: AstNode
   try {
     view = renderView(doc) as unknown as AstNode
@@ -79,7 +83,7 @@ function collectScope(doc: Document): Scope {
     return { nodes: own.nodes, resolved: new Map(), notes: own.notes, reached: own.reached }
   }
   const twins = twinsOf(view, doc as unknown as AstNode)
-  const walk = new ScopeWalk(view, complete, doc as unknown as AstNode)
+  const walk = new ScopeWalk(view, complete, doc as unknown as AstNode, selection)
   const nodes: AstNode[] = []
   const resolved = new Map<AstNode, AstNode>()
   let reached = 0
@@ -175,10 +179,11 @@ class NoteScope {
   }
 }
 
-function usesSnippetOutsideCaption(doc: AstNode): boolean {
+/** Whether a tree uses a snippet, counting uses inside captions or only those outside every caption. */
+export function usesSnippet(doc: AstNode, inCaptions: boolean): boolean {
   let found = false
   forEachNode(doc, (node) => {
-    if (found || node.type === 'caption') return false
+    if (found || (!inCaptions && node.type === 'caption')) return false
     if (node.type === 'snippet_use' || (node.origin as { kind?: unknown } | undefined)?.kind === 'snippet') found = true
   })
   return found
@@ -210,14 +215,10 @@ class ScopeWalk {
   private drained = 0
   // The snippets whose expanded copies the walk reached.
   private readonly expanded = new Set<string>()
-  // The render keeps a snippet copy inside a caption only when the document uses a snippet outside any caption too
-  // (carve-js 6674).
-  private readonly captionSnippets: boolean
+  private expands: boolean | undefined
 
-  constructor(doc: AstNode, private readonly complete = false, gate: AstNode = doc) {
+  constructor(doc: AstNode, private readonly complete = false, private readonly gate: AstNode = doc, private readonly selection?: SnippetGate) {
     this.root = new NoteScope(null, doc)
-    // The gate reads the parse tree: the resolved view turns an undefined snippet's use into plain text.
-    this.captionSnippets = usesSnippetOutsideCaption(gate)
     this.collectSnippets(doc, this.root)
     this.walkBody(doc.children, this.root)
     this.drain()
@@ -233,6 +234,15 @@ class ScopeWalk {
       if (!complete || this.expanded.has(name)) this.walkBody(node.children ?? [], scope)
     }
     this.drain()
+  }
+
+  /**
+   * Whether the render expands snippets, and so keeps a caption's snippet copy: only when the document uses a snippet
+   * outside any caption (carve-js 6674). Read from the parse tree, where an undefined snippet's use is still a use.
+   */
+  get captionSnippets(): boolean {
+    this.expands ??= this.selection?.expands() ?? usesSnippet(this.gate, false)
+    return this.expands
   }
 
   private fileScope(include: AstNode, outer: NoteScope): NoteScope {
