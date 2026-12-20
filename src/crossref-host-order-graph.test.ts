@@ -211,3 +211,10 @@ test('a graph canonicalizes indexed uris only once a target misses the index, ea
   const indexed = calls.filter((uri) => linked.uris().includes(uri))
   assert.deepEqual([...indexed].sort(), [child, top, A])
 })
+
+test('a graph asks for include options only for a document that can hold an include', () => {
+  const asked: string[] = []
+  const index = indexOf({ [A]: '# Intro\n\nSee </#Intro>.\n', [B]: '{{ child.crv }}\n\nSee </#Intro>.\n' })
+  workspaceGraph(index, { includesFor: (uri) => { asked.push(uri); return undefined } })
+  assert.deepEqual(asked, [B])
+})

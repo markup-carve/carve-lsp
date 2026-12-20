@@ -50,7 +50,7 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
     const usages = document.tokens.filter((item) => !item.declaration)
     // A crossref or fragment link resolves in its own document first, as go to definition does.
     const lookups = usages.some((token) => token.kind === 'heading')
-      ? lookupsByPosition(usageDefinitions(document.uri, document.source, options.includesFor?.(document.uri)))
+      ? lookupsByPosition(usageDefinitions(document.uri, document.source, includesOf(document, options)))
       : new Map<string, DefinitionLookup>()
     for (const token of usages) {
       const local = lookups.get(positionKey(token.range.start)) ?? { location: null, final: false }
@@ -124,6 +124,11 @@ function indexedAlias(known: ReadonlySet<string>, canonical?: (uri: string) => s
     }
     return aliases.get(canonical(uri)) ?? uri
   }
+}
+
+// Include options may touch the disk, so only a document that can hold an include asks for them.
+function includesOf(document: { uri: string, source: string }, options: GraphOptions): IncludeOptions | undefined {
+  return document.source.includes('{{') ? options.includesFor?.(document.uri) : undefined
 }
 
 function lookupsByPosition(usages: Array<{ position: Position, lookup: DefinitionLookup }>): Map<string, DefinitionLookup> {
