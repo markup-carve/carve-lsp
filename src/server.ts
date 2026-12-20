@@ -43,7 +43,7 @@ import {
 import { TextDocument, type TextDocumentContentChangeEvent } from 'vscode-languageserver-textdocument'
 import { encodeTree, format, parse } from './engine.js'
 import { fixOptions, type Analysis } from './analyze.js'
-import { includesPossible, jobIncludeOptions, newAnalysisCaches, type IncludeGate, type OpenDocument } from './analysis-job.js'
+import { includesPossible, jobIncludeOptions, lazyIncludeOptions, newAnalysisCaches, type IncludeGate, type OpenDocument } from './analysis-job.js'
 import { AnalysisRunner, SupersededError } from './analysis-runner.js'
 import { previewHtml, previewMarkdown } from './preview.js'
 import { EXPORT_KIND, exportCodeActions, exportSupport, pdfCodeAction, resolveExportAction, type ExportFormat, type ExportSupport } from './export-actions.js'
@@ -938,10 +938,9 @@ function openDocumentsByPath(): OpenDocument[] {
   return open
 }
 
-// One include gate serves every file a graph request merges, as in a references request.
+// One include gate serves every file a graph request merges, built only once a document can include.
 function graphOptions(): GraphOptions {
-  const gate = includeGate()
-  return { includesFor: (uri) => jobIncludeOptions(uri, gate, mainCaches, false), canonical: graphCanonicalUri }
+  return { includesFor: lazyIncludeOptions(() => includeGate(), mainCaches), canonical: graphCanonicalUri }
 }
 
 // Graph requests repeat on an unchanged index: each uri is realpathed once per index generation.

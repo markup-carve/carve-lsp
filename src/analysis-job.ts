@@ -126,10 +126,26 @@ export function jobIncludeOptions(uri: string, gate: IncludeGate, caches: Analys
   return options && withOpenDocuments(options, gate.openDocuments)
 }
 
+/**
+ * Include options per uri from one gate built on the first ask: building a gate realpaths every open buffer, and a
+ * request over many files may never need one.
+ */
+export function lazyIncludeOptions(gate: () => IncludeGate, caches: AnalysisCaches): (uri: string) => IncludeOptions | undefined {
+  let built: IncludeGate | undefined
+  return (uri) => jobIncludeOptions(uri, built ??= gate(), caches, false)
+}
+
+// One gate serves many documents in a graph request: its buffers are keyed by path once.
+const openByPathCache = new WeakMap<readonly OpenDocument[], Map<string, OpenDocument>>()
+
 function withOpenDocuments(options: IncludeOptions, openDocuments: readonly OpenDocument[]): IncludeOptions {
   const diskResolver = options.resolver
   if (!diskResolver || openDocuments.length === 0) return options
-  const openByPath = new Map(openDocuments.map((open) => [open.path, open]))
+  let openByPath = openByPathCache.get(openDocuments)
+  if (!openByPath) {
+    openByPath = new Map(openDocuments.map((open) => [open.path, open]))
+    openByPathCache.set(openDocuments, openByPath)
+  }
   options.resolver = (includePath, context) => {
     const result = diskResolver(includePath, context)
     if (!result.ok) return result

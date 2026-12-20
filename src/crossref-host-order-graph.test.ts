@@ -7,6 +7,7 @@ import { referencesRequest } from './references-request.js'
 import { completionAt } from './completion.js'
 import { WorkspaceIndex } from './workspace-index.js'
 import { workspaceGraph } from './workspace-graph.js'
+import { lazyIncludeOptions, newAnalysisCaches, type IncludeGate } from './analysis-job.js'
 import type { IncludeResolved, IncludeResolver } from './include-path.js'
 
 const A = 'file:///ws/a.crv'
@@ -217,4 +218,17 @@ test('a graph asks for include options only for a document that can hold an incl
   const index = indexOf({ [A]: '# Intro\n\nSee </#Intro>.\n', [B]: '{{ child.crv }}\n\nSee </#Intro>.\n' })
   workspaceGraph(index, { includesFor: (uri) => { asked.push(uri); return undefined } })
   assert.deepEqual(asked, [B])
+})
+
+test('a graph builds the include gate only once a document can include, and once per request', () => {
+  let built = 0
+  // Building a gate realpaths and reads every open buffer, so a request builds it only when a document needs it.
+  const gate = (): IncludeGate => { built++; return { settings: { enabled: 'on' }, workspaceTrusted: true, workspaceRoots: ['/ws'], openDocuments: [] } }
+  const plain = indexOf({ [A]: '# Intro\n\nSee </#Intro>.\n', [B]: 'See </#Intro>.\n' })
+  workspaceGraph(plain, { includesFor: lazyIncludeOptions(gate, newAnalysisCaches()) })
+  assert.equal(built, 0)
+
+  const including = indexOf({ [A]: '{{ c.crv }}\n\nSee </#Intro>.\n', [B]: '{{ c.crv }}\n\nSee </#Intro>.\n' })
+  workspaceGraph(including, { includesFor: lazyIncludeOptions(gate, newAnalysisCaches()) })
+  assert.equal(built, 1)
 })
