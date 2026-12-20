@@ -33,6 +33,8 @@ export interface IndexedToken {
   localDrop?: boolean
   /** A caption declaration a `</#id>` reaches in its own document: a numbered host, not a bare block id (#755). */
   xref?: boolean
+  /** A block id a fragment link reaches in its own document: the first element the render gives the id. */
+  fragment?: boolean
 }
 
 interface IndexedDocument {
@@ -276,6 +278,7 @@ export function scanDocument(uri: string, source: string): IndexedToken[] {
     if (site.generated) token.generated = true
     if (site.localDrop) token.localDrop = true
     if (site.xref) token.xref = true
+    if (site.fragment) token.fragment = true
     if (site.prefix) token.prefix = site.prefix
     if (site.kind === 'heading' && site.declaration && site.label) token.label = site.label
     if (site.kind === 'snippet' && site.declaration) token.label = `$${site.key}`

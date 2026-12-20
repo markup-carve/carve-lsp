@@ -47,7 +47,7 @@ export function documentReferences(
   context: ReferenceContext,
   includes: IncludeOptions | undefined,
   usage: boolean,
-): { locations: Location[] | null, merged: boolean, usage: string | undefined, mergedUris: string[] } {
+): DocumentReferences {
   const model = lookup(source, includes)
   const locations = usage ? usageGroup(uri, model, position, context) : groupAt(uri, model, position, context)
   // The id of a crossref usage under the cursor: the index may read it as a link reference (a collapsed reference
@@ -57,7 +57,41 @@ export function documentReferences(
     merged: model.crossref?.merged ?? false,
     usage: crossrefUsageAt(model, position)?.key,
     mergedUris: model.crossref?.mergedUris() ?? [],
+    unanchored: unanchoredDeclarationAt(model, position),
+    unrendered: unrenderedUsages(model),
   }
+}
+
+export interface DocumentReferences {
+  locations: Location[] | null
+  merged: boolean
+  usage: string | undefined
+  mergedUris: string[]
+  /** The cursor is on a host's id that an earlier host takes for both fragment links and crossrefs. */
+  unanchored: boolean
+  /** Where the crossref usages the render does not write start (`line:character` of the index range). */
+  unrendered: Set<string>
+}
+
+// A host whose id an earlier host took renders no anchor that any usage reaches.
+function unanchoredDeclarationAt(model: ReferenceModel, position: Position): boolean {
+  const site = siteAt(model, position, (candidate) =>
+    candidate.kind === 'caption' && candidate.declaration && candidate.keyRange !== null && contains(candidate.keyRange, position))
+  const crossref = model.crossref
+  return site !== null && crossref != null && crossref.twin(site.node)?.pos !== undefined && !crossref.owns(site.key, site.node)
+}
+
+// A usage in an unreferenced footnote or a snippet body that never expands is not in the output.
+function unrenderedUsages(model: ReferenceModel): Set<string> {
+  const unrendered = new Set<string>()
+  const crossref = model.crossref
+  if (!crossref) return unrendered
+  for (const site of model.sites) {
+    if (site.kind !== 'heading' || site.declaration || !site.node || crossref.anchored(site.node)) continue
+    const start = (site.keyRange ?? site.range).start
+    unrendered.add(`${start.line}:${start.character}`)
+  }
+  return unrendered
 }
 
 function groupAt(uri: string, model: Lookup, position: Position, context: ReferenceContext): Location[] | null {
