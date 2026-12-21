@@ -49,6 +49,10 @@ export function directiveInBlock(block: string): RegExpExecArray | null {
   return /(?:^|\n)[^{%^\n]*(\{\{[^\n]*\}\})/.exec(block)
 }
 
+// A continuation may contain many text nodes. Cache misses as well as hits
+// for the lifetime of the standalone or merged source lines.
+const continuations = new WeakMap<string[], Map<number, Dependency | null>>()
+
 export function continuation(node: AstNode, ancestors: readonly AstNode[], lines: string[]): Dependency | undefined {
   if (node.type !== 'text' || typeof node.value !== 'string' || !node.value.includes('{{')) return
   const pos = node.pos
@@ -57,6 +61,19 @@ export function continuation(node: AstNode, ancestors: readonly AstNode[], lines
   if (!paragraph?.pos?.startLine || pos.startLine <= paragraph.pos.startLine) return
   const line = pos.startLine - 1
   const text = lines[line] ?? ''
+  let cache = continuations.get(lines)
+  if (!cache) continuations.set(lines, cache = new Map())
+  let item = cache.get(line)
+  if (item === undefined) {
+    item = parseContinuation(text, line) ?? null
+    cache.set(line, item)
+  }
+  if (!item) return
+  const start = item.range.start.character
+  if (start >= astColumnToCharacter(text, pos.startColumn) && start < astColumnToCharacter(text, pos.endColumn)) return item
+}
+
+function parseContinuation(text: string, line: number): Dependency | undefined {
   let result: Dependency | undefined
   walkNodes(parse(text), candidate => {
     if (candidate.type !== 'include' || typeof candidate.path !== 'string' || !candidate.pos?.startColumn) return
@@ -66,7 +83,6 @@ export function continuation(node: AstNode, ancestors: readonly AstNode[], lines
     if (!directive) return
     const end = column + directive[0].length
     const start = end - directive[1]!.length
-    if (start < astColumnToCharacter(text, pos.startColumn!) || start >= astColumnToCharacter(text, pos.endColumn!)) return
     result = { path: candidate.path, range: { start: { line, character: start }, end: { line, character: end } } }
   })
   return result

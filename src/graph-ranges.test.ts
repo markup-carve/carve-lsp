@@ -366,3 +366,8 @@ test('selected paragraph continuations precede later standalone includes (#796)'
   })
   assert.deepEqual(edges.map(edge => edge.range), [span(2, 0, 11)])
 })
+
+test('many include examples on one continuation line leave the next directive intact (#796)', () => {
+  const index = graphIndex('Text\n' + '{{ a.crv }} *text* '.repeat(800) + '\n{{ a.crv }}')
+  assert.deepEqual(backlinks(index, to).map(edge => edge.range), [span(2, 0, 11)])
+})
