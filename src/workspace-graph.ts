@@ -2,7 +2,7 @@ import { headingLabels } from './heading-labels.js'
 import { portableIncludePaths } from './include-paths.js'
 import { MergedAnchors } from './merged-anchors.js'
 import { ActiveFiles } from './active-files.js'
-import { directTarget, directiveInBlock, fileDirectory, fileEdge, scanFileDependencies } from './incoming-files.js'
+import { continuation, directTarget, directiveInBlock, fileDirectory, fileEdge, scanFileDependencies } from './incoming-files.js'
 import { type Position, type Range } from 'vscode-languageserver-types'
 import { modelDefinitions, usageDefinitions, type DefinitionLookup } from './definition.js'
 import type { CrossrefModel } from './crossref-model.js'
@@ -260,8 +260,9 @@ function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: Gr
     }
     if (!model) return
     const tree = model.crossref
-    if (tree?.merged) walkNodes(tree.targets, node => {
-      const edge = nestedEdge(tree, node, merged, stale)
+    if (tree?.merged) walkNodes(tree.targets, (node, ancestors) => {
+      const edge = node.type === 'text' ? nestedContinuation(tree, node, ancestors, merged, stale)
+        : nestedEdge(tree, node, merged, stale)
       if (!edge) return
       const child = canonical?.(edge.from) ?? edge.from
       const group = nested.get(child) ?? []
@@ -308,6 +309,18 @@ function dependencies(index: WorkspaceIndex, doc: { uri: string, source: string 
   }
   for (const [key, edge] of misses) if (!resolved.has(key)) edges.set(key, edge)
   return [...edges.values()]
+}
+
+function nestedContinuation(tree: CrossrefModel, node: AstNode, ancestors: readonly AstNode[],
+  merged: MergedAnchors, stale?: ReadonlySet<string>): WorkspaceGraphEdge | undefined {
+  if (!node.pos || !('file' in node.pos) || typeof node.value !== 'string' || !node.value.includes('{{')) return
+  const file = tree.fileOf(node.pos as SourcePosition)
+  if (!file) return
+  const item = continuation(node, ancestors, file.lines)
+  if (!item) return
+  const range = merged.indexedRange(file.uri, item.range, stale)
+  const base = fileDirectory(file.uri)
+  if (range && base) return fileEdge(file.uri, 'include', { path: item.path, range }, base)
 }
 
 function nestedEdge(tree: CrossrefModel, node: AstNode, merged: MergedAnchors,

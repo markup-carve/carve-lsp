@@ -49,16 +49,25 @@ export function directiveInBlock(block: string): RegExpExecArray | null {
   return /(?:^|\n)[^{%^\n]*(\{\{[^\n]*\}\})/.exec(block)
 }
 
-function continuation(line: string): { start: number, end: number, path: string } | undefined {
-  if (!line.includes('{{')) return
-  let result: { start: number, end: number, path: string } | undefined
-  walkNodes(parse(line), node => {
-    if (node.type !== 'include' || typeof node.path !== 'string' || !node.pos?.startColumn) return
-    const column = astColumnToCharacter(line, node.pos.startColumn)
-    const directive = directiveInBlock(line.slice(column))
+export function continuation(node: AstNode, ancestors: readonly AstNode[], lines: string[]): Dependency | undefined {
+  if (node.type !== 'text' || typeof node.value !== 'string' || !node.value.includes('{{')) return
+  const pos = node.pos
+  if (!pos?.startLine || !pos.startColumn || !pos.endColumn || ancestors.some(parent => parent.type === 'caption')) return
+  const paragraph = ancestors.find(parent => parent.type === 'paragraph')
+  if (!paragraph?.pos?.startLine || pos.startLine <= paragraph.pos.startLine) return
+  const line = pos.startLine - 1
+  const text = lines[line] ?? ''
+  let result: Dependency | undefined
+  walkNodes(parse(text), candidate => {
+    if (candidate.type !== 'include' || typeof candidate.path !== 'string' || !candidate.pos?.startColumn) return
+    if (Array.isArray(candidate.invalid) && candidate.invalid.length) return
+    const column = astColumnToCharacter(text, candidate.pos.startColumn)
+    const directive = directiveInBlock(text.slice(column))
     if (!directive) return
     const end = column + directive[0].length
-    result = { start: end - directive[1]!.length, end, path: node.path }
+    const start = end - directive[1]!.length
+    if (start < astColumnToCharacter(text, pos.startColumn!) || start >= astColumnToCharacter(text, pos.endColumn!)) return
+    result = { path: candidate.path, range: { start: { line, character: start }, end: { line, character: end } } }
   })
   return result
 }
@@ -73,7 +82,7 @@ function collectDependencies(source: string, result: Inventory): void {
   })
   let root: ReturnType<typeof parse>
   try { root = parse(normalized) } catch { return }
-  const proseStarts = new Set<number>()
+  const lines = normalized.split('\n')
   walkNodes(root, (node, ancestors) => {
     const pos = node.pos
     if (pos?.startOffset === undefined || pos.endOffset === undefined) return
@@ -94,31 +103,11 @@ function collectDependencies(source: string, result: Inventory): void {
         const group = node.type === 'image' ? result.assets : result.links
         group.push({ path: target, range: rangeAt(start, end) })
       }
-    } else if (node.type === 'paragraph') {
-      // Only subsequent body lines can be continuations. A caption has
-      // paragraph children of its own and may also extend the host span.
-      if (ancestors.some(parent => parent.type === 'caption')) return
-      const caption = (node.caption as AstNode | undefined)?.pos?.startOffset
-      const paragraph = normalized.slice(start, caption === undefined ? end : astOffsetToIndex(normalized, caption))
-      const firstBreak = paragraph.indexOf('\n')
-      if (firstBreak < 0 || !paragraph.includes('{{')) return
-      let lineStart = start + firstBreak + 1
-      for (const line of paragraph.slice(firstBreak + 1).split('\n')) {
-        const item = continuation(line)
-        if (item) {
-          result.includes.push({ path: item.path, range: rangeAt(lineStart + item.start, lineStart + item.end),
-            code: false, dependencyOnly: true })
-        }
-        lineStart += line.length + 1
-      }
     } else if (node.type === 'text') {
-      for (const match of normalized.slice(start, end).matchAll(/\{\{/g)) {
-        const offset = start + match.index
-        proseStarts.add(offset + bom)
-      }
+      const item = continuation(node, ancestors, lines)
+      if (item) result.includes.push({ ...item, code: false, dependencyOnly: true })
     }
   })
-  result.includes = result.includes.filter(item => !item.dependencyOnly || proseStarts.has(document.offsetAt(item.range.start)))
 }
 
 /** Only candidate parents need a full merge for a single definition request. */

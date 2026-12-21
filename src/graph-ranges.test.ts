@@ -345,3 +345,24 @@ test('continuation directives keep container prefixes and trailing whitespace ou
     assert.deepEqual(backlinks(index, to).map(edge => edge.range), [span(1, prefix.length, prefix.length + 11)], prefix)
   }
 })
+
+test('invalid options cannot claim a continuation dependency (#796)', () => {
+  const example = 'Text\n{{ a.crv @lines:10-1 }}'
+  assert.deepEqual(backlinks(graphIndex(example), to), [])
+  assert.deepEqual(backlinks(graphIndex(example + '\n\n{{ a.crv }}'), to).map(edge => edge.range), [span(3, 0, 11)])
+})
+
+test('selected paragraph continuations precede later standalone includes (#796)', () => {
+  const other = 'file:///ws/other.crv'
+  const index = graphIndex('{{ other.crv @lines:2-3 }}')
+  const source = '```\nText\n{{ a.crv }}\n```\n\n{{ a.crv }}'
+  index.update(other, source, 1)
+  assert.deepEqual(backlinks(index, to).map(edge => edge.range), [span(5, 0, 11)])
+  const edges = backlinks(index, to, {
+    includesFor: uri => uri === from ? {
+      sourcePath: '/ws/source.crv', includeRoot: '/ws',
+      resolver: () => ({ ok: true, id: '/ws/other.crv', watch: '/ws/other.crv', source, bytes: source.length }),
+    } : undefined,
+  })
+  assert.deepEqual(edges.map(edge => edge.range), [span(2, 0, 11)])
+})
