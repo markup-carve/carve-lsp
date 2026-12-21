@@ -9,12 +9,13 @@ import type { WorkspaceIndex } from './workspace-index.js'
 /** Only the server has workspace resolvers. Browser callers use the local implementation directly. */
 export function documentHighlights(uri: string, source: string, position: Position, index?: WorkspaceIndex, options?: GraphOptions): DocumentHighlight[] {
   const includesFor = options?.includesFor
-  const merged = index?.mayInclude && includesFor && index.sources().some(doc =>
+  let merged: MergedAnchors | undefined
+  const resolve = () => merged = index?.mayInclude && includesFor && index.sources().some(doc =>
     directives(index, doc.source).some(item => !item.dependencyOnly && !item.code) && includesFor(doc.uri)?.resolver)
     ? new MergedAnchors(index, includesFor, options?.canonical, false, options?.openUris, undefined, uri)
     : undefined
   let active: ActiveFiles | undefined
-  return highlights(uri, source, position, index, merged, token => {
+  return highlights(uri, source, position, index, resolve, token => {
     if (merged) return merged.active(token)
     if (!index || !options?.canonical) return true
     active ??= new ActiveFiles(index, options.canonical, options.openUris)

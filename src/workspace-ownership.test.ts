@@ -1,3 +1,5 @@
+import { referencesRequest } from './references-request.js'
+import { directives } from './incoming-files.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { WorkspaceIndex } from './workspace-index.js'
@@ -70,4 +72,37 @@ test('a stale disk alias cannot split normalized standalone highlights', () => {
   index.update(b, '{id="Cafe\u0301"}\n# Old', 'disk:2')
   index.update(alias, '# Café', 2)
   assert.equal(documentHighlights(a, text, { line: 0, character: 3 }, index, { canonical, openUris: [alias] }).length, 2)
+})
+
+test('same-file references include an id assigned by a parent', () => {
+  const text = '# X\n\n</#X-2>'
+  const { index, includesFor } = project('# X\n\n{{ b.crv }}', text)
+  const refs = referencesRequest(index, b, text, { line: 0, character: 2 }, { includeDeclaration: false }, undefined, { includesFor })
+  assert.deepEqual(refs?.map(ref => ref.range.start), [{ line: 2, character: 3 }])
+})
+
+test('fallback and selected owners remain distinct from either highlight cursor', () => {
+  const text = '</#X>\n\n</#X>'
+  const { index, includesFor } = project('# X', text)
+  index.update(c, '# X\n\n{{ b.crv @lines:1-1 }}', 2)
+  for (const line of [0, 2]) assert.equal(documentHighlights(b, text, { line, character: 3 }, index, { includesFor }).length, 1)
+})
+
+test('plain text avoids directive discovery and edits preserve unchanged inventories', () => {
+  const { index } = project('Plain', '{{ c.crv }}')
+  let calls = 0
+  documentHighlights(a, 'Plain', { line: 0, character: 1 }, index, { includesFor: () => { calls++; return undefined } })
+  assert.equal(calls, 0)
+  const original = directives(index, '{{ c.crv }}')
+  index.update(a, 'New text', 2)
+  assert.equal(directives(index, '{{ c.crv }}'), original)
+})
+
+test('inactive anchor aliases cannot prepare even without includes', () => {
+  const text = '# X\n\n</#X>'
+  const { index } = project('# Other', text)
+  index.update(alias, text, 1)
+  for (const [line, character] of [[0, 2], [2, 3]] as const) {
+    assert.equal(prepareRenameRequest(index, b, text, { line, character }, undefined, { canonical, openUris: [b, alias] }), null)
+  }
 })

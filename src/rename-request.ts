@@ -150,6 +150,11 @@ export function prepareRenameRequest(
   // Plain labels cannot contain another key. Keep their cold path to a single parse.
   if (local && local.range.start.line === local.range.end.line && !/[[@<{]/.test(local.placeholder)) return local
   const token = index.renameTarget(uri, position, plain)
+  if (token && incoming?.canonical && incoming.openUris && (token.kind === 'heading' || token.kind === 'caption')) {
+    const file = incoming.canonical(uri)
+    const active = [...incoming.openUris].reverse().find(item => incoming.canonical!(item) === file)
+    if (active && active !== uri) return null
+  }
   if (token?.locallyHidden && !incomingOwner) return null
   if (token?.standaloneLabel && (!context?.merged?.crossref?.merged || context.headingLabel(token))) return null
   if (local && (!token || token.kind === 'linkref' || token.kind === 'footnote')) return local

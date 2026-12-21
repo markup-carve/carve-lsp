@@ -96,8 +96,8 @@ export function referencesRequest(
   // A usage inside a heading groups other files by its own id, not by the heading the index found around it.
   const inner = token.declaration && local.usage !== undefined
   // The standalone render can hide a usage that a line selection renders in a parent.
-  const exposed = new Set(local.unrendered.size && incoming ? index.tokens(uri, true)
-    .filter(item => item.locallyHidden && (merged.target(item) || merged.alternatives(item)?.size))
+  const exposed = new Set(incoming && index.mayInclude ? index.tokens(uri, true)
+    .filter(item => item.usageStart && (merged.target(item) || merged.alternatives(item)?.size))
     .map(item => item.range) : [])
   const workspace = (inner
     ? index.references('heading', local.usage!, context.includeDeclaration, uri,
@@ -106,7 +106,9 @@ export function referencesRequest(
     .filter((found) => found.uri !== uri || exposed.has(found.range) || !local.unrendered.has(`${found.range.start.line}:${found.range.start.character}`))
   const declaration = token.declaration && !inner
   if (local.locations === null || (!declaration && local.locations.length === 0)) return workspace
-  return [...local.locations, ...workspace.filter((location) => location.uri !== uri || exposed.has(location.range))]
+  const reported = new Set(local.locations.map(item => item.uri + ':' + item.range.start.line + ':' + item.range.start.character))
+  return [...local.locations, ...workspace.filter(item => item.uri !== uri || exposed.has(item.range) &&
+    !reported.has(item.uri + ':' + item.range.start.line + ':' + item.range.start.character))]
 }
 
 

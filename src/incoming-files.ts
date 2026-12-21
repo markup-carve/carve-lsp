@@ -17,7 +17,12 @@ export function directives(index: WorkspaceIndex, source: string): Directive[] {
   if (!source.includes('{{')) return []
   let cache = inventories.get(index)
   if (cache?.generation !== index.generation) {
-    cache = { generation: index.generation, sources: new Map() }
+    const sources = cache?.sources ?? new Map<string, Directive[]>()
+    if (sources.size) {
+      const current = new Set(index.sources().map(doc => doc.source))
+      for (const text of sources.keys()) if (!current.has(text)) sources.delete(text)
+    }
+    cache = { generation: index.generation, sources }
     inventories.set(index, cache)
   }
   const known = cache.sources.get(source)
