@@ -11,11 +11,12 @@ import type { ActiveFiles } from './active-files.js'
 import type { WorkspaceGraphEdge, WorkspaceEdgeKind } from './workspace-graph.js'
 
 export interface Dependency { path: string, range: Range }
-interface Directive extends Dependency { code: boolean, dependencyOnly?: boolean, partial?: boolean }
+interface Directive extends Dependency { code: boolean, dependencyOnly?: boolean, partial?: boolean, invalid?: boolean }
 interface Inventory { assets: Dependency[], links: Dependency[], includes: Directive[] }
 
 const inventories = new WeakMap<WorkspaceIndex, { generation: number, sources: Map<string, Inventory> }>()
 
+/** Every authored directive. An invalid one makes its document a merge root but reads no file, so no edge follows it. */
 export function directives(index: WorkspaceIndex, source: string): Directive[] {
   return source.includes('{{') ? inventory(index, source).includes : []
 }
@@ -108,14 +109,13 @@ function collectDependencies(source: string, result: Inventory): void {
     const start = bytes.indexAt(pos.startOffset)
     const end = bytes.indexAt(pos.endOffset)
     if (node.type === 'include' && typeof node.path === 'string') {
-      if (invalidInclude(node)) return
       const options = node.options as { code?: boolean } | undefined
       // A block position can also cover preceding attributes and a following caption.
       const block = normalized.slice(start, end)
       const directive = directiveInBlock(block)
       const after = directive ? start + directive.index + directive[0].length : end
       const range = rangeAt(directive ? after - directive[1]!.length : start, after)
-      result.includes.push({ path: node.path, range, code: !!options?.code,
+      result.includes.push({ path: node.path, range, code: !!options?.code, invalid: invalidInclude(node),
         partial: !!node.section || !!options && ('lines' in options || 'region' in options) })
     } else if (node.type === 'image' || node.type === 'link') {
       const target = directTarget(node)
@@ -137,7 +137,7 @@ export function incomingFiles(index: WorkspaceIndex, active: ActiveFiles, focus:
   const parents = new Map<string, Set<string>>()
   for (const [file, doc] of active.chosen) {
     if (!doc.source.includes('{{')) continue
-    if (directives(index, doc.source).some(d => d.partial && !d.code)) uncertain.add(file)
+    if (directives(index, doc.source).some(d => d.partial && !d.code && !d.invalid)) uncertain.add(file)
     const bases = new Set([file, doc.uri, ...active.aliases.get(file) ?? []])
     for (const base of bases) {
       for (const edge of scanFileDependencies(index, base, doc.source, typeof focus === 'string')) {
@@ -229,7 +229,8 @@ export function scanFileDependencies(index: WorkspaceIndex, uri: string, source:
   }
   for (const dependency of selected) add('include', dependency)
   for (const directive of files.includes) {
-    if (!includesOnly || (!directive.code && !directive.dependencyOnly)) add('include', directive)
+    if (directive.invalid || (includesOnly && (directive.code || directive.dependencyOnly))) continue
+    add('include', directive)
   }
   return edges
 }

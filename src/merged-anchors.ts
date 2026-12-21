@@ -207,7 +207,7 @@ export class MergedAnchors {
       const includes = directives(this.index, source).filter(item => !item.dependencyOnly)
       if (!includes.length) continue
       const roots = disk ? diskIncludes(file, aliases.get(file)!, options) : [{ uri, includes: options(uri) }]
-      const listings = includes.every(item => item.code) && !this.index.tokens(uri).some(t => t.usageStart || t.hostLine !== undefined)
+      const listings = includes.every(item => item.code || item.invalid) && !this.index.tokens(uri).some(t => t.usageStart || t.hostLine !== undefined)
       for (const root of roots) {
         if (!root.includes?.resolver) continue
         if (listings && !this.editsListing(root.uri, source, root.includes)) {

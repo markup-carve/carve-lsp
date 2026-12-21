@@ -3,7 +3,7 @@ import { portableIncludePaths } from './include-paths.js'
 import { MergedAnchors } from './merged-anchors.js'
 import { diskIncludes } from './disk-includes.js'
 import { ActiveFiles } from './active-files.js'
-import { type Dependency, invalidInclude, continuation, directTarget, directiveInBlock, fileDirectory, fileEdge, scanFileDependencies } from './incoming-files.js'
+import { type Dependency, invalidInclude, continuation, directives, directTarget, directiveInBlock, fileDirectory, fileEdge, scanFileDependencies } from './incoming-files.js'
 import { type Position, type Range } from 'vscode-languageserver-types'
 import { modelDefinitions, usageDefinitions, type DefinitionLookup } from './definition.js'
 import type { CrossrefModel } from './crossref-model.js'
@@ -86,13 +86,16 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
       })
     }
     const paths = selectedPaths.get(file)
-    const roots = bases.get(file) ?? (hasBraces && options.includesFor ? dependencyBases(file, files, includesFor) : undefined)
+    const included = () => paths || directives(index, document.source).some(item => !item.invalid)
+    const roots = bases.get(file) ?? (options.includesFor && included() ? dependencyBases(file, files, includesFor) : undefined)
     const local = dependencies(index, document, roots, known, indexedUri, files?.linkBase(file) ?? document.uri, paths)
     const extra = nested.get(file)
     if (extra) {
       for (const edge of extra) local.push({ ...edge, from: document.uri })
     }
-    if (extra || paths) local.sort(dependencyOrder)
+    // A merged document keeps the kind its roots resolved first in front.
+    const kinds = extra || paths || !bases.has(file) ? dependencyKinds : [...new Set(local.map(edge => edge.kind))]
+    local.sort(dependencyOrder(kinds))
     for (const dependency of local) {
       const target = dependency.to && indexedUri(dependency.to)
       edges.push({ ...dependency, to: target && known.has(target) ? target : null })
@@ -310,10 +313,9 @@ function dependencyBases(file: string, active: ActiveFiles | undefined,
 
 const dependencyKinds: readonly WorkspaceEdgeKind[] = ['asset', 'document-link', 'include']
 
-function dependencyOrder(a: WorkspaceGraphEdge, b: WorkspaceGraphEdge): number {
-  return dependencyKinds.indexOf(a.kind) - dependencyKinds.indexOf(b.kind)
+const dependencyOrder = (kinds: readonly WorkspaceEdgeKind[]) => (a: WorkspaceGraphEdge, b: WorkspaceGraphEdge): number =>
+  kinds.indexOf(a.kind) - kinds.indexOf(b.kind)
     || a.range.start.line - b.range.start.line || a.range.start.character - b.range.start.character
-}
 
 function dependencies(index: WorkspaceIndex, doc: { uri: string, source: string }, bases: Set<string> | undefined,
   known: Set<string>, indexedUri: (uri: string) => string, linkBase: string, paths?: readonly Dependency[]): WorkspaceGraphEdge[] {
