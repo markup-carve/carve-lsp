@@ -77,7 +77,7 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
         key: token.crossref && local.usage ? local.usage.key : token.key,
       })
     }
-    for (const dependency of dependencies(index, document, bases.get(file), known, indexedUri)) {
+    for (const dependency of dependencies(index, document, bases.get(file), known, indexedUri, selected?.get(file)?.disk ? file : document.uri)) {
       const target = dependency.to && indexedUri(dependency.to)
       edges.push({ ...dependency, to: target && known.has(target) ? target : null })
     }
@@ -251,13 +251,13 @@ function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: Gr
 }
 
 function dependencies(index: WorkspaceIndex, doc: { uri: string, source: string }, bases: Set<string> | undefined,
-  known: Set<string>, indexedUri: (uri: string) => string): WorkspaceGraphEdge[] {
-  if (!bases || bases.size < 2) return scanFileDependencies(index, doc.uri, doc.source, false, bases?.values().next().value)
+  known: Set<string>, indexedUri: (uri: string) => string, linkBase: string): WorkspaceGraphEdge[] {
+  if (!bases || bases.size < 2) return scanFileDependencies(index, doc.uri, doc.source, false, bases?.values().next().value, linkBase)
   const edges = new Map<string, WorkspaceGraphEdge>()
   const misses = new Map<string, WorkspaceGraphEdge>()
   const resolved = new Set<string>()
   for (const base of bases ?? [doc.uri]) {
-    for (const edge of scanFileDependencies(index, doc.uri, doc.source, false, base)) {
+    for (const edge of scanFileDependencies(index, doc.uri, doc.source, false, base, linkBase)) {
       const key = edge.kind + '\0' + edge.key
       const target = edge.to && indexedUri(edge.to)
       if (!target || !known.has(target)) misses.set(key, edge)

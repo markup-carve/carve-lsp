@@ -621,3 +621,40 @@ test('a graph reads the same parent once for links in both directions', () => {
   assert.equal(graph.edges.filter(edge => edge.kind === 'reference' && edge.to).length, 2)
   assert.equal(calls, 1)
 })
+
+test('nested footnote punctuation keeps its own definition and references', () => {
+  const contents = '[go [^n]][Title]\n\n[^n]: Note.'
+  const { index, includes } = book('# Title', contents)
+  const includesFor = () => includes
+  for (const character of [4, 5, 6, 7]) {
+    const pos = { line: 0, character }
+    assert.equal(definitionRequest(index, child, contents, pos, undefined, undefined, undefined, includesFor)?.uri, child)
+    const refs = referencesRequest(index, child, contents, pos, { includeDeclaration: true }, undefined, { includesFor })
+    assert.deepEqual(refs?.map(ref => ref.uri), [child, child])
+  }
+})
+
+test('the requesting merge owns a citation-like heading label with an indexed child', () => {
+  const { index, includes, source } = book('[see:@doe][]\n\n[@doe]: Entry.', '# see:@doe')
+  for (const character of [2, 5, 6]) {
+    assert.equal(definitionRequest(index, root, source, { line: 2, character }, includes, undefined, undefined, () => includes)?.uri, child)
+  }
+})
+
+test('whole code listings reflect safe edits to the displayed file', () => {
+  const contents = '{#X}\n# Title\n\nSee </#X>.'
+  const { index, includes } = book('', contents)
+  index.update(root, '{{ child.crv @code }}', 2)
+  const edit = renameRequest(index, child, contents, { line: 3, character: 7 }, 'Y', undefined, () => includes)
+  assert.deepEqual(edit?.changes?.[child]?.map(change => change.newText), ['Y', 'Y'])
+})
+
+test('prepare rejects a shared crossref with competing parent declarations', () => {
+  const contents = 'See </#X>.'
+  const { index, includes, source } = book('# X', contents)
+  const incoming = { includesFor: (file: string) => ({ ...includes, sourcePath: new URL(file).pathname }) }
+  const prepare = () => prepareRenameRequest(index, child, contents, { line: 0, character: 7 }, undefined, incoming)
+  assert.equal(prepare()?.placeholder, 'X')
+  index.update('file:///book/other.crv', source, 1)
+  assert.equal(prepare(), null)
+})

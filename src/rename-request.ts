@@ -129,8 +129,11 @@ export function prepareRenameRequest(
   const local = plain ? prepareRename(source, position, plain) : null
   if (incoming?.includesFor && index.mayInclude) {
     const candidate = incomingCandidate(index, uri, position)
-    if (candidate && new MergedAnchors(index, incoming.includesFor, incoming.canonical, false, incoming.openUris,
-      undefined, uri).implicitUsage(candidate)) return null
+    if (candidate) {
+      const merged = new MergedAnchors(index, incoming.includesFor, incoming.canonical, false, incoming.openUris, undefined, uri)
+      if (merged.implicitUsage(candidate)) return null
+      if (!candidate.declaration && candidate.kind === 'heading' && merged.target(candidate) === null) return null
+    }
   }
   // Plain labels cannot contain another key. Keep their cold path to a single parse.
   if (local && local.range.start.line === local.range.end.line && !/[[@<{]/.test(local.placeholder)) return local

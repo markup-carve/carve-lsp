@@ -68,6 +68,7 @@ export function incomingFiles(index: WorkspaceIndex, active: ActiveFiles, focus:
   const target = canonical(focus)
   for (const file of uncertain) roots.add(file)
   pruneLeafReads(active, parents.get(target), roots, options)
+  if (active.chosen.get(target)?.source.includes('{{')) roots.add(target)
   const pending = [target, ...roots]
   while (pending.length) {
     for (const parent of parents.get(pending.pop()!) ?? []) {
@@ -108,9 +109,9 @@ function pruneLeafReads(active: ActiveFiles, direct: Set<string> | undefined, un
   }
 }
 
-export function scanFileDependencies(index: WorkspaceIndex, uri: string, source: string, includesOnly = false, includeBase?: string): WorkspaceGraphEdge[] {
+export function scanFileDependencies(index: WorkspaceIndex, uri: string, source: string, includesOnly = false, includeBase?: string, linkBase = uri): WorkspaceGraphEdge[] {
   let directory: string
-  try { directory = path.dirname(fileURLToPath(uri)) } catch { return [] }
+  try { directory = path.dirname(fileURLToPath(linkBase)) } catch { return [] }
   const edges: WorkspaceGraphEdge[] = []
   const add = (kind: WorkspaceEdgeKind, target: string): void => {
     if (/^[a-z][a-z\d+.-]*:/i.test(target)) return

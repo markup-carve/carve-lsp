@@ -30,8 +30,14 @@ export function edited(source: string, edits?: TextEdit[]): string {
 /** The same anchor can change id and line. Its place in the rendered document must stay the same. */
 function bindings(tree: CrossrefModel, uri: string, source: string, lines: ReadonlyMap<string, (line: number) => number>,
   canonical: (uri: string) => string): string[] {
+  const wholeListings = new Set<AstNode>()
   const incidental = new Set<AstNode>()
   walkNodes(tree.targets, (node, ancestors) => {
+    const parent = ancestors.at(-1)
+    if (node.type === 'code_block' && parent?.type === 'include') {
+      const options = parent.options as { code?: boolean, lines?: string, region?: string } | undefined
+      if (options?.code && !options.lines && !options.region && !parent.section) wholeListings.add(node)
+    }
     if ((node.type === 'text' || node.type === 'soft_break') &&
       ancestors.some(parent => parent.type === 'inline_extension' && parent.name === 'cite')) incidental.add(node)
   })
@@ -45,7 +51,7 @@ function bindings(tree: CrossrefModel, uri: string, source: string, lines: Reado
     const line = at?.range.start.line ?? -1
     const original = at && lines.size ? lines.get(canonical(at.uri))?.(line) ?? line : line
     const kind = `${file}\0${node.type}\0${original}`
-    if (node.type === 'code_block' && file && typeof node.value === 'string') return kind + '\0' + node.value
+    if (node.type === 'code_block' && file && !wholeListings.has(node) && typeof node.value === 'string') return kind + '\0' + node.value
     if (node.type !== 'xref' && node.type !== 'link' && node.type !== 'image') return kind
     const href = tree.resolvedTarget(node).href
     if (typeof href === 'string' && !href.startsWith('#')) return kind + '\0href\0' + href

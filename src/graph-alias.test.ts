@@ -15,3 +15,17 @@ test('file edges use the indexed alias only when it exists (#789)', () => {
   assert.deepEqual(backlinks(index, child, options).map(e => e.kind), ['asset', 'document-link', 'include'])
   assert.deepEqual(rebuildImpact(index, child, options), [top])
 })
+
+test('disk links use the physical directory in either read order', () => {
+  const index = new WorkspaceIndex()
+  const real = 'file:///book/root.crv'
+  const alias = 'file:///link/root.crv'
+  const child = 'file:///book/child.crv'
+  const options = { canonical: (uri: string) => uri === alias ? real : uri }
+  index.update(child, '# Child', 'disk:1')
+  for (const [i, uri] of [real, alias, real].entries()) {
+    index.update(uri, '[go](child.crv) ![image](child.crv)', 'disk:' + (i + 2))
+    assert.deepEqual(backlinks(index, child, options).map(edge => edge.kind), ['asset', 'document-link'])
+    assert.deepEqual(rebuildImpact(index, child, options), [uri])
+  }
+})

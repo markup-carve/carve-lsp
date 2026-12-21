@@ -60,6 +60,7 @@ export interface IndexedToken {
   numberable?: boolean
   hostLine?: number
   hostShape?: string
+  footnoteSpan?: Range
   usageEnd?: Position
   usageStart?: Position
   locallyHidden?: boolean
@@ -349,6 +350,7 @@ function scanTokens(uri: string, source: string, model = referenceModel(source),
     const range = site.keyRange ?? (site.generated ? site.range : null)
     if (!range || (position && !contains(range, position))) continue
     const token: IndexedToken = { kind: site.kind, key: site.key, uri, declaration: site.declaration, range }
+    if (site.kind === 'footnote' && !site.declaration) token.footnoteSpan = site.range
     if (site.kind === 'linkref' && !site.declaration && site.node?.type === 'link' && site.node.refForm !== 'shortcut') {
       token.usageStart = site.range.start
       token.usageEnd = site.range.end
