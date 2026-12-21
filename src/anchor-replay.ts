@@ -58,7 +58,8 @@ function bindings(tree: CrossrefModel, uri: string, source: string, lines: Reado
     const id = typeof href === 'string' && href.startsWith('#') ? href.slice(1)
       : node.type === 'xref' && node.namespace === 'heading' && typeof node.key === 'string' ? node.key : undefined
     const host = id && tree.target(id, node.type === 'xref', implicit(node))
-    return host ? `${kind}\0${order.get(host.pos)}` : kind
+    if (host) return `${kind}\0${order.get(host.pos)}`
+    return typeof href === 'string' && href.startsWith('#') ? kind + '\0href\0' + href : kind
   })
 }
 
@@ -149,7 +150,7 @@ function explicitIds(tree: CrossrefModel): Map<string, number> {
   return counts
 }
 
-function introducesDuplicate(before: CrossrefModel, after: CrossrefModel): boolean {
+export function introducesDuplicate(before: CrossrefModel, after: CrossrefModel): boolean {
   const previous = explicitIds(before)
   for (const [id, count] of explicitIds(after)) if (count > 1 && count > (previous.get(id) ?? 0)) return true
   return false

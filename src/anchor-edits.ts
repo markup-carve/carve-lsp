@@ -2,7 +2,7 @@ import type { TextEdit } from 'vscode-languageserver-types'
 import { AnchorIdentity } from './anchor-identity.js'
 import { crossrefScopeNodes } from './crossref-scope.js'
 import { referenceModel } from './reference-sites.js'
-import { edited } from './anchor-replay.js'
+import { edited, introducesDuplicate } from './anchor-replay.js'
 import type { MergedAnchors } from './merged-anchors.js'
 import { scanDocument, type IndexedToken, type WorkspaceIndex } from './workspace-index.js'
 
@@ -62,7 +62,10 @@ export class AnchorEdits {
     if (source === undefined) return false
     const before = this.index.tokens(uri).filter(anchor)
     const text = edited(source, changes)
-    if (source.includes('[') && labelBindings(source) !== labelBindings(text)) return false
+    const original = referenceModel(source)
+    const updatedModel = referenceModel(text)
+    if (original.crossref && updatedModel.crossref && introducesDuplicate(original.crossref, updatedModel.crossref)) return false
+    if (source.includes('[') && labelBindings(original) !== labelBindings(updatedModel)) return false
     const after = scanDocument(uri, text).filter(anchor)
     if (before.length !== after.length) return false
     return before.every((host, i) => {
@@ -75,8 +78,7 @@ export class AnchorEdits {
   }
 }
 
-function labelBindings(source: string): string {
-  const model = referenceModel(source)
+function labelBindings(model: ReturnType<typeof referenceModel>): string {
   const tree = model.crossref
   if (!tree) return ''
   const order = new Map<object, number>()

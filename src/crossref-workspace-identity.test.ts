@@ -154,3 +154,11 @@ test('normalized crossref highlights do not absorb a same-spelling unresolved fr
   assert.deepEqual(highlights(3), highlights(source.indexOf('Café')))
   assert.equal(highlights(source.lastIndexOf('Cafe')).length, 1)
 })
+
+test('unresolved mixed-spelling fragments stay independent in both normalization orders', () => {
+  for (const source of ['</#Cafe\u0301> [go](#Café)', '</#Café> [go](#Cafe\u0301)']) {
+    for (const character of [3, source.lastIndexOf('Caf')]) {
+      assert.equal(documentHighlights(A, source, { line: 0, character }).length, 1)
+    }
+  }
+})

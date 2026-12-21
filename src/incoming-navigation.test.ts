@@ -620,3 +620,26 @@ test('unbound labels do not read unrelated indexed leaves', () => {
   assert.ok(renameRequest(index, file, text, pos, 'New', undefined, includesFor))
   assert.deepEqual(reads, [])
 })
+
+test('standalone anchor edits cannot duplicate an inline span id', () => {
+  const index = new WorkspaceIndex()
+  const usage = '</#Cafe\u0301>'
+  index.update(root, 'See [this]{#Z}.\n\n# Café\n\n[go](#Café)', 1)
+  index.update(child, usage, 1)
+  assert.equal(renameRequest(index, child, usage, { line: 0, character: 3 }, 'Z'), null)
+})
+
+test('inherited references to inline fragments retain their href during replay', () => {
+  const source = '# Café\n\nSee [here]{#here}.\n\n[go </#Cafe\u0301>]: #here\n\n{{ child.crv }}'
+  const { index, includesFor } = includedText('[go </#Cafe\u0301>][]', source)
+  assert.equal(renameRequest(index, root, source, { line: 0, character: 2 }, 'Z', includesFor(root), includesFor), null)
+})
+
+test('visible and partially exposed usages in the same file return the same references', () => {
+  const text = 'See </#X>.\n\n[^n]: foo\n    See </#X>.'
+  const { index, includesFor } = includedText(text, '# X\n\n{{ child.crv @lines:4-4 }}')
+  const refs = (line: number, character: number) => referencesRequest(index, child, text, { line, character },
+    { includeDeclaration: false }, undefined, { includesFor })
+  assert.equal(refs(3, 11)?.length, 2)
+  assert.deepEqual(refs(0, 7), refs(3, 11))
+})

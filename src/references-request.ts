@@ -94,15 +94,18 @@ export function referencesRequest(
   if (!crossrefToken) return localReferences(index, uri, token, context, labels)
   // A usage inside a heading groups other files by its own id, not by the heading the index found around it.
   const inner = token.declaration && local.usage !== undefined
-  // Grouped by spelling, but in this document only usages the render writes.
+  // The standalone render can hide a usage that a line selection renders in a parent.
+  const exposed = new Set(local.unrendered.size && incoming ? index.tokens(uri, true)
+    .filter(item => item.locallyHidden && (merged.target(item) || merged.alternatives(item)?.size))
+    .map(item => item.range) : [])
   const workspace = (inner
     ? index.references('heading', local.usage!, context.includeDeclaration, uri,
       usageToken(index, uri, built(), position) ?? { kind: 'heading', declaration: false, crossref: local.crossref }, merged)
     : index.references(token.kind, token.key, context.includeDeclaration, uri, token, merged))
-    .filter((found) => found.uri !== uri || !local.unrendered.has(`${found.range.start.line}:${found.range.start.character}`))
+    .filter((found) => found.uri !== uri || exposed.has(found.range) || !local.unrendered.has(`${found.range.start.line}:${found.range.start.character}`))
   const declaration = token.declaration && !inner
   if (local.locations === null || (!declaration && local.locations.length === 0)) return workspace
-  return [...local.locations, ...workspace.filter((location) => location.uri !== uri)]
+  return [...local.locations, ...workspace.filter((location) => location.uri !== uri || exposed.has(location.range))]
 }
 
 
