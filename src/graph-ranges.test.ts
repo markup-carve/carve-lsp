@@ -371,3 +371,22 @@ test('many include examples on one continuation line leave the next directive in
   const index = graphIndex('Text\n' + '{{ a.crv }} *text* '.repeat(800) + '\n{{ a.crv }}')
   assert.deepEqual(backlinks(index, to).map(edge => edge.range), [span(2, 0, 11)])
 })
+
+test('a selected continuation in an open alias reaches only its editor-relative target (#796)', () => {
+  const index = graphIndex('{{ ch.crv }}')
+  const alias = 'file:///alias/ch.crv'
+  const target = 'file:///alias/a.crv'
+  const source = 'Text\n{{ a.crv }}'
+  index.update(alias, source, 1)
+  index.update(target, '= Alias', 1)
+  const options = {
+    openUris: [alias, from],
+    canonical: (uri: string) => uri === alias ? 'file:///ws/ch.crv' : uri,
+    includesFor: (uri: string) => uri === from ? {
+      sourcePath: '/ws/source.crv', includeRoot: '/ws',
+      resolver: () => ({ ok: true as const, id: '/ws/ch.crv', watch: '/ws/ch.crv', source, bytes: source.length }),
+    } : undefined,
+  }
+  assert.deepEqual(backlinks(index, to, options), [])
+  assert.deepEqual(backlinks(index, target, options).map(edge => [edge.from, edge.range]), [[alias, span(1, 0, 11)]])
+})

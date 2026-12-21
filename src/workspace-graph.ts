@@ -319,7 +319,7 @@ function nestedContinuation(tree: CrossrefModel, node: AstNode, ancestors: reado
   const item = continuation(node, ancestors, file.lines)
   if (!item) return
   const range = merged.indexedRange(file.uri, item.range, stale)
-  const base = fileDirectory(file.uri)
+  const base = fileDirectory(merged.linkBase(file.uri))
   if (range && base) return fileEdge(file.uri, 'include', { path: item.path, range }, base)
 }
 
