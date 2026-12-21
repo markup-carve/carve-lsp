@@ -338,3 +338,10 @@ test('caption prose and invalid quote prefixes cannot create include edges (#796
   }
   assert.deepEqual(backlinks(graphIndex('> > Text\n> > {{ a.crv }}'), to).map(edge => edge.range), [span(1, 4, 15)])
 })
+
+test('continuation directives keep container prefixes and trailing whitespace outside their ranges (#796)', () => {
+  for (const prefix of ['', '- ', '1. ', '> ', '> - ']) {
+    const index = graphIndex('Text\n' + prefix + '{{ a.crv }}  \t\n\n{{ a.crv }}')
+    assert.deepEqual(backlinks(index, to).map(edge => edge.range), [span(1, prefix.length, prefix.length + 11)], prefix)
+  }
+})

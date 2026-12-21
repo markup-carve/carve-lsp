@@ -51,11 +51,16 @@ export function directiveInBlock(block: string): RegExpExecArray | null {
 
 function continuation(line: string): { start: number, end: number, path: string } | undefined {
   if (!line.includes('{{')) return
-  let node = parse(line).children[0]
-  while (node?.type === 'block_quote') node = node.children[0]
-  if (node?.type !== 'include' || !node.pos) return
-  return { start: astColumnToCharacter(line, node.pos.startColumn),
-    end: astColumnToCharacter(line, node.pos.endColumn), path: node.path }
+  let result: { start: number, end: number, path: string } | undefined
+  walkNodes(parse(line), node => {
+    if (node.type !== 'include' || typeof node.path !== 'string' || !node.pos?.startColumn) return
+    const column = astColumnToCharacter(line, node.pos.startColumn)
+    const directive = directiveInBlock(line.slice(column))
+    if (!directive) return
+    const end = column + directive[0].length
+    result = { start: end - directive[1]!.length, end, path: node.path }
+  })
+  return result
 }
 
 function collectDependencies(source: string, result: Inventory): void {
