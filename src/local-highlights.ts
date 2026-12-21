@@ -1,0 +1,40 @@
+import type { MergedAnchors } from './merged-anchors.js'
+import { DocumentHighlightKind, type DocumentHighlight, type Position } from 'vscode-languageserver-types'
+import { AnchorIdentity } from './anchor-identity.js'
+import { scanDocument, type WorkspaceIndex } from './workspace-index.js'
+import { colonFenceHighlights } from './colon-fences.js'
+
+export function documentHighlights(uri: string, source: string, position: Position, index?: WorkspaceIndex, merged?: MergedAnchors): DocumentHighlight[] {
+  const fences = colonFenceHighlights(source, position)
+  if (fences.length) return fences
+  const tokens = index?.source(uri) === source ? index.tokens(uri) : scanDocument(uri, source)
+  const cursor = tokens.find((token) =>
+    token.range.start.line === position.line &&
+    position.character >= token.range.start.character &&
+    position.character <= token.range.end.character)
+  if (!cursor) return []
+  const target = merged?.implicitUsage(cursor) ?? cursor
+  const anchors = target.kind === 'heading' || target.kind === 'caption' || !!merged?.implicitUsage(target)
+  const local = anchors && new AnchorIdentity(tokens, target.key)
+  const external = local && index && !target.declaration && !merged?.target(target) &&
+    typeof local.resolve(target) === 'string' && tokens.some(token => !token.declaration && local.related(token) &&
+      (token.key !== target.key || !!token.crossref !== !!target.crossref))
+  const inventory = external ? [...tokens, ...index.tokens().filter(token => token.uri !== uri &&
+    token.declaration && (!merged || merged.active(token)))] : tokens
+  const group = anchors && new AnchorIdentity(inventory, target.key, merged)
+  // Without a declaration, crossrefs share the NFC spelling and fragments keep their exact spelling.
+  if (group && (!merged || merged.target(target) === undefined) && !inventory.some(token => token.declaration && group.related(token))) {
+    const mixed = tokens.some(token => group.related(token) && token.key !== target.key)
+    return tokens.filter(token => token.kind === target.kind && (mixed
+      ? !!token.crossref === !!target.crossref && (target.crossref ? group.related(token) : token.key === target.key)
+      : token.key === target.key))
+      .map(token => ({ range: token.range, kind: DocumentHighlightKind.Read }))
+  }
+  const matches = group
+    ? group.matches(tokens, uri, target.key, target).filter(token => token.uri === uri)
+    : tokens.filter(token => token.kind === target.kind && token.key === target.key && !merged?.implicitUsage(token))
+  return matches.map((token) => ({
+    range: token.range,
+    kind: token.declaration ? DocumentHighlightKind.Write : DocumentHighlightKind.Read,
+  }))
+}

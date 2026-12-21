@@ -1,3 +1,4 @@
+import { scanDocument } from './workspace-index.js'
 import { documentHighlights } from './document-highlights.js'
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -725,4 +726,32 @@ test('merged highlights ignore unrelated exact-spelling declarations', () => {
   const { index, includesFor } = includedText('# Café', text)
   index.update('file:///book/other.crv', '{id="Cafe\u0301"}\n# Other', 1)
   assert.equal(documentHighlights(root, text, { line: 2, character: 3 }, index, { includesFor }).length, 2)
+})
+
+test('incoming heading highlights select the same group from either occurrence', () => {
+  const text = '[go][X] and </#X> and ![img][X]'
+  const { index, includesFor } = includedText(text, '# X\n\n{{ child.crv }}')
+  const highlights = (character: number) => documentHighlights(child, text, { line: 0, character }, index, { includesFor })
+  assert.equal(highlights(5).length, 2)
+  assert.deepEqual(highlights(5), highlights(text.indexOf('#X') + 1))
+  assert.equal(highlights(text.lastIndexOf('X')).length, 1)
+})
+
+test('local highlights do not canonicalize or scan unrelated snapshots', () => {
+  let scans = 0
+  let identities = 0
+  const index = new WorkspaceIndex((file, source) => { scans++; return scanDocument(file, source) })
+  const text = '# Intro\n\nSee </#Intro>.'
+  index.update(child, text, 1)
+  for (let i = 0; i < 200; i++) index.update('file:///book/' + i + '.crv', '# Other', 1)
+  const found = documentHighlights(child, text, { line: 0, character: 2 }, index, { canonical: file => { identities++; return file } })
+  assert.equal(found.length, 2)
+  assert.equal(scans, 1)
+  assert.equal(identities, 0)
+})
+
+test('standalone implicit links contribute graph edges without any include', () => {
+  const index = new WorkspaceIndex()
+  index.update(child, '# X\n\n[go][X]', 1)
+  assert.deepEqual(workspaceGraph(index).edges, [{ kind: 'reference', from: child, to: child, key: 'X' }])
 })
