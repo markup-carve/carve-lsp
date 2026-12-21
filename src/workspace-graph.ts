@@ -90,7 +90,7 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
   for (const edge of nested) {
     const from = indexedUri(edge.from)
     const to = edge.to && indexedUri(edge.to)
-    if (known.has(from) && to && known.has(to)) edges.push({ ...edge, from, to })
+    if (known.has(from)) edges.push({ ...edge, from, to: to && known.has(to) ? to : null })
   }
   return {
     documents: [...known].sort(),
@@ -248,10 +248,10 @@ function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: Gr
     if (!model) return
     const tree = model.crossref
     if (tree?.merged) walkNodes(tree.targets, node => {
-      if (node.type !== 'include' || !node.pos || !('file' in node.pos) || typeof node.file !== 'string' || typeof node.path !== 'string') return
+      if (node.type !== 'include' || !node.pos || !('file' in node.pos) || typeof node.path !== 'string') return
       const from = tree.fileOf(node.pos as SourcePosition)?.uri
-      const to = tree.includedUri(node.file)
-      if (from && to) nested.push({ kind: 'include', from, to, key: node.path })
+      const to = typeof node.file === 'string' ? tree.includedUri(node.file) ?? null : null
+      if (from) nested.push({ kind: 'include', from, to, key: node.path })
     })
     const skip = headingLabels(model)
     for (const token of index.tokens(active?.chosen.get(file)?.uri ?? uri)) {

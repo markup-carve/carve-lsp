@@ -13,7 +13,7 @@ export function documentHighlights(uri: string, source: string, position: Positi
     position.character <= token.range.end.character)
   if (!target) return []
   const anchors = target.kind === 'heading' || target.kind === 'caption'
-  const inventory = anchors && index && tokens.some(token => !token.declaration && token.key.normalize() === target.key.normalize() && !!token.crossref !== !!target.crossref)
+  const inventory = anchors && index && tokens.some(token => !token.declaration && token.key.normalize() === target.key.normalize() && (token.key !== target.key || !!token.crossref !== !!target.crossref))
     ? [...tokens, ...index.tokens().filter(token => token.uri !== uri && token.declaration)] : tokens
   const group = anchors && new AnchorIdentity(inventory, target.key)
   // Without a declaration, crossrefs share the NFC spelling and fragments keep their exact spelling.

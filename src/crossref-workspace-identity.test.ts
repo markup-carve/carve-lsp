@@ -170,3 +170,12 @@ test('composed highlights consult an external decomposed heading independently o
     assert.equal(documentHighlights(B, source, { line: 0, character: 3 }, index).length, 1)
   }
 })
+
+test('external exact-spelling winners split crossref highlights', () => {
+  const source = '</#Café> </#Cafe\u0301>'
+  const file = 'file:///ws/third.crv'
+  const index = indexOf({ [A]: '{id="Café"}\n# First', [B]: '{id="Cafe\u0301"}\n# Second', [file]: source })
+  for (const character of [3, source.lastIndexOf('Caf')]) {
+    assert.equal(documentHighlights(file, source, { line: 0, character }, index).length, 1)
+  }
+})

@@ -661,3 +661,43 @@ test('links inside a citation extension resolve through their parent', () => {
     assert.equal(definitionRequest(index, child, text, { line: 0, character }, undefined, undefined, undefined, includesFor)?.uri, root)
   }
 })
+
+test('a nested dependency exposed by selection remains visible on a resolver miss', () => {
+  const { index } = workspace('{{ child.crv @lines:2-2 }}')
+  const text = '~~~\n{{ missing.crv }}\n~~~'
+  index.update(child, text, 2)
+  const id = '/book/child.crv'
+  const includesFor = (): IncludeOptions => ({ sourcePath: '/book/root.crv', includeRoot: '/book',
+    resolver: name => name === 'child.crv' ? { ok: true, id, watch: id, source: text, bytes: text.length }
+      : { ok: false, id: name, denial: 'not-found' } })
+  assert.deepEqual(workspaceGraph(index, { includesFor }).unresolved, [
+    { kind: 'include', from: child, to: null, key: 'missing.crv' },
+  ])
+})
+
+test('citation preparation ignores an unsafe occurrence in a stale alias', () => {
+  const index = new WorkspaceIndex()
+  const alias = 'file:///link/child.crv'
+  const text = ':cite[foo]'
+  index.update(root, text, 1)
+  index.update(child, 'Edited', 1)
+  index.update(alias, ':cite[foo :index[bar]; other]', 'disk:2')
+  const canonical = (file: string) => file === alias ? child : file
+  const options = { canonical, openUris: [root, child] }
+  const pos = { line: 0, character: 6 }
+  assert.ok(renameRequest(index, root, text, pos, 'smith', undefined, undefined, canonical, options.openUris))
+  assert.equal(prepareRenameRequest(index, root, text, pos, undefined, options)?.placeholder, 'foo')
+})
+
+test('a references request reads the focused parent once', () => {
+  const text = '[go][X]'
+  const { index, includesFor } = includedText(text, '# X\n\n{{ child.crv }}')
+  let reads = 0
+  const incoming = { includesFor: (file: string): IncludeOptions => {
+    const config = includesFor(file)
+    return { ...config, resolver: (name, context) => { reads++; return config.resolver!(name, context) } }
+  } }
+  const refs = referencesRequest(index, child, text, { line: 0, character: 5 }, { includeDeclaration: true }, undefined, incoming)
+  assert.equal(refs?.length, 2)
+  assert.equal(reads, 1)
+})

@@ -169,7 +169,12 @@ export class MergedAnchors {
     this.build(visit)
   }
 
-  private build(visit?: MergeVisitor): void {
+  /** Expand a focused lookup without reopening a root already evaluated in this request. */
+  expand(): void {
+    if (this.focus) this.build(undefined, true)
+  }
+
+  private build(visit?: MergeVisitor, expand = false): void {
     this.#built = true
     this.#active ??= new ActiveFiles(this.index, uri => this.file(uri), this.openUris, this.buffer)
     const { chosen, aliases } = this.#active
@@ -180,9 +185,10 @@ export class MergedAnchors {
       if (!configs.has(uri)) configs.set(uri, this.includesFor(uri))
       return configs.get(uri)
     }
-    const candidates = this.focus && incomingFiles(this.index, this.#active, this.focus, uri => this.file(uri), options, this.sharedChildren)
+    const candidates = !expand && this.focus && incomingFiles(this.index, this.#active, this.focus, uri => this.file(uri), options, this.sharedChildren)
     if (candidates && !candidates.size) return
     for (const [file, { uri, source, disk }] of chosen) {
+      if (expand && this.#reads.has(file)) continue
       if (!source.includes('{{') || (candidates && !candidates.has(file))) continue
       const includes = directives(this.index, source).filter(item => !item.dependencyOnly)
       if (!includes.length) continue

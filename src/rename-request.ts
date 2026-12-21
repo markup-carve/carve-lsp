@@ -1,3 +1,4 @@
+import { ActiveFiles } from './active-files.js'
 import { headingLabels, incomingCandidate } from './heading-labels.js'
 import { MergedAnchors } from './merged-anchors.js'
 import { type Position, type Range, type WorkspaceEdit } from 'vscode-languageserver-types'
@@ -152,7 +153,11 @@ export function prepareRenameRequest(
   if (token?.locallyHidden && !incomingOwner) return null
   if (token?.standaloneLabel && (!context?.merged?.crossref?.merged || context.headingLabel(token))) return null
   if (local && (!token || token.kind === 'linkref' || token.kind === 'footnote')) return local
-  if (!token || token.unsafeRename || (token.kind === 'citation' && !index.canRename(uri, position))) return null
+  if (!token || token.unsafeRename) return null
+  if (token.kind === 'citation') {
+    const active = new ActiveFiles(index, incoming?.canonical ?? (file => file), incoming?.openUris)
+    if (!active.active(token) || !index.canRename(uri, position, item => active.active(item))) return null
+  }
   return { range: token.range, placeholder: token.key }
 }
 

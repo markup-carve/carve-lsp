@@ -38,7 +38,8 @@ export function referencesRequest(
     if (inVerbatim(built(), built().offsetAt(position))) return []
     const nested = citationKeyAt(built(), position)
     if (nested === undefined || cursor?.kind === 'citation' || cursor?.kind === 'linkref' && !rangeSource(source, cursor.range).includes(':cite[')) {
-      return index.references('heading', merged.target(implicit)?.key ?? implicit.key, context.includeDeclaration, uri, implicit, merged)
+      labels.expand()
+      return index.references('heading', labels.target(implicit)?.key ?? implicit.key, context.includeDeclaration, uri, implicit, labels)
     }
   }
   const indexed = cursor?.kind === 'citation' && !cursor.declaration && cursor.citeStart === undefined &&
