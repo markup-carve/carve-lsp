@@ -67,7 +67,7 @@ export interface IndexedToken {
 }
 
 /** Where a references query starts: a declaration or a usage, and whether that usage is a crossref. */
-export type ReferenceOrigin = Pick<IndexedToken, 'kind' | 'declaration' | 'xref' | 'crossref' | 'numberable' | 'fragment'>
+export type ReferenceOrigin = IndexedToken | (Pick<IndexedToken, 'kind' | 'declaration' | 'xref' | 'crossref' | 'numberable' | 'fragment'> & { range?: never })
 
 /**
  * Whether a `</#id>` reaches a declaration: a heading or a numbered host, never a bare block id (carve-js
@@ -354,7 +354,8 @@ function scanTokens(uri: string, source: string, model = referenceModel(source),
     if (site.kind === 'heading' && !site.declaration) {
       token.usageStart = site.range.start
       if (site.implicit) { token.opaque = true; token.labelStart = site.labelStart }
-      if (site.node && model.crossref && !model.crossref.anchored(site.node)) token.locallyHidden = true
+      if (site.node && model.crossref && (!model.crossref.anchored(site.node) ||
+        site.node.type === 'link' && !site.implicit && model.crossref.hasInlineId(site.key))) token.locallyHidden = true
     }
     if (site.declaration && anchorKind(site.kind) && site.node?.pos) token.hostLine = ownStartLine(site.node.pos, model.lines)
     if (!position && site.kind === 'caption' && site.node?.pos && model.crossref) {

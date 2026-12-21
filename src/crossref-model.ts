@@ -131,6 +131,20 @@ export class CrossrefModel {
     return first && first.kind !== 'heading' ? { ...first, pos: this.authoredAt(first.pos) } : first ?? null
   }
 
+  private inlineIds?: Set<string>
+
+  /** Inline owners have no editable declaration in the workspace index. */
+  hasInlineId(id: string): boolean {
+    if (!this.inlineIds) {
+      this.inlineIds = new Set()
+      walkNodes(this.targets, (node, ancestors) => {
+        const key = (node.attrs as { id?: string } | undefined)?.id
+        if (key && ancestors.some(parent => INLINE_HOSTS.has(parent.type!)) && this.rendered(node)) this.inlineIds!.add(key)
+      })
+    }
+    return this.inlineIds.has(id)
+  }
+
   private normalized: Map<string, XrefWinner> | undefined
 
   /** The anchor id a `</#id>` links (carve-js `resolveXrefs`); null when none. */

@@ -144,7 +144,8 @@ export function prepareRenameRequest(
       if (!candidate.declaration && candidate.kind === 'heading') {
         const owner = merged.target(candidate)
         if (owner === undefined && !candidate.locallyHidden) {
-          const fallback = new AnchorIdentity(index.tokens(), candidate.key, merged).resolve(candidate)
+          const fallback = new AnchorIdentity(index.tokens(uri), candidate.key, merged).local(candidate)
+            ?? new AnchorIdentity(index.tokens(), candidate.key, merged).resolve(candidate)
           if (typeof fallback !== 'string' && (fallback.unsafeRename || merged.unsafe(fallback))) return null
           if (typeof fallback !== 'string' && fallback.uri !== uri) {
             const parents = new MergedAnchors(index, incoming.includesFor, incoming.canonical, false, incoming.openUris,

@@ -25,8 +25,9 @@ export function referencesRequest(
   let model: ReferenceModel | undefined
   const built = (): ReferenceModel => model ??= referenceModel(source, includes)
   const cursor = index.tokenAt(uri, position)
-  const focus = index.mayInclude && (cursor?.kind === 'heading' || cursor?.kind === 'caption')
-    ? anchorFiles(index, cursor, cursor.key) : undefined
+  const anchor = index.mayInclude && (cursor?.kind === 'heading' || cursor?.kind === 'caption') ? cursor : undefined
+  const focused = anchor?.declaration ? usageToken(index, uri, built(), position) ?? anchor : anchor
+  const focus = focused && anchorFiles(index, focused, focused.key)
   const merged = new MergedAnchors(index, incoming?.includesFor ?? sameResolver(includes), incoming?.canonical,
     false, undefined, incoming?.buffer, focus, !!focus)
   const candidate = incoming && incomingCandidate(index, uri, position, cursor)

@@ -77,6 +77,7 @@ export class MergedAnchors {
   }
 
   implicitReaches(usage: IndexedToken, target: IndexedToken): boolean {
+    if (!this.#built && !this.editing) this.build()
     return !this.editing && this.#implicit.has(usage) && this.reaches(usage, target)
   }
 

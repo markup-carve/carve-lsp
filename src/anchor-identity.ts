@@ -66,15 +66,21 @@ export class AnchorIdentity {
     return this.#all.fallback(uri, this.#exact.get(key))
   }
 
+  local(usage: Anchor): IndexedToken | undefined {
+    const exact = this.#exact.get(usage.key)
+    const winner = usage.crossref ? this.#local.get(usage.uri) : exact?.fragments.get(usage.uri)
+    return winner ?? exact?.headings.get(usage.uri)
+  }
+
   resolve(usage: Anchor): IndexedToken | string {
     const exact = this.#exact.get(usage.key)
     if (usage.opaque) return exact?.headings.get(usage.uri) ?? usage.key
+    const local = this.local(usage)
+    if (local) return local
     if (usage.crossref) {
-      return this.#local.get(usage.uri) ?? exact?.headings.get(usage.uri)
-        ?? this.#all.fallback(usage.uri, exact) ?? this.#xref.get(usage.uri) ?? '\0' + this.#form
+      return this.#all.fallback(usage.uri, exact) ?? this.#xref.get(usage.uri) ?? '\0' + this.#form
     }
-    return exact?.fragments.get(usage.uri) ?? exact?.headings.get(usage.uri)
-      ?? exact?.fragment ?? exact?.heading ?? usage.key
+    return exact?.fragment ?? exact?.heading ?? usage.key
   }
 
   private identity(token: IndexedToken): IndexedToken | string | null {
@@ -84,9 +90,9 @@ export class AnchorIdentity {
   }
 
   matches(tokens: IndexedToken[], uri: string, key: string, origin: ReferenceOrigin): IndexedToken[] {
-    const target = 'range' in origin ? this.identity(origin as IndexedToken) : this.resolve({ uri, key, crossref: origin.crossref })
+    const target = origin.range ? this.identity(origin) : this.resolve({ uri, key, crossref: origin.crossref })
     if (target === null) {
-      const possible = 'range' in origin ? this.merged?.alternatives(origin as IndexedToken) : undefined
+      const possible = origin.range ? this.merged?.alternatives(origin) : undefined
       if (!possible?.size) return []
       const found = new Set<IndexedToken>()
       for (const host of possible) {
