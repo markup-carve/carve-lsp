@@ -6,7 +6,7 @@ import { anchorHeadingId, crossrefScopeNodes, inCrossrefScope, inExpandedBody, m
 import { ResolverRecord, SnippetGate, withResolver } from './snippet-gate.js'
 import { resolveIncludes, type IncludeOptions, type IncludeResolution } from './includes.js'
 import { portableIncludePaths } from './include-paths.js'
-import { astColumnToCharacter, sourceLines } from './position.js'
+import { astColumnToCharacter, ByteOffsetIndex, sourceLines } from './position.js'
 import { ownStartLine } from './tree.js'
 
 type Heading = import('./engine.js').Heading
@@ -383,6 +383,24 @@ export class CrossrefModel {
     return { uri: file.uri, range: { start: { line, character: 0 }, end: { line, character: end } } }
   }
 
+  private readonly fragmentOffsets = new WeakMap<string[], { bytes: ByteOffsetIndex, starts: number[] }>()
+
+  // A fragment parser strips a selection-leading BOM from columns. The
+  // original byte offset still counts it, unlike an ordinary mid-file BOM.
+  private fragmentBom(lines: string[], pos: SourcePosition): boolean {
+    const line = pos.startLine - 1
+    if (!lines[line]?.startsWith('\uFEFF')) return false
+    let offsets = this.fragmentOffsets.get(lines)
+    if (!offsets) {
+      const starts = [0]
+      for (const text of lines) starts.push(starts[starts.length - 1]! + text.length + 1)
+      offsets = { bytes: new ByteOffsetIndex(lines.join('\n')), starts }
+      this.fragmentOffsets.set(lines, offsets)
+    }
+    const column = astColumnToCharacter(lines[line]!, pos.startColumn)
+    return pos.startOffset > offsets.bytes.byteAt(offsets.starts[line]! + column)
+  }
+
   /** The exact span of a node an included file contributed, in that file. */
   span(pos: SourcePosition): Location | null {
     const file = this.fileOf(pos)
@@ -390,13 +408,13 @@ export class CrossrefModel {
     const lines = file.lines
     const start = pos.startLine - 1
     const end = pos.endLine - 1
-    return {
-      uri: file.uri,
-      range: {
-        start: { line: start, character: astColumnToCharacter(lines[start] ?? '', pos.startColumn ?? 1) },
-        end: { line: end, character: astColumnToCharacter(lines[end] ?? '', pos.endColumn ?? 1) },
-      },
+    const bom = this.fragmentBom(lines, pos)
+    const position = (line: number, column: number) => {
+      const skip = bom && line === start ? 1 : 0
+      const character = skip + astColumnToCharacter((lines[line] ?? '').slice(skip), column)
+      return { line, character }
     }
+    return { uri: file.uri, range: { start: position(start, pos.startColumn), end: position(end, pos.endColumn) } }
   }
 }
 

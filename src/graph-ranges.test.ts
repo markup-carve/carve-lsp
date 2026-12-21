@@ -243,3 +243,29 @@ test('Unicode separators stay inside comments and quoted include paths (#796)', 
     assert.deepEqual(workspaceGraph(graphIndex(source)).edges.map(edge => edge.range), [span(2, 0, directive.length)])
   }
 })
+
+test('legacy examples inside literals and editorial comments yield to a real citation (#796)', () => {
+  for (const prefix of ['!`[@doe]` then ', '{# [@doe] #} then ']) {
+    const source = prefix + ':cite[doe]'
+    const start = source.lastIndexOf('doe')
+    assert.deepEqual(backlinks(graphIndex(source), to).map(edge => edge.range), [span(0, start, start + 3)])
+  }
+})
+
+test('a BOM on the selected first line counts once in the original child (#796)', () => {
+  const other = 'file:///ws/other.crv'
+  for (const prefix of ['', '😀 ']) {
+    for (const selection of ['', ' @lines:2-2']) {
+      const index = graphIndex('{{ other.crv' + selection + ' }}')
+      const source = '😀\r\n\uFEFF' + prefix + '[x](a.crv)'
+      index.update(other, source, 1)
+      const edges = backlinks(index, to, {
+        includesFor: () => ({
+          sourcePath: '/ws/source.crv', includeRoot: '/ws',
+          resolver: () => ({ ok: true, id: '/ws/other.crv', watch: '/ws/other.crv', source, bytes: Buffer.byteLength(source) }),
+        }),
+      })
+      assert.deepEqual(edges.map(edge => edge.range), [span(1, 1 + prefix.length, 11 + prefix.length)])
+    }
+  }
+})

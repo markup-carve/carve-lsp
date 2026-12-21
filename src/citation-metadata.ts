@@ -19,6 +19,11 @@ export function citationMetadata(model: ReferenceModel): Array<{ start: number; 
     }
   }
   walkNodes(model.doc, (node) => {
+    if ((node.type === 'literal_inline' || node.type === 'critic_comment') &&
+      node.pos?.startOffset !== undefined && node.pos.endOffset !== undefined) {
+      spans.push({ start: astOffsetToIndex(model.text, node.pos.startOffset), end: astOffsetToIndex(model.text, node.pos.endOffset) })
+      return false
+    }
     if ((node.type !== 'link' && node.type !== 'image' && node.type !== 'autolink')
       || node.pos?.startOffset === undefined || node.pos.endOffset === undefined) return
     const start = astOffsetToIndex(model.text, node.pos.startOffset)
