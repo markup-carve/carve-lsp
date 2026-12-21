@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { definitionRequest } from './definition-request.js'
 import type { IncludeOptions } from './includes.js'
 import { renameRequest } from './rename-request.js'
 import { workspaceGraph } from './workspace-graph.js'
@@ -28,6 +29,24 @@ test('an invalid include keeps a rename inside its own file (#798)', () => {
     const fromUsage = renameRequest(index, b, usage, { line: 2, character: 3 }, 'Y', includesFor(b), includesFor)
     assert.equal(fromUsage?.changes?.[a], undefined, directive)
   }
+})
+
+test('an invalid include adds no reads to a definition request elsewhere (#798)', () => {
+  const index = new WorkspaceIndex()
+  const usage = '</#X>'
+  index.update(a, '# X', 1)
+  index.update(b, usage, 1)
+  index.update('file:///ws/c.crv', '# C', 1)
+  for (const [i, option] of ['@lines:10-1', '#part @lines:10-1', '@nope:1'].entries()) {
+    index.update(`file:///ws/parent${i}.crv`, `{{ missing.crv ${option} }}\n\n{{ c.crv }}`, 1)
+  }
+  const reads: string[] = []
+  const counted = (uri: string): IncludeOptions => ({
+    ...includesFor(uri), resolver: name => { reads.push(name); return { ok: false, id: name, denial: 'not-found' } },
+  })
+  const found = definitionRequest(index, b, usage, { line: 0, character: 3 }, counted(b), undefined, undefined, counted)
+  assert.equal(found?.uri, a)
+  assert.deepEqual(reads, [])
 })
 
 test('braces without an include never ask for include options (#798)', () => {

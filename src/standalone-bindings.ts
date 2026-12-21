@@ -26,5 +26,5 @@ export function standaloneBindings(index: WorkspaceIndex, uri: string, source: s
 }
 
 export function readerPaths(index: WorkspaceIndex, source: string): string[] {
-  return directives(index, source).filter(item => !item.code && !item.dependencyOnly).map(item => item.path)
+  return directives(index, source).filter(item => !item.code && !item.dependencyOnly && !item.invalid).map(item => item.path)
 }

@@ -16,7 +16,7 @@ interface Inventory { assets: Dependency[], links: Dependency[], includes: Direc
 
 const inventories = new WeakMap<WorkspaceIndex, { generation: number, sources: Map<string, Inventory> }>()
 
-/** Every authored directive. An invalid one still makes its document a merge root, but is no graph edge. */
+/** Every authored directive. An invalid one makes its document a merge root but reads no file, so no edge follows it. */
 export function directives(index: WorkspaceIndex, source: string): Directive[] {
   return source.includes('{{') ? inventory(index, source).includes : []
 }
@@ -137,7 +137,7 @@ export function incomingFiles(index: WorkspaceIndex, active: ActiveFiles, focus:
   const parents = new Map<string, Set<string>>()
   for (const [file, doc] of active.chosen) {
     if (!doc.source.includes('{{')) continue
-    if (directives(index, doc.source).some(d => d.partial && !d.code)) uncertain.add(file)
+    if (directives(index, doc.source).some(d => d.partial && !d.code && !d.invalid)) uncertain.add(file)
     const bases = new Set([file, doc.uri, ...active.aliases.get(file) ?? []])
     for (const base of bases) {
       for (const edge of scanFileDependencies(index, base, doc.source, typeof focus === 'string')) {
@@ -229,7 +229,8 @@ export function scanFileDependencies(index: WorkspaceIndex, uri: string, source:
   }
   for (const dependency of selected) add('include', dependency)
   for (const directive of files.includes) {
-    if (includesOnly ? !directive.code && !directive.dependencyOnly : !directive.invalid) add('include', directive)
+    if (directive.invalid || (includesOnly && (directive.code || directive.dependencyOnly))) continue
+    add('include', directive)
   }
   return edges
 }
