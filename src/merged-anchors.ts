@@ -1,4 +1,4 @@
-import { directives, incomingFiles, scanFileDependencies } from './incoming-files.js'
+import { directives, fileDirectory, fileEdge, incomingFiles } from './incoming-files.js'
 import { portableIncludePaths } from './include-paths.js'
 import { ActiveFiles } from './active-files.js'
 import { hostShape } from './host-shape.js'
@@ -223,8 +223,11 @@ export class MergedAnchors {
   private editsListing(uri: string, source: string, config: IncludeOptions): boolean {
     if (!this.editing) return false
     const base = config.sourcePath && (config.paths ?? portableIncludePaths).toUri(config.sourcePath)
-    return scanFileDependencies(this.index, uri, source, false, base).some(edge =>
-      edge.kind === 'include' && edge.to && this.#active!.chosen.has(this.file(edge.to)))
+    const directory = fileDirectory(base?.startsWith('file:') ? base : uri)
+    return !!directory && directives(this.index, source).some(item => {
+      const target = fileEdge(uri, 'include', item, directory)?.to
+      return !!target && this.#active!.chosen.has(this.file(target))
+    })
   }
 
   private finish(): void {
