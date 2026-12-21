@@ -58,6 +58,7 @@ export interface IndexedToken {
   hostLine?: number
   hostShape?: string
   labelStart?: Position
+  bracketStart?: Position
   standaloneLabel?: boolean
   nestedSpan?: Range
   usageEnd?: Position
@@ -423,6 +424,7 @@ export function citationTokens(uri: string, model: ReturnType<typeof referenceMo
         const character = group.index + 1 + cite.index! + cite[0].indexOf('@') + 1
         if (skip(character)) continue
         push(tokens, uri, 'citation', cite[1]!, line, character, false)
+        tokens.at(-1)!.bracketStart = { line, character: group.index + 1 }
         if (implicitLabels.has(groupStart + 1)) tokens.at(-1)!.standaloneLabel = true
       }
     }

@@ -67,7 +67,9 @@ export function definitionLookup(
     // A usage the render drops (an unreferenced footnote, a shadowed snippet body) reaches nothing anywhere.
     // A citation in its text is no part of the link: the workspace index answers it.
     if (citationInUsage(model, crossref, position)) return { location: null, final: false }
-    if (model.crossref && crossref.node && !model.crossref.anchored(crossref.node)) return { location: null, final: true }
+    if (model.crossref && crossref.node && !model.crossref.anchored(crossref.node)) {
+      return { location: null, final: true, hiddenStart: model.crossref.merged ? undefined : crossref.range.start }
+    }
     const location = crossrefDefinition(uri, source, model, crossref)
     // The column right after the link is the text that follows it.
     const end = crossref.range.end
@@ -90,6 +92,7 @@ export function definitionLookup(
 export interface DefinitionLookup {
   location: Location | null
   final: boolean
+  hiddenStart?: Position
   inCitation?: boolean
   citation?: boolean
   verbatim?: boolean
@@ -119,7 +122,7 @@ export function modelDefinitions(uri: string, source: string, model: ReferenceMo
       const xref = site.node?.type === 'xref'
       // A usage the render drops (an unreferenced footnote, a shadowed snippet body) reaches nothing anywhere.
       if (model.crossref && site.node && !model.crossref.anchored(site.node)) {
-        return { position, lookup: { location: null, final: true } }
+        return { position, lookup: { location: null, final: true, hiddenStart: model.crossref.merged ? undefined : site.range.start } }
       }
       const cacheKey = `${site.implicit === true}:${xref}\u0000${site.key}`
       let location = located.get(cacheKey)

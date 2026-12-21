@@ -64,7 +64,7 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
     if (merged) usages.push(...merged.navigationSites(document.uri))
     // A crossref or fragment link resolves in its own document first, as go to definition does.
     const hasBraces = document.source.includes('{{')
-    const lookups = usages.some((token) => token.kind === 'heading' || (token.kind === 'linkref' && hasBraces))
+    const lookups = usages.some((token) => token.kind === 'heading' || (token.kind === 'linkref' && token.usageStart && hasBraces))
       ? resolved.get(file) ?? usageLookups(cache, document, hasBraces ? includesFor(document.uri) : undefined)
       : new Map<string, DefinitionLookup>()
     for (const token of usages) {

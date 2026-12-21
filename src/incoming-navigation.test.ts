@@ -500,3 +500,39 @@ test('cold and warm preparation reject an unrendered anchor', () => {
   index.tokens(child)
   assert.equal(prepare(), null)
 })
+
+test('collapsed heading text preserves nested image and footnote references', () => {
+  for (const [label, definition, character] of [['go ![pic][img]', '[img]: pic.png', 6], ['go [^n]', '[^n]: Body', 5]] as const) {
+    const text = '[' + label + '][]\n\n' + definition
+    const { index, includesFor } = includedText(text, '# ' + label + '\n\n{{ child.crv }}')
+    const refs = referencesRequest(index, child, text, { line: 0, character }, { includeDeclaration: true }, undefined, { includesFor })
+    assert.deepEqual(refs?.map(ref => ref.uri), [child, child])
+  }
+})
+
+test('a line selection can expose a hidden usage for all navigation requests', () => {
+  const text = '[^n]: foo\n    See </#X>.'
+  const { index, includesFor } = includedText(text, '# X\n\n{{ child.crv @lines:2-2 }}')
+  const position = { line: 1, character: 11 }
+  assert.equal(definitionRequest(index, child, text, position, undefined, undefined, undefined, includesFor)?.uri, root)
+  assert.equal(workspaceGraph(index, { includesFor }).edges.find(edge => edge.kind === 'reference')?.to, root)
+  const refs = referencesRequest(index, child, text, position, { includeDeclaration: true }, undefined, { includesFor })
+  assert.ok(refs?.some(ref => ref.uri === root))
+})
+
+test('ordinary citations do not merge unrelated include roots', () => {
+  const { index, includesFor, reads } = workspace('{{ child.crv }}')
+  const text = '[@doe]\n\n[@doe]: /u'
+  const uri = 'file:///book/citation.crv'
+  index.update(uri, text, 1)
+  assert.equal(referencesRequest(index, uri, text, { line: 0, character: 2 }, { includeDeclaration: true }, undefined, { includesFor })?.length, 2)
+  assert.deepEqual(reads, [])
+})
+
+test('graph skips listing reads for shortcuts and reference images', () => {
+  for (const label of ['[doc]', '![pic][doc]']) {
+    const { graph, reads } = workspace('{{ sample.ts @code }}\n\n' + label + '\n\n[doc]: /url')
+    graph()
+    assert.deepEqual(reads, [])
+  }
+})

@@ -34,11 +34,11 @@ export function definitionRequest(
       return host ? { uri: host.uri, range: host.range } : null
     }
   }
-  const start = local.usage?.start
+  const start = local.usage?.start ?? local.hiddenStart
   const token = () => {
     const cursor = includesFor ? incomingCandidate(index, uri, position) ?? null : index.tokenAt(uri, position)
     if (!start || cursor?.kind === 'citation' || cursor?.kind === 'footnote') return cursor
-    return index.tokens(uri).find(item => item.usageStart?.line === start.line &&
+    return index.tokens(uri, true).find(item => item.usageStart?.line === start.line &&
       item.usageStart.character === start.character) ?? cursor
   }
   return workspaceDefinition(index, uri, local, token,
@@ -51,6 +51,11 @@ export function definitionRequest(
  * token is read only on a miss, since reading it may rescan the document.
  */
 export function workspaceDefinition(index: WorkspaceIndex, uri: string, local: DefinitionLookup, tokenAt: () => IndexedToken | null, active?: () => ActiveFiles, merged?: MergedAnchors): Location | null {
+  if (local.hiddenStart && merged) {
+    const usage = tokenAt()
+    const host = usage?.locallyHidden && merged.target(usage)
+    return host ? { uri: host.uri, range: host.range } : null
+  }
   if (local.location || local.final) return local.location
   const token = tokenAt()
   // A usage is looked up by its own id, not as the heading whose line holds it, and only in other files: the open

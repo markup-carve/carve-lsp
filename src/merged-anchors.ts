@@ -31,11 +31,11 @@ export class MergedAnchors {
   readonly #ownLiteral = new Set<IndexedToken>()
   readonly #implicit = new Set<IndexedToken>()
   readonly #labels = new Map<string, IndexedToken>()
+  readonly #possibleLabels = new Map<string, Set<string>>()
   readonly #localLabels = new Map<string, Set<string>>()
   readonly #navigation = new Map<string, IndexedToken[]>()
   readonly #loaded = new Set<string>()
   readonly #bound = new Set<string>()
-  readonly #lines = new Map<string, string[]>()
   readonly #usages = new Map<string, IndexedToken>()
   readonly #answers = new Map<IndexedToken, Set<IndexedToken | null>>()
   #active?: ActiveFiles
@@ -107,10 +107,23 @@ export class MergedAnchors {
     return !!token.standaloneLabel && !this.#reads.has(this.file(token.uri))
   }
 
+  private possibleLabel(token: IndexedToken): boolean {
+    if (token.standaloneLabel) return true
+    if (!token.bracketStart) return false
+    let starts = this.#possibleLabels.get(token.uri)
+    if (!starts) {
+      starts = new Set(this.index.tokens(token.uri).filter(item => item.kind === 'linkref' && item.usageStart)
+        .map(item => place(token.uri, item.range.start)))
+      this.#possibleLabels.set(token.uri, starts)
+    }
+    return starts.has(place(token.uri, token.bracketStart))
+  }
+
   implicitUsage(token: IndexedToken): IndexedToken | undefined {
     if (token.declaration || token.citeStart !== undefined) return undefined
     if (token.kind !== 'citation' && !(token.kind === 'linkref' && token.usageStart)) return undefined
     if (!this.index.mayInclude) return undefined
+    if (!this.#built && token.kind === 'citation' && !this.possibleLabel(token)) return undefined
     if (!this.#built && token.kind === 'linkref') {
       let keys = this.#localLabels.get(token.uri)
       if (!keys) {
@@ -122,10 +135,7 @@ export class MergedAnchors {
     if (!this.#built) this.build()
     const file = this.file(token.uri)
     if (token.kind === 'linkref') return this.#implicit.has(token) ? token : undefined
-    const start = token.range.start
-    const text = this.#lines.get(file)?.[start.line]
-    if (!text) return undefined
-    const label = this.#labels.get(place(file, { line: start.line, character: text.lastIndexOf('[', start.character) + 1 }))
+    const label = token.bracketStart && this.#labels.get(place(file, token.bracketStart))
     if (!label || !this.#implicit.has(label)) return undefined
     if (!this.#ownLiteral.has(label)) return label
     this.#unsafe.add(token)
@@ -234,7 +244,6 @@ export class MergedAnchors {
     if (token.usageStart) this.#usages.set(place(uri, token.usageStart), token)
     if (token.kind === 'linkref' && token.usageStart) {
       this.#labels.set(place(uri, token.range.start), token)
-      if (!this.#lines.has(uri)) this.#lines.set(uri, this.index.source(token.uri)!.split(/\r\n?|\n/))
     }
     if (token.hostLine === undefined) return
     const line = `${uri}\0${token.hostLine}`

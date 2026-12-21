@@ -27,6 +27,7 @@ export function referencesRequest(
   const merged = new MergedAnchors(index, incoming?.includesFor ?? sameResolver(includes), incoming?.canonical, false, undefined, incoming?.buffer)
   const cursor = index.tokenAt(uri, position)
   const candidate = incoming && incomingCandidate(index, uri, position, cursor)
+  if (candidate?.nestedSpan && candidate !== cursor) return localReferences(index, uri, candidate, context, merged)
   const ownLabel = candidate && includes?.resolver && source.includes('{{') &&
     (candidate.kind === 'linkref' || candidate.kind === 'citation') && crossrefUsageAt(built(), position)?.implicit
   const implicit = candidate && !ownLabel && merged.implicitUsage(candidate)
@@ -52,11 +53,13 @@ export function referencesRequest(
   }
   // A usage inside a citation's text answers its own id, not the citation around it.
   const token = (nests && indexed?.kind === 'citation' ? null : indexed) ?? usageToken(index, uri, built(), position)
-  if (!token && candidate?.kind === 'linkref' && candidate.nestedSpan) return localReferences(index, uri, candidate, context, merged)
   if (!token) return referencesIn(uri, built(), position, context)
   // A usage the render does not write (an unreferenced footnote, a shadowed snippet body) reaches nothing, from any
   // column of it.
-  if (token.kind === 'heading' && !token.declaration && !rendersUsageAt(built(), position)) return []
+  if (token.kind === 'heading' && !token.declaration && !rendersUsageAt(built(), position)) {
+    if (!incoming || built().crossref?.merged || !merged.target(token)) return []
+    return index.references(token.kind, token.key, context.includeDeclaration, uri, token, merged)
+  }
   const crossrefToken = token.kind === 'heading' || token.kind === 'caption'
   // The standalone index reads a collapsed reference only a merge resolves as a link reference.
   const collapsed = token.kind === 'linkref' && includes?.resolver !== undefined &&

@@ -34,6 +34,10 @@ export function incomingCandidate(index: WorkspaceIndex, uri: string, position: 
       if (line && ['@', '+@', '-@'].includes(line.slice(position.character, citation.range.start.character))) return citation
     }
   }
+  if (cursor?.kind === 'linkref') {
+    const inner = labelAt(index, uri, position)
+    if (inner?.nestedSpan) return inner
+  }
   if (!cursor || cursor.declaration && cursor.kind === 'heading') return labelAt(index, uri, position) ?? cursor ?? undefined
   return cursor
 }
