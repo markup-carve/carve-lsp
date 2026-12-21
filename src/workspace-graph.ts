@@ -253,9 +253,9 @@ function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: Gr
     const tree = model.crossref
     if (tree?.merged) walkNodes(tree.targets, node => {
       if (node.type !== 'include' || !node.pos || !('file' in node.pos) || typeof node.path !== 'string') return
-      const from = tree.fileOf(node.pos as SourcePosition)?.uri
+      const site = tree.span(node.pos as SourcePosition)
       const to = typeof node.file === 'string' ? tree.includedUri(node.file) ?? null : null
-      if (from) nested.push({ kind: 'include', from, to, key: node.path })
+      if (site) nested.push({ kind: 'include', from: site.uri, to, key: node.path, range: site.range })
     })
     const skip = headingLabels(model)
     for (const token of index.tokens(active?.chosen.get(file)?.uri ?? uri)) {

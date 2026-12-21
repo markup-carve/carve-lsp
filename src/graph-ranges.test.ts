@@ -84,3 +84,21 @@ test('editing one buffer refreshes its edges without changing another source (#7
   index.update(from, '😀 [two](b.crv)', 2)
   assert.deepEqual(workspaceGraph(index).edges.map(({ key, range }) => [key, range]), [['b.crv', span(0, 3, 15)]])
 })
+
+test('a selected nested include points into the original child file (#796)', () => {
+  const index = graphIndex('{{ other.crv @lines:2-2 }}')
+  const other = 'file:///ws/other.crv'
+  const directive = '{{ a.crv #Missing }}'
+  index.update(other, '~~~\n' + directive + '\n~~~', 1)
+  const edges = backlinks(index, to, {
+    includesFor: uri => ({
+      sourcePath: new URL(uri).pathname, includeRoot: '/ws',
+      resolver: name => {
+        const id = '/ws/' + name
+        const source = index.source('file://' + id)!
+        return { ok: true, id, watch: id, source, bytes: Buffer.byteLength(source) }
+      },
+    }),
+  })
+  assert.deepEqual(edges.map(edge => [edge.from, edge.range]), [[other, span(1, 0, directive.length)]])
+})
