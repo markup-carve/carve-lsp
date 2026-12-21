@@ -89,7 +89,8 @@ test('a selected nested include points into the original child file (#796)', () 
   const index = graphIndex('{{ other.crv @lines:2-3 }}')
   const other = 'file:///ws/other.crv'
   const directive = '{{ a.crv #Missing }}'
-  index.update(other, '~~~\n{#attr}\n' + directive + '\n~~~', 1)
+  index.update(other, '```\n{#attr}\n' + directive + '\n```', 1)
+  assert.deepEqual(backlinks(index, to), [])
   const edges = backlinks(index, to, {
     includesFor: uri => ({
       sourcePath: new URL(uri).pathname, includeRoot: '/ws',
@@ -175,15 +176,16 @@ test('a stale root cannot hide another root’s selected directive (#796)', () =
   for (const roots of [['old', 'current'], ['current', 'old']]) {
     const index = new WorkspaceIndex()
     for (const root of roots) index.update('file:///ws/' + root + '.crv', '{{ other.crv @lines:2-4 }}', 1)
-    index.update(other, '~~~\n{#test}\n%% {{ decoy.crv }}\n{{ a.crv }}\n~~~', 1)
+    index.update(other, '```\n{#test}\n%% {{ decoy.crv }}\n{{ a.crv }}\n```', 1)
     index.update(to, '= A', 1)
+    assert.deepEqual(backlinks(index, to), [])
     const edges = backlinks(index, to, {
       includesFor: uri => ({
         sourcePath: new URL(uri).pathname, includeRoot: '/ws',
         resolver: name => {
           const id = '/ws/' + name
           const source = uri.endsWith('/old.crv') && name === 'other.crv'
-            ? '~~~\nold\ntext\nhere\n~~~' : index.source('file://' + id)!
+            ? '```\nold\ntext\nhere\n```' : index.source('file://' + id)!
           return { ok: true, id, watch: id, source, bytes: source.length }
         },
       }),
@@ -316,4 +318,14 @@ test('partial and standalone dependencies share source order for each kind (#796
 test('a malformed multiline include cannot claim a later directive range (#796)', () => {
   const index = graphIndex('Example {{\na.crv\n}}\n\n{{ a.crv }}')
   assert.deepEqual(backlinks(index, to).map(edge => edge.range), [span(4, 0, 11)])
+})
+
+test('only directive lines claim ranges and compact selectors work in continuations (#796)', () => {
+  for (const line of ['Write {{ a.crv }} here.', '{{ a.crv }} here.', 'Write {{ a.crv }}']) {
+    assert.deepEqual(backlinks(graphIndex(line + '\n\n{{ a.crv }}'), to).map(edge => edge.range), [span(2, 0, 11)])
+  }
+  for (const line of ['{{ a.crv#Intro }}', '{{ a.crv #Intro }}']) {
+    const index = graphIndex('Text\n' + line + '\n\n{{ a.crv }}')
+    assert.deepEqual(backlinks(index, to).map(edge => edge.range), [span(1, 0, line.length)])
+  }
 })

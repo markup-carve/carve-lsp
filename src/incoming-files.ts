@@ -1,7 +1,6 @@
 import { TextDocument } from 'vscode-languageserver-textdocument'
 import type { Range } from 'vscode-languageserver-types'
 import { astOffsetToIndex } from './position.js'
-import { findDirectives } from './include-directive.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { parse } from './engine.js'
 import { resolveIncludes, type IncludeOptions } from './includes.js'
@@ -50,10 +49,14 @@ export function directiveInBlock(block: string): RegExpExecArray | null {
   return /(?:^|\n)[^{%^\n]*(\{\{[^\n]*\}\})/.exec(block)
 }
 
-function escapedOpener(source: string, at: number): boolean {
-  let start = at
-  while (start && source[start - 1] === '\\') start--
-  return (at - start) % 2 === 1
+function continuation(line: string): { start: number, end: number, path: string } | undefined {
+  const match = /^[\t >]*(\{\{[^\n]*\}\})[\t ]*$/.exec(line)
+  if (!match) return
+  const raw = match[1]!
+  const node = parse(raw).children[0]
+  if (node?.type !== 'include') return
+  const start = line.indexOf('{{')
+  return { start, end: start + raw.length, path: node.path }
 }
 
 function collectDependencies(source: string, result: Inventory): void {
@@ -94,7 +97,8 @@ function collectDependencies(source: string, result: Inventory): void {
       if (!paragraph.includes('{{')) return
       let lineStart = start
       for (const line of paragraph.split('\n')) {
-        for (const item of findDirectives(line)) {
+        const item = continuation(line)
+        if (item) {
           result.includes.push({ path: item.path, range: rangeAt(lineStart + item.start, lineStart + item.end),
             code: false, dependencyOnly: true })
         }
@@ -103,7 +107,7 @@ function collectDependencies(source: string, result: Inventory): void {
     } else if (node.type === 'text') {
       for (const match of normalized.slice(start, end).matchAll(/\{\{/g)) {
         const offset = start + match.index
-        if (!escapedOpener(normalized, offset)) proseStarts.add(offset + bom)
+        proseStarts.add(offset + bom)
       }
     }
   })
