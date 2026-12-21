@@ -296,3 +296,24 @@ test('links and images keep source order across table continuation cells (#796)'
     }
   }
 })
+
+test('partial and standalone dependencies share source order for each kind (#796)', () => {
+  const other = 'file:///ws/other.crv'
+  for (const prefix of ['', '!']) {
+    const index = graphIndex('{{ other.crv @lines:2-2 }}')
+    const source = '```\n' + prefix + '[first](a.crv#A)\n```\n' + prefix + '[second](a.crv#B)'
+    index.update(other, source, 1)
+    const options = {
+      includesFor: () => ({
+        sourcePath: '/ws/source.crv', includeRoot: '/ws',
+        resolver: () => ({ ok: true as const, id: '/ws/other.crv', watch: '/ws/other.crv', source, bytes: source.length }),
+      }),
+    }
+    assert.deepEqual(backlinks(index, to, options).map(edge => edge.key), ['a.crv#A', 'a.crv#B'])
+  }
+})
+
+test('a malformed multiline include cannot claim a later directive range (#796)', () => {
+  const index = graphIndex('Example {{\na.crv\n}}\n\n{{ a.crv }}')
+  assert.deepEqual(backlinks(index, to).map(edge => edge.range), [span(4, 0, 11)])
+})

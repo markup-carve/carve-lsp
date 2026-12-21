@@ -84,17 +84,18 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
         key: token.crossref && local.usage ? local.usage.key : token.key,
       })
     }
-    for (const dependency of dependencies(index, document, bases.get(file), known, indexedUri, files?.linkBase(file) ?? document.uri)) {
+    const local = dependencies(index, document, bases.get(file), known, indexedUri, files?.linkBase(file) ?? document.uri)
+    const extra = nested.get(file)
+    if (extra) {
+      for (const edge of extra) local.push({ ...edge, from: document.uri })
+      local.sort(dependencyOrder)
+    }
+    for (const dependency of local) {
       const target = dependency.to && indexedUri(dependency.to)
       edges.push({ ...dependency, to: target && known.has(target) ? target : null })
     }
   }
 
-  for (const edge of nested) {
-    const from = selected?.get(canonical?.(edge.from) ?? edge.from)?.uri ?? indexedUri(edge.from)
-    const to = edge.to && indexedUri(edge.to)
-    if (known.has(from)) edges.push({ ...edge, from, to: to && known.has(to) ? to : null })
-  }
   const successes = new Set(edges.filter(edge => edge.kind === 'include' && edge.to).map(edge => edge.from + '\0' + edge.key))
   const unique = dedupeEdges(edges.filter(edge => edge.kind !== 'include' || edge.to || !successes.has(edge.from + '\0' + edge.key)))
   return {
@@ -249,7 +250,7 @@ function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: Gr
     ? new MergedAnchors(index, includesFor, canonical, false, options.openUris) : undefined
   const resolved = new Map<string, Map<string, DefinitionLookup>>()
   const bases = new Map<string, Set<string>>()
-  const nested: WorkspaceGraphEdge[] = []
+  const nested = new Map<string, WorkspaceGraphEdge[]>()
   const excluded = new Set<IndexedToken>()
   merged?.collect((uri, source, model, config, stale) => {
     const file = canonical?.(uri) ?? uri
@@ -261,7 +262,11 @@ function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: Gr
     const tree = model.crossref
     if (tree?.merged) walkNodes(tree.targets, node => {
       const edge = nestedEdge(tree, node, merged, stale)
-      if (edge) nested.push(edge)
+      if (!edge) return
+      const child = canonical?.(edge.from) ?? edge.from
+      const group = nested.get(child) ?? []
+      group.push(edge)
+      nested.set(child, group)
     })
     const skip = headingLabels(model)
     for (const token of index.tokens(active?.chosen.get(file)?.uri ?? uri)) {
@@ -275,6 +280,13 @@ function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: Gr
     resolved.set(file, lookups)
   })
   return { merged, resolved, bases, excluded, includesFor, nested }
+}
+
+const dependencyKinds: readonly WorkspaceEdgeKind[] = ['asset', 'document-link', 'include']
+
+function dependencyOrder(a: WorkspaceGraphEdge, b: WorkspaceGraphEdge): number {
+  return dependencyKinds.indexOf(a.kind) - dependencyKinds.indexOf(b.kind)
+    || a.range.start.line - b.range.start.line || a.range.start.character - b.range.start.character
 }
 
 function dependencies(index: WorkspaceIndex, doc: { uri: string, source: string }, bases: Set<string> | undefined,

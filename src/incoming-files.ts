@@ -92,9 +92,13 @@ function collectDependencies(source: string, result: Inventory): void {
       // then accept only openers in prose, outside comments and verbatim spans.
       const paragraph = normalized.slice(start, end)
       if (!paragraph.includes('{{')) return
-      for (const item of findDirectives(paragraph)) {
-        result.includes.push({ path: item.path, range: rangeAt(start + item.start, start + item.end),
-          code: false, dependencyOnly: true })
+      let lineStart = start
+      for (const line of paragraph.split('\n')) {
+        for (const item of findDirectives(line)) {
+          result.includes.push({ path: item.path, range: rangeAt(lineStart + item.start, lineStart + item.end),
+            code: false, dependencyOnly: true })
+        }
+        lineStart += line.length + 1
       }
     } else if (node.type === 'text') {
       for (const match of normalized.slice(start, end).matchAll(/\{\{/g)) {
