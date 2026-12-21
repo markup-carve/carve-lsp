@@ -11,7 +11,6 @@ import {
   type Range, type SymbolInformation, type TextEdit, type WorkspaceEdit,
 } from 'vscode-languageserver-types'
 import { inVerbatim, referenceModel, type ReferenceModel } from './reference-sites.js'
-import { statSync } from 'node:fs'
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { astOffsetToIndex } from './position.js'
 import { citationMetadata } from './citation-metadata.js'
@@ -183,14 +182,8 @@ export class WorkspaceIndex {
   uris(): string[] {
     return [...this.#documents.keys()]
   }
-  diskChanged(uri: string): boolean | undefined {
-    try {
-      const stat = statSync(new URL(uri), { throwIfNoEntry: false })
-      if (stat) return this.#documents.get(uri)?.version !== `disk:${stat.mtimeMs}`
-    } catch {
-      // A virtual resolver may own a path that cannot be inspected on disk.
-    }
-    return undefined
+  diskVersion(uri: string): number | string | undefined {
+    return this.#documents.get(uri)?.version
   }
 
   /** `read` orders updates; `disk` marks a snapshot read from disk rather than an editor buffer. */
@@ -255,7 +248,7 @@ export class WorkspaceIndex {
     // A shadowed or dropped declaration can still be the target of a partial include.
     // Without that parent's merge the only available evidence is the authored spelling.
     const needsParent = origin?.declaration && !origin.xref && !origin.fragment && !(from && merged?.included(from))
-    const tokens = this.tokens(undefined, true).filter(token => !token.opaque || token.decoded || (merged && anchorKind(kind) && !needsParent))
+    const tokens = this.tokens(undefined, anchorKind(kind) && !needsParent)
     const matches = (anchorKind(kind) && origin && !needsParent && from !== undefined
       ? new AnchorIdentity(tokens, key, merged).matches(tokens, from, key, origin)
       : tokens.filter(token => sameIdentity(token, kind, key, from))).filter(token => (!token.localDrop && !token.hiddenDeclaration && !token.hiddenUsage) || merged?.reached(token))

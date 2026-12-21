@@ -1,5 +1,5 @@
 import { headingLabels, incomingCandidate } from './heading-labels.js'
-import { anchorFiles, MergedAnchors } from './merged-anchors.js'
+import { MergedAnchors } from './merged-anchors.js'
 import { type Location, type Position, type Range, type ReferenceContext } from 'vscode-languageserver-types'
 import { activeCitationInUsage, captionIdDeclaredAt, listingDeclaredAt, wikilinkAt, citationKeyAt } from './references.js'
 import { siteAt, crossrefUsageAt, inVerbatim, referenceModel, type ReferenceModel } from './reference-sites.js'
@@ -11,25 +11,20 @@ import { type IncomingOptions } from './references-request.js'
 export function labelContext(index: WorkspaceIndex, uri: string, source: string, position: Position, context: ReferenceContext,
   built: () => ReferenceModel, includes?: IncludeOptions, incoming?: IncomingOptions) {
   const cursor = index.tokenAt(uri, position)
-  const anchor = index.mayInclude && (cursor?.kind === 'heading' || cursor?.kind === 'caption') ? cursor : undefined
-  const focused = anchor?.declaration ? usageToken(index, uri, built(), position) ?? anchor : anchor
-  const focus = focused && anchorFiles(index, focused, focused.key)
   const merged = new MergedAnchors(index, incoming?.includesFor ?? sameResolver(includes), incoming?.canonical,
-    false, undefined, incoming?.buffer, focus, !!focus)
+    false, undefined, incoming?.buffer, uri)
   const candidate = incoming && incomingCandidate(index, uri, position, cursor)
-  const labels = candidate?.kind === 'linkref' && incoming
-    ? new MergedAnchors(index, incoming.includesFor, incoming.canonical, false, undefined, incoming.buffer, uri) : merged
-  if (candidate?.nestedSpan && candidate !== cursor) return { answer: localReferences(index, uri, candidate, context, labels) }
+  if (candidate?.nestedSpan && candidate !== cursor) return { answer: localReferences(index, uri, candidate, context, merged) }
   const ownLabel = candidate && includes?.resolver && source.includes('{{') &&
     (candidate.kind === 'linkref' || candidate.kind === 'citation') && crossrefUsageAt(built(), position)?.implicit
-  const implicit = candidate && !ownLabel && labels.implicitUsage(candidate)
-  const innerUsage = implicit && !labels.own(implicit) ? usageToken(index, uri, built(), position) : null
-  if (implicit && !labels.own(implicit) && !innerUsage) {
+  const implicit = candidate && (!candidate.usageRange || candidate.kind === 'linkref' && crossrefUsageAt(built(), position)?.node?.type === 'xref') && !ownLabel && merged.implicitUsage(candidate)
+  const innerUsage = implicit && !merged.own(implicit) ? usageToken(index, uri, built(), position) : null
+  if (implicit && !merged.own(implicit) && !innerUsage) {
     if (inVerbatim(built(), built().offsetAt(position))) return { answer: [] }
     const nested = citationKeyAt(built(), position)
     if (nested === undefined || cursor?.kind === 'citation' || cursor?.kind === 'linkref' && !rangeSource(source, cursor.range).includes(':cite[')) {
-      labels.expand()
-      return { answer: index.references('heading', labels.target(implicit)?.key ?? implicit.key, context.includeDeclaration, uri, implicit, labels) }
+      merged.expand()
+      return { answer: index.references('heading', merged.target(implicit)?.key ?? implicit.key, context.includeDeclaration, uri, implicit, merged) }
     }
   }
   const indexed = cursor?.kind === 'citation' && !cursor.declaration && cursor.citeStart === undefined &&

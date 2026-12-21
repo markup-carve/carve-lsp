@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs'
 import { sourcePosition, walkNodes, type AstNode } from './ast-walk.js'
 import { includeDependencies, parse, type Document } from './engine.js'
 import type { IncludeResolved } from './include-path.js'
@@ -173,4 +174,14 @@ function sameAnswer(left: IncludeResolved, right: IncludeResolved): boolean {
 // A snippet use alone does not require resolving filesystem identities.
 export function mayInclude(source: string): boolean {
   return /\{\{(?!\s+\$[A-Za-z0-9_][A-Za-z0-9_-]*\s+}})/.test(source)
+}
+
+export function diskChanged(uri: string, version: string | number | undefined): boolean | undefined {
+  try {
+    const stat = statSync(new URL(uri), { throwIfNoEntry: false })
+    if (stat) return version !== `disk:${stat.mtimeMs}`
+  } catch {
+    // A virtual resolver may own a path that cannot be inspected on disk.
+  }
+  return undefined
 }

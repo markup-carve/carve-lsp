@@ -1,4 +1,4 @@
-import { includeDependencies } from './engine.js'
+import { directives } from './incoming-files.js'
 import { referenceModel } from './reference-sites.js'
 import { renderedReferences, type RenderedReference } from './references.js'
 import type { WorkspaceIndex } from './workspace-index.js'
@@ -25,19 +25,6 @@ export function standaloneBindings(index: WorkspaceIndex, uri: string, source: s
   return links
 }
 
-const dependencies = new WeakMap<WorkspaceIndex, Map<string, { source: string, paths: string[] }>>()
-
-export function readerPaths(index: WorkspaceIndex, uri: string, source: string): string[] {
-  let snapshots = dependencies.get(index)
-  if (!snapshots) {
-    snapshots = new Map()
-    dependencies.set(index, snapshots)
-    index.onceChanged(() => dependencies.delete(index))
-  }
-  const cached = snapshots.get(uri)
-  if (cached?.source === source) return cached.paths
-  const doc = referenceModel(source).doc
-  const paths = doc ? includeDependencies(doc).map((entry) => entry.path) : []
-  snapshots.set(uri, { source, paths })
-  return paths
+export function readerPaths(index: WorkspaceIndex, source: string): string[] {
+  return directives(index, source).filter(item => !item.code && !item.dependencyOnly).map(item => item.path)
 }

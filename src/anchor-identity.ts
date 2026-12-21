@@ -1,7 +1,7 @@
 import type { MergedAnchors } from './merged-anchors.js'
 import type { IndexedToken, ReferenceOrigin } from './workspace-index.js'
 
-type Anchor = Pick<IndexedToken, 'uri' | 'key' | 'crossref' | 'opaque'>
+type Anchor = Pick<IndexedToken, 'uri' | 'key' | 'crossref' | 'opaque' | 'decoded'>
 
 /** A fallback can exclude one file. Keep the first two distinct files at each priority. */
 class Winners {
@@ -74,7 +74,7 @@ export class AnchorIdentity {
 
   resolve(usage: Anchor): IndexedToken | string {
     const exact = this.#exact.get(usage.key)
-    if (usage.opaque) return exact?.headings.get(usage.uri) ?? usage.key
+    if (usage.opaque && !usage.decoded) return exact?.headings.get(usage.uri) ?? usage.key
     const local = this.local(usage)
     if (local) return local
     if (usage.crossref) {

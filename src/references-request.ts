@@ -1,13 +1,14 @@
+import { AnchorIdentity } from './anchor-identity.js'
 import { rangeSource, usageToken, labelContext, citationLocations } from './reference-labels.js'
 import { type Location, type Position, type Range, type ReferenceContext } from 'vscode-languageserver-types'
-import { declaredHostAt, hostKind, unrenderedUsages, wikilinkAt, activeCitationInUsage, captionIdDeclaredAt, listingDeclaredAt, citationKeyAt, documentReferences, renderedReferences, referencesIn, type DeclaredHost, type RenderedReference } from './references.js'
+import { declaredHostAt, hostKind, unrenderedUsages, citationKeyAt, documentReferences, renderedReferences, referencesIn, type DeclaredHost, type RenderedReference } from './references.js'
 import { collapsedReferenceAt, crossrefUsageAt, inVerbatim, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
 import { crossrefReaches, type IndexedToken, WorkspaceIndex } from './workspace-index.js'
 import { ResolverRecord, withResolver } from './snippet-gate.js'
 import { ENGINE_MAX_DEPTH, type IncludeOptions } from './includes.js'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { mayInclude, type Reader, diskIncludes, sameResolver, replayOptions, readerSnapshots, type ReaderSnapshot } from './reference-includes.js'
+import { diskChanged, mayInclude, type Reader, diskIncludes, sameResolver, replayOptions, readerSnapshots, type ReaderSnapshot } from './reference-includes.js'
 import { readerPaths, standaloneBindings } from './standalone-bindings.js'
 
 // Keep each reader's permitted answers for completing unindexed children without fresh filesystem reads.
@@ -53,13 +54,13 @@ export function referencesRequest(
   const text = indexed?.kind === 'linkref' ? rangeSource(source, indexed.range) : ''
   // A link label `@key` is the legacy citation's own bracket: `[@doe]: Entry` declares both.
   const nests = (indexed?.kind === 'citation' && indexed.marked === true) || (indexed?.kind === 'linkref' && /:cite\[|@/.test(text))
-  const key = indexed === null || indexed.kind === 'heading' || indexed.kind === 'caption' || nests ? citationKeyAt(local(), position) : undefined
+  const key = indexed === null || indexed.kind === 'heading' || indexed.kind === 'caption' || nests ? citationKeyAt(includes?.resolver && source.includes('{{') && indexed?.kind !== 'citation' ? built() : local(), position) : undefined
   if (key === null) return []
   if (key !== undefined || indexed?.kind === 'citation' && !nests) {
     return citationLocations(index, key ?? indexed!.key, context.includeDeclaration, uri, built, incoming?.includesFor ?? sameResolver(includes), incoming && merged)
   }
-  if (incoming && !includes?.resolver && !index.sources().some((doc) =>
-    mayInclude(doc.source) && incoming?.includesFor(doc.uri)?.resolver)) incoming = undefined
+  if (incoming && !includes?.resolver && (!index.mayInclude || incoming.canonical && !index.sources().some((doc) =>
+    mayInclude(doc.source) && incoming?.includesFor(doc.uri)?.resolver))) incoming = undefined
   // A usage inside a citation's text answers its own id, not the citation around it.
   if (indexed?.kind === 'linkref' && indexed.hiddenUsage && !incoming && !includes?.resolver) return []
   if (indexed?.kind === 'linkref' && !indexed.usageRange) return index.references('linkref', indexed.key, context.includeDeclaration, uri)
@@ -101,6 +102,7 @@ function workspaceGroup(index: WorkspaceIndex, uri: string, source: string, posi
     if (usage?.unbound) return index.references('linkref', usage.key, context.includeDeclaration, uri)
   }
   const local = documentReferences(uri, source, position, context, includes, !token.declaration || !!dormant, model)
+  if (local.merged && usage?.implicit && local.declared && !dormant) return local.locations ?? []
   if (local.merged && !local.declared && token.declaration && !usage) {
     local.declared = declaredHostAt(referenceModel(source), position)
   }
@@ -125,8 +127,8 @@ function workspaceGroup(index: WorkspaceIndex, uri: string, source: string, posi
   if (token.hiddenDeclaration && !usage) return finish([])
   // Unmerged, an id this document's render drops, or one an earlier host takes, has no usages here; files that include
   // it (only part of it, say) may still reach it.
-  if (local.usage === undefined && (token.localDrop || (token.declaration && local.unanchored))) {
-    const elsewhere = index.references(token.kind, token.key, context.includeDeclaration, uri, token).filter((found) => found.uri !== uri)
+  if (local.usage === undefined && (token.localDrop || (token.declaration && (local.unanchored || !token.xref && !token.fragment)))) {
+    const elsewhere = readers ? [] : index.references(token.kind, token.key, context.includeDeclaration, uri, token).filter((found) => found.uri !== uri)
     return finish(context.includeDeclaration ? [{ uri, range: token.range }, ...elsewhere] : elsewhere)
   }
   if (!crossrefToken) return index.references(token.kind, token.key, context.includeDeclaration, uri)
@@ -134,7 +136,7 @@ function workspaceGroup(index: WorkspaceIndex, uri: string, source: string, posi
   const inner = token.declaration && local.usage !== undefined
   // Grouped by spelling, but in this document only usages the render writes.
   const target = local.declared && usage && !local.crossref ? model.crossref?.target(usage.key, false, usage.implicit === true) : undefined
-  const origin = target && usage
+  const origin = usage?.implicit ? { uri, kind: 'heading' as const, key: usage.key, range: usage.range, declaration: false, opaque: true } : target && usage
     ? { kind: 'caption' as const, declaration: true, xref: model.crossref?.target(usage.key, true)?.pos === target.pos }
     : inner ? { kind: 'heading' as const, declaration: false, crossref: local.crossref } : token
   const workspace = index.references(inner ? 'heading' : token.kind, inner ? local.usage! : token.key, context.includeDeclaration, uri, origin)
@@ -224,8 +226,9 @@ class IncomingGroup {
     this.hidden = new HiddenUsages(index, this.target)
     this.merged = !!model.crossref?.merged
     this.answered = new Set([this.target, ...(model.crossref?.mergedUris() ?? []).map(canonical)])
-    if (!this.merged && !host) for (const site of model.sites) {
-      if (!site.declaration && site.kind === 'heading' && site.keyRange && site.node && model.crossref?.emits(site.node)) {
+    if (!this.merged) for (const site of model.sites) {
+      if (!site.declaration && site.kind === 'heading' && site.keyRange && site.node && model.crossref?.emits(site.node) &&
+        (!host || !model.crossref.target(site.key, site.node.type === 'xref'))) {
         this.fallbackKeys.set(place(this.target, site.range), site.keyRange)
       }
     }
@@ -274,13 +277,12 @@ class IncomingGroup {
     }
     for (const [file, text] of this.sources) {
       if (!mayInclude(text)) continue
-      for (const { uri, includes } of readers.get(file) ?? []) {
-        if (!includes?.resolver) continue
+      for (const { uri } of readers.get(file) ?? []) {
         if (!uri.startsWith('file:')) return undefined
-        const directory = path.dirname(includes.sourcePath ?? fileURLToPath(uri))
-        for (const dependency of readerPaths(this.index, file, text)) {
+        const directory = path.dirname(fileURLToPath(uri))
+        for (const dependency of readerPaths(this.index, text)) {
           const child = this.canonical(pathToFileURL(path.resolve(directory, dependency)).href)
-          if (this.disk.has(child) && !changed.has(child)) changed.set(child, this.index.diskChanged(this.snapshots.get(child)!))
+          if (this.disk.has(child) && !changed.has(child)) changed.set(child, diskChanged(child, this.index.diskVersion(this.snapshots.get(child)!)))
           const stale = changed.get(child) ?? (!this.host || !!this.id && text.includes(this.id))
           if (!this.sources.has(child) || ((this.host || (!this.merged && this.unresolved)) && this.disk.has(child) && stale)) {
             active.add(file)
@@ -498,7 +500,11 @@ class IncomingGroup {
   private standaloneDestinations(): Set<string> {
     if (!this.standaloneHosts) {
       this.standaloneHosts = new Set()
-      for (const token of this.declarations.get(this.id ?? '') ?? []) {
+      const id = this.id ?? ''
+      const candidates = (this.declarations.get(id) ?? []).filter(token => !token.hiddenDeclaration && !this.omitted(token))
+      const owner = new AnchorIdentity(candidates, id).resolve({ uri: this.uri, key: id, crossref: this.crossref })
+      for (const token of candidates) {
+        if (typeof owner !== 'string' && token !== owner) continue
         if (token.localDrop || token.hiddenDeclaration || this.omitted(token) || (this.crossref && !crossrefReaches(token))) continue
         this.standaloneHosts.add(this.hostKey(token))
       }
@@ -571,7 +577,7 @@ class IncomingGroup {
       const source = this.sources.get(file)
       if (!source || this.merges.has(file)) continue
       const uri = this.snapshots.get(file) ?? file
-      const options = includesFor(uri)
+      const options = this.snapshots.has(file) && !mayInclude(source) ? undefined : includesFor(uri)
       if (this.snapshots.has(file) && (!options?.resolver || !mayInclude(source))) {
         this.merges.set(file, { reader: file, files: new Set(), links: standaloneBindings(this.index, uri, source) })
       } else {
@@ -652,15 +658,15 @@ class IncomingGroup {
     if (!this.eligible(this.id)) return kept
     const host = this.host
     const target = host ? new Set([this.canonical(host.uri ?? this.uri) + '\u0000' + host.line + ':' + host.kind]) : undefined
-    return kept.concat(this.refreshed.references('heading', this.id, this.includeDeclaration, this.uri,
-      { kind: 'caption', declaration: true, xref: this.eligible(this.id, true, target) }))
+    const xref = this.eligible(this.id, true, target)
+    return kept.concat(this.spellingGroup(this.id, xref).filter(loc => this.stale.has(this.canonical(loc.uri))))
   }
 
-  private spellingGroup(id: string): Location[] {
-    const reachable = this.eligible(id, true)
+  private spellingGroup(id: string, reachable = this.eligible(id, true)): Location[] {
     if (this.crossref && !reachable) return []
     const declarations = this.includeDeclaration ? (this.declarations.get(id) ?? []).filter((entry) =>
-      !entry.hiddenDeclaration && !entry.localDrop && (!this.crossref || crossrefReaches(entry))) : []
+      !entry.hiddenDeclaration && !entry.localDrop && (!this.crossref || crossrefReaches(entry)) &&
+      (!this.unresolved || this.standaloneDestinations().has(this.hostKey(entry)))) : []
     const usages = (this.usages.get(id) ?? []).filter((token) => !token.crossref || reachable)
     return [...declarations, ...usages].map(({ uri, range }) => ({ uri, range }))
   }
@@ -691,9 +697,11 @@ class IncomingGroup {
     const links = this.bindings()
     const sources = links.filter((link) => this.selected(link))
     if (label && !sources.length) return this.localLabels(label, links)
-    if (!this.merged && this.id && this.unresolved && !sources.length && (this.stale.size || this.suppressed.size)) existing = this.spellingGroup(this.id)
+    if (!this.merged && this.id && this.unresolved && !sources.length && (this.stale.size || this.suppressed.size)) {
+      existing = this.spellingGroup(this.id)
+    }
     if (this.unresolved && !sources.length && (this.merged || !this.id ||
-      !this.eligible(this.id))) return this.crossref && !this.merged ? [] : this.retained(existing, links)
+      !this.eligible(this.id) && !existing.length)) return this.crossref && !this.merged ? [] : this.retained(existing, links)
     const selected = new Map(sources.map((link) => [this.destination(link), link.declaration]))
     const selectedUsage = !!this.dormant || sources.length > 0
     const result = selectedUsage ? this.standaloneMatches(sources, links) : this.retained(existing, links)
@@ -718,7 +726,7 @@ class IncomingGroup {
       }
       const at = place(file, link.source.range)
       if (seen.has(at) || seen.has(place(file, this.hidden.keys.get(at) ?? link.key))) continue
-      const local = this.fallbackKeys.get(place(file, link.source.range)) ?? link.source.range
+      const local = this.fallbackKeys.get(at) ?? link.source.range
       const key = selectedUsage && !this.merged && !link.implicit ? this.hidden.keys.get(at) : undefined
       append({ uri: link.source.uri, range: file === this.target ? local : this.snapshots.has(file) ? hidden ?? key ?? link.key : link.source.range })
     }
@@ -755,7 +763,7 @@ function readMerges(index: WorkspaceIndex, query: IncomingGroup, includesFor: (u
   for (const [file, document] of files) {
     if (!mayInclude(document.source) || file === query.target) continue
     const candidates = document.disk ? diskIncludes(file, aliases.get(file)!, includesFor)
-      : [{ uri: document.uri, includes: includesFor(document.uri) }]
+      : [{ uri: document.uri, get includes() { return includesFor(document.uri) } }]
     readers.set(file, candidates)
   }
   const active = query.candidates(readers)
