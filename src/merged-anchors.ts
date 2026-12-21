@@ -1,4 +1,4 @@
-import { directives, fileDirectory, fileEdge, incomingFiles } from './incoming-files.js'
+import { directives, incomingFiles, scanFileDependencies } from './incoming-files.js'
 import { portableIncludePaths } from './include-paths.js'
 import { ActiveFiles } from './active-files.js'
 import { hostShape } from './host-shape.js'
@@ -207,7 +207,7 @@ export class MergedAnchors {
       const includes = directives(this.index, source).filter(item => !item.dependencyOnly)
       if (!includes.length) continue
       const roots = disk ? diskIncludes(file, aliases.get(file)!, options) : [{ uri, includes: options(uri) }]
-      const listings = includes.every(item => item.code) && !this.index.tokens(uri).some(t => t.usageStart || t.hostLine !== undefined)
+      const listings = includes.every(item => item.code || item.invalid) && !this.index.tokens(uri).some(t => t.usageStart || t.hostLine !== undefined)
       for (const root of roots) {
         if (!root.includes?.resolver) continue
         if (listings && !this.editsListing(root.uri, source, root.includes)) {
@@ -223,11 +223,8 @@ export class MergedAnchors {
   private editsListing(uri: string, source: string, config: IncludeOptions): boolean {
     if (!this.editing) return false
     const base = config.sourcePath && (config.paths ?? portableIncludePaths).toUri(config.sourcePath)
-    const directory = fileDirectory(base?.startsWith('file:') ? base : uri)
-    return !!directory && directives(this.index, source).some(item => {
-      const target = fileEdge(uri, 'include', item, directory)?.to
-      return !!target && this.#active!.chosen.has(this.file(target))
-    })
+    return scanFileDependencies(this.index, uri, source, false, base).some(edge =>
+      edge.kind === 'include' && edge.to && this.#active!.chosen.has(this.file(edge.to)))
   }
 
   private finish(): void {

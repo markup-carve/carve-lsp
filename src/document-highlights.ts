@@ -10,8 +10,9 @@ import type { WorkspaceIndex } from './workspace-index.js'
 export function documentHighlights(uri: string, source: string, position: Position, index?: WorkspaceIndex, options?: GraphOptions): DocumentHighlight[] {
   const includesFor = options?.includesFor
   let merged: MergedAnchors | undefined
+  // An invalid include reads no other file, so it only matters in the highlighted document.
   const resolve = () => merged = index?.mayInclude && includesFor && index.sources().some(doc =>
-    directives(index, doc.source).some(item => !item.dependencyOnly && !item.code) && includesFor(doc.uri)?.resolver)
+    directives(index, doc.source).some(item => !item.dependencyOnly && !item.code && (!item.invalid || doc.uri === uri)) && includesFor(doc.uri)?.resolver)
     ? new MergedAnchors(index, includesFor, options?.canonical, false, options?.openUris, undefined, uri)
     : undefined
   let active: ActiveFiles | undefined

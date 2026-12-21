@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { definitionRequest } from './definition-request.js'
+import { documentHighlights } from './document-highlights.js'
 import type { IncludeOptions } from './includes.js'
 import { renameRequest } from './rename-request.js'
 import { workspaceGraph } from './workspace-graph.js'
@@ -47,6 +48,33 @@ test('an invalid include adds no reads to a definition request elsewhere (#798)'
   const found = definitionRequest(index, b, usage, { line: 0, character: 3 }, counted(b), undefined, undefined, counted)
   assert.equal(found?.uri, a)
   assert.deepEqual(reads, [])
+})
+
+test('an invalid include beside a listing adds no listing reads (#798)', () => {
+  for (const invalid of ['{{ a.crv @code:js @lines:10-1 }}', '{{ a.crv @lines:10-1 }}']) {
+    const index = new WorkspaceIndex()
+    index.update(a, '# X', 1)
+    index.update(b, '{{ sample.ts @code }}\n\n' + invalid, 1)
+    const reads: string[] = []
+    const counted = (uri: string): IncludeOptions => ({
+      ...includesFor(uri), resolver: name => { reads.push(name); return { ok: false, id: name, denial: 'not-found' } },
+    })
+    workspaceGraph(index, { includesFor: counted })
+    const edit = renameRequest(index, a, '# X', { line: 0, character: 2 }, 'Y', counted(a), counted)
+    assert.deepEqual(Object.keys(edit?.changes ?? {}), [a], invalid)
+    assert.deepEqual(reads, [], invalid)
+  }
+})
+
+test('an invalid include elsewhere leaves local highlights without filesystem work (#798)', () => {
+  const index = new WorkspaceIndex()
+  const source = '# X\n\n</#X>'
+  index.update(a, source, 1)
+  index.update(b, '{{ bad.crv @lines:10-1 }}', 1)
+  let calls = 0
+  const canonical = (uri: string) => { calls++; return uri }
+  assert.equal(documentHighlights(a, source, { line: 0, character: 2 }, index, { includesFor, canonical }).length, 2)
+  assert.equal(calls, 0)
 })
 
 test('braces without an include never ask for include options (#798)', () => {
