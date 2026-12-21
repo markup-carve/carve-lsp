@@ -519,7 +519,7 @@ connection.onRequest(DocumentLinkRequest.type, (params) => {
 
 connection.onRequest(DocumentHighlightRequest.type, (params) => {
   const document = documents.get(params.textDocument.uri)
-  return document ? documentHighlights(document.uri, document.getText(), params.position) : []
+  return document ? documentHighlights(document.uri, document.getText(), params.position, workspaceIndex) : []
 })
 
 connection.onRequest(SelectionRangeRequest.type, (params) => {

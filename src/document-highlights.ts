@@ -1,8 +1,9 @@
 import { DocumentHighlightKind, type DocumentHighlight, type Position } from 'vscode-languageserver-types'
-import { scanDocument } from './workspace-index.js'
+import { AnchorIdentity } from './anchor-identity.js'
+import { scanDocument, type WorkspaceIndex } from './workspace-index.js'
 import { colonFenceHighlights } from './colon-fences.js'
 
-export function documentHighlights(uri: string, source: string, position: Position): DocumentHighlight[] {
+export function documentHighlights(uri: string, source: string, position: Position, index?: WorkspaceIndex): DocumentHighlight[] {
   const fences = colonFenceHighlights(source, position)
   if (fences.length) return fences
   const tokens = scanDocument(uri, source)
@@ -11,11 +12,21 @@ export function documentHighlights(uri: string, source: string, position: Positi
     position.character >= token.range.start.character &&
     position.character <= token.range.end.character)
   if (!target) return []
-  return tokens
-    .filter((token) => token.kind === target.kind && (token.key === target.key ||
-      (token.crossref && target.crossref && token.key.normalize() === target.key.normalize())))
-    .map((token) => ({
-      range: token.range,
-      kind: token.declaration ? DocumentHighlightKind.Write : DocumentHighlightKind.Read,
-    }))
+  const anchors = target.kind === 'heading' || target.kind === 'caption'
+  const inventory = anchors && index && tokens.some(token => token.key !== token.key.normalize())
+    ? [...tokens, ...index.tokens().filter(token => token.uri !== uri && token.declaration)] : tokens
+  const group = anchors && new AnchorIdentity(inventory, target.key)
+  // Without a declaration, crossrefs share the NFC spelling and fragments keep their exact spelling.
+  if (group && !inventory.some(token => token.declaration && group.related(token))) {
+    const key = target.crossref ? target.key.normalize() : target.key
+    return tokens.filter(token => token.kind === target.kind && (token.crossref ? token.key.normalize() : token.key) === key)
+      .map(token => ({ range: token.range, kind: DocumentHighlightKind.Read }))
+  }
+  const matches = group
+    ? group.matches(tokens, uri, target.key, target).filter(token => token.uri === uri)
+    : tokens.filter(token => token.kind === target.kind && token.key === target.key)
+  return matches.map((token) => ({
+    range: token.range,
+    kind: token.declaration ? DocumentHighlightKind.Write : DocumentHighlightKind.Read,
+  }))
 }

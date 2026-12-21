@@ -586,3 +586,37 @@ test('nested crossref markup selects the key group throughout a collapsed link',
   assert.ok(expected?.length)
   for (const character of [4, 5, 6]) assert.deepEqual(refs(character), expected)
 })
+
+test('mixed literal and heading parents cannot silently split a citation group', () => {
+  const text = '[see:@doe][]\n\n[@doe]: /u'
+  const { index, includesFor } = includedText(text, '# see:@doe\n\n{{ child.crv }}')
+  index.update('file:///book/literal.crv', '{{ child.crv }}', 1)
+  assert.equal(renameRequest(index, child, text, { line: 2, character: 2 }, 'smith', undefined, includesFor), null)
+})
+
+test('nested punctuation cannot offer the collapsed heading label for rename', () => {
+  const text = '[go [^n]][]\n\n[^n]: Body'
+  const { index, includesFor } = includedText(text, '# go [^n]\n\n{{ child.crv }}')
+  const position = { line: 0, character: 5 }
+  assert.equal(prepareRenameRequest(index, child, text, position, undefined, { includesFor }), null)
+  assert.equal(renameRequest(index, child, text, position, 'B', undefined, includesFor), null)
+})
+
+test('snippet punctuation in incoming link text selects the local snippet', () => {
+  const text = '[go {{ $s }}][X]\n\n{$s}: hello'
+  const { index, includesFor } = includedText(text, '# X\n\n{{ child.crv }}')
+  for (const character of [4, 5, 7, 8]) {
+    assert.equal(definitionRequest(index, child, text, { line: 0, character }, undefined, undefined, undefined, includesFor)?.uri, child)
+  }
+})
+
+test('unbound labels do not read unrelated indexed leaves', () => {
+  const { index, reads, includesFor } = workspace('{{ child.crv }}')
+  for (let i = 0; i < 100; i++) index.update('file:///book/' + i + '.crv', '{{ child.crv }}', 1)
+  const file = 'file:///book/missing.crv'
+  const text = '[go][Missing]'
+  index.update(file, text, 1)
+  assert.ok(referencesRequest(index, file, text, pos, { includeDeclaration: true }, undefined, { includesFor })?.length)
+  assert.ok(renameRequest(index, file, text, pos, 'New', undefined, includesFor))
+  assert.deepEqual(reads, [])
+})

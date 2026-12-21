@@ -146,3 +146,11 @@ test('rank picks the declaration even when the competing host spells the identic
   assert.equal(definitionRequest(index, C, source, { line: 0, character: 8 })?.uri, B)
   assert.deepEqual(Object.keys(index.rename(C, { line: 0, character: 8 }, 'B')?.changes ?? {}), [B, C])
 })
+
+test('normalized crossref highlights do not absorb a same-spelling unresolved fragment', () => {
+  const source = '</#Cafe\u0301> </#Café> [go](#Cafe\u0301)'
+  const highlights = (character: number) => documentHighlights('file:///a.crv', source, { line: 0, character })
+  assert.equal(highlights(3).length, 2)
+  assert.deepEqual(highlights(3), highlights(source.indexOf('Café')))
+  assert.equal(highlights(source.lastIndexOf('Cafe')).length, 1)
+})

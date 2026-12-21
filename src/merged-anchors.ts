@@ -28,7 +28,7 @@ export class MergedAnchors {
   readonly #reached = new Set<IndexedToken>()
   readonly #external = new Map<string, IndexedToken>()
   readonly #hosts = new Map<string, IndexedToken | null>()
-  readonly #ownLiteral = new Set<IndexedToken>()
+  readonly #literal = new Set<IndexedToken>()
   readonly #implicit = new Set<IndexedToken>()
   readonly #labels = new Map<string, IndexedToken>()
   readonly #possibleLabels = new Map<string, Set<string>>()
@@ -137,7 +137,7 @@ export class MergedAnchors {
     if (token.kind === 'linkref') return this.#implicit.has(token) ? token : undefined
     const label = token.bracketStart && this.#labels.get(place(file, token.bracketStart))
     if (!label || !this.#implicit.has(label)) return undefined
-    if (!this.#ownLiteral.has(label)) return label
+    if (!this.#literal.has(label)) return label
     this.#unsafe.add(token)
     return undefined
   }
@@ -293,7 +293,7 @@ export class MergedAnchors {
       const usage = this.#usages.get(place(file, site.range.start))
       if (usage && site.implicit) {
         if (site.key) this.#implicit.add(usage)
-        else this.#ownLiteral.add(usage)
+        else this.#literal.add(usage)
       }
       const id = site.node && tree.anchored(site.node) ? site.key : undefined
       if (usage) this.#own.set(usage, this.record(usage, tree, uri, source, id))
@@ -312,7 +312,10 @@ export class MergedAnchors {
       if (usage.kind === 'linkref') {
         if (!implicit(node) || this.#bound.has(child + '\0' + usage.key) || !tree.rendered(node)) return
         const destination = tree.resolvedTarget(node).href
-        if (typeof destination !== 'string' || !destination.startsWith('#')) return
+        if (typeof destination !== 'string' || !destination.startsWith('#')) {
+          this.#literal.add(usage)
+          return
+        }
         this.#implicit.add(usage)
       }
       this.#children.add(usage)

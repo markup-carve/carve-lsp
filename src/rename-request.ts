@@ -133,6 +133,8 @@ export function prepareRenameRequest(
     if (candidate) {
       const merged = new MergedAnchors(index, incoming.includesFor, incoming.canonical, false, incoming.openUris, undefined,
         uri, candidate.declaration)
+      const proposed = index.renameTarget(uri, position)
+      if (proposed && proposed !== candidate && merged.implicitUsage(proposed)) return null
       if (merged.implicitUsage(candidate) || candidate.kind === 'citation' &&
         (merged.headingLabel(candidate) || merged.unsafe(candidate))) return null
       if (candidate.declaration && (candidate.kind === 'heading' || candidate.kind === 'caption') &&
@@ -162,7 +164,8 @@ export function renameRequest(
   const context = RenameContext.of(source, includes)
   const renamer = renamerAt(context, index, uri, position)
   if (renamer === 'none') return null
-  const fallback = renamer === 'any' && !index.tokenAt(uri, position)
+  const cursor = index.tokenAt(uri, position)
+  const fallback = renamer === 'any' && !cursor
   const contexts = new Map([[uri, context]])
   const editable = (token: IndexedToken): boolean => {
     if (includesFor && token.kind === 'linkref' && merged.implicitUsage(token)) return false
@@ -174,7 +177,8 @@ export function renameRequest(
     }
     return !contexts.get(token.uri)?.headingLabel(token)
   }
-  const merged = new MergedAnchors(index, file => file === uri ? includes : includesFor?.(file), canonical, true, openUris)
+  const merged = new MergedAnchors(index, file => file === uri ? includes : includesFor?.(file), canonical, true, openUris,
+    undefined, cursor?.kind === 'linkref' ? uri : undefined)
   if (includesFor && index.mayInclude) {
     const label = incomingCandidate(index, uri, position)
     if (label && merged.implicitUsage(label)) return null

@@ -349,7 +349,7 @@ function scanTokens(uri: string, source: string, model = referenceModel(source),
     const range = site.keyRange ?? (site.generated || site.implicit ? site.range : null)
     if (!range || (position && !contains(range, position))) continue
     const token: IndexedToken = { kind: site.kind, key: site.key, uri, declaration: site.declaration, range }
-    if (!site.declaration && (site.kind === 'footnote' || site.kind === 'linkref' && site.node?.type === 'image')) token.nestedSpan = site.range
+    if (!site.declaration && (site.kind === 'footnote' || site.kind === 'snippet' || site.kind === 'linkref' && site.node?.type === 'image')) token.nestedSpan = site.range
     if (site.kind === 'linkref' && !site.declaration && site.node?.type === 'link' && site.node.refForm !== 'shortcut') {
       token.usageStart = site.range.start
       token.usageEnd = site.range.end

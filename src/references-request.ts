@@ -27,12 +27,14 @@ export function referencesRequest(
   const merged = new MergedAnchors(index, incoming?.includesFor ?? sameResolver(includes), incoming?.canonical, false, undefined, incoming?.buffer)
   const cursor = index.tokenAt(uri, position)
   const candidate = incoming && incomingCandidate(index, uri, position, cursor)
-  if (candidate?.nestedSpan && candidate !== cursor) return localReferences(index, uri, candidate, context, merged)
+  const labels = candidate?.kind === 'linkref' && incoming
+    ? new MergedAnchors(index, incoming.includesFor, incoming.canonical, false, undefined, incoming.buffer, uri) : merged
+  if (candidate?.nestedSpan && candidate !== cursor) return localReferences(index, uri, candidate, context, labels)
   const ownLabel = candidate && includes?.resolver && source.includes('{{') &&
     (candidate.kind === 'linkref' || candidate.kind === 'citation') && crossrefUsageAt(built(), position)?.implicit
-  const implicit = candidate && !ownLabel && merged.implicitUsage(candidate)
-  const innerUsage = implicit && !merged.own(implicit) ? usageToken(index, uri, built(), position) : null
-  if (implicit && !merged.own(implicit) && !innerUsage) {
+  const implicit = candidate && !ownLabel && labels.implicitUsage(candidate)
+  const innerUsage = implicit && !labels.own(implicit) ? usageToken(index, uri, built(), position) : null
+  if (implicit && !labels.own(implicit) && !innerUsage) {
     if (inVerbatim(built(), built().offsetAt(position))) return []
     const nested = citationKeyAt(built(), position)
     if (nested === undefined || cursor?.kind === 'citation' || cursor?.kind === 'linkref' && !rangeSource(source, cursor.range).includes(':cite[')) {
@@ -65,7 +67,7 @@ export function referencesRequest(
   // The standalone index reads a collapsed reference only a merge resolves as a link reference.
   const collapsed = token.kind === 'linkref' && includes?.resolver !== undefined &&
     collapsedReferenceAt(referenceModel(source), position)
-  if (!crossrefToken && !collapsed) return localReferences(index, uri, token, context, merged)
+  if (!crossrefToken && !collapsed) return localReferences(index, uri, token, context, labels)
   // A usage is looked up as a usage, so a heading line around it does not take over. A usage that resolves in this
   // document always reaches itself; none reaching it means the id is declared elsewhere - unless a merge ran, whose
   // answer, a miss or a declaration another host shadows included, is the render's: no file is matched by spelling.
@@ -89,7 +91,7 @@ export function referencesRequest(
     const elsewhere = index.references(token.kind, token.key, context.includeDeclaration, uri, token, merged).filter((found) => found.uri !== uri)
     return context.includeDeclaration ? [{ uri, range: token.range }, ...elsewhere] : elsewhere
   }
-  if (!crossrefToken) return localReferences(index, uri, token, context, merged)
+  if (!crossrefToken) return localReferences(index, uri, token, context, labels)
   // A usage inside a heading groups other files by its own id, not by the heading the index found around it.
   const inner = token.declaration && local.usage !== undefined
   // Grouped by spelling, but in this document only usages the render writes.
