@@ -1,3 +1,4 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
@@ -33,8 +34,9 @@ test('advertises the expanded protocol surface and serves pull diagnostics', asy
 
 const pullCapabilities = { textDocument: { diagnostic: {} }, workspace: { diagnostics: { refreshSupport: true } } }
 
-async function openBroken(capabilities: unknown, context: test.TestContext): Promise<LspStdioClient> {
-  const client = LspStdioClient.spawnServer(fileURLToPath(new URL('./server.js', import.meta.url)))
+async function openBroken(capabilities: unknown, context: test.TestContext,
+  client = LspStdioClient.spawnServer(fileURLToPath(new URL('./server.js', import.meta.url))),
+): Promise<LspStdioClient> {
   context.after(() => client.stop())
   await client.request('initialize', { processId: null, capabilities, workspaceFolders: [], initializationOptions: {} })
   client.notify('initialized', {})
@@ -82,7 +84,11 @@ test('a document pull with the current result id is answered unchanged', async (
 })
 
 test('pulls sent during a burst of edits all wait for the newest version', async (context) => {
-  const client = await openBroken(pullCapabilities, context)
+  const server = spawn(process.execPath, [
+    '--import', new URL('./diagnostic-test-clock.js', import.meta.url).href,
+    fileURLToPath(new URL('./server.js', import.meta.url)), '--stdio',
+  ], { stdio: ['pipe', 'pipe', 'pipe', 'ipc'] })
+  const client = await openBroken(pullCapabilities, context, new LspStdioClient(server as ChildProcessWithoutNullStreams))
   const uri = 'untitled:broken.crv'
   const pulls: Array<Promise<unknown>> = []
   for (let version = 2; version <= 6; version++) {
@@ -91,6 +97,10 @@ test('pulls sent during a burst of edits all wait for the newest version', async
     client.notify('textDocument/didChange', { textDocument: { uri, version }, contentChanges: [{ text }] })
     pulls.push(client.request('textDocument/diagnostic', { textDocument: { uri } }))
   }
+  // JSON-RPC dispatches one message per turn. Wait for a later request to
+  // confirm every edit and pull reached the server before ending the burst.
+  await client.request('workspace/symbol', { query: '' })
+  server.send('settle')
   const reports = await Promise.all(pulls) as Array<{ kind: string, items: unknown[] }>
   assert.deepEqual(reports.map((report) => [report.kind, report.items.length]), Array(5).fill(['full', 0]))
   assert.equal(client.notifications.some((entry) => entry.method === 'workspace/diagnostic/refresh'), false)

@@ -673,7 +673,8 @@ test('a nested dependency exposed by selection remains visible on a resolver mis
     resolver: name => name === 'child.crv' ? { ok: true, id, watch: id, source: text, bytes: text.length }
       : { ok: false, id: name, denial: 'not-found' } })
   assert.deepEqual(workspaceGraph(index, { includesFor }).unresolved, [
-    { kind: 'include', from: child, to: null, key: 'missing.crv' },
+    { kind: 'include', from: child, to: null, key: 'missing.crv',
+      range: { start: { line: 1, character: 0 }, end: { line: 1, character: 17 } } },
   ])
 })
 
@@ -753,5 +754,6 @@ test('local highlights do not canonicalize or scan unrelated snapshots', () => {
 test('standalone implicit links contribute graph edges without any include', () => {
   const index = new WorkspaceIndex()
   index.update(child, '# X\n\n[go][X]', 1)
-  assert.deepEqual(workspaceGraph(index).edges, [{ kind: 'reference', from: child, to: child, key: 'X' }])
+  assert.deepEqual(workspaceGraph(index).edges, [{ kind: 'reference', from: child, to: child, key: 'X',
+    range: { start: { line: 2, character: 0 }, end: { line: 2, character: 7 } } }])
 })
