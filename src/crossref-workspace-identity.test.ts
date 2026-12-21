@@ -162,3 +162,11 @@ test('unresolved mixed-spelling fragments stay independent in both normalization
     }
   }
 })
+
+test('composed highlights consult an external decomposed heading independently of other tokens', () => {
+  for (const tail of ['', '\n\n[^Cafe\u0301]: Other']) {
+    const source = '</#Café> [go](#Café)' + tail
+    const index = indexOf({ [A]: '{id="Cafe\u0301"}\n# Title', [B]: source })
+    assert.equal(documentHighlights(B, source, { line: 0, character: 3 }, index).length, 1)
+  }
+})

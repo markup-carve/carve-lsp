@@ -54,14 +54,15 @@ export class MergedAnchors {
     private readonly includesFor: (uri: string) => IncludeOptions | undefined,
     private readonly canonical: (uri: string) => string = uri => uri, private readonly editing = false,
     private readonly openUris?: readonly string[], private readonly buffer?: (file: string) => { uri: string } | undefined,
-    private readonly focus?: string, private readonly sharedChildren = false) {}
+    private readonly focus?: string | ReadonlySet<string>, private readonly sharedChildren = false) {}
 
   active(token: IndexedToken): boolean {
-    if (!this.#built) this.build()
-    return this.#active!.active(token)
+    this.#active ??= new ActiveFiles(this.index, uri => this.file(uri), this.openUris, this.buffer)
+    return this.#active.active(token)
   }
 
   target(token: IndexedToken): IndexedToken | null | undefined {
+    if (!this.#built) this.build()
     if (!this.active(token)) return null
     if (this.#stale.has(this.file(token.uri))) return undefined
     if (this.#own.has(token)) return this.#own.get(token)
@@ -147,6 +148,7 @@ export class MergedAnchors {
   }
 
   unsafe(token: IndexedToken): boolean {
+    if (!this.#built && (token.kind === 'heading' || token.kind === 'caption' || token.kind === 'citation')) this.build()
     return this.#unsafe.has(token) || this.#stale.has(this.file(token.uri))
   }
 
@@ -169,7 +171,7 @@ export class MergedAnchors {
 
   private build(visit?: MergeVisitor): void {
     this.#built = true
-    this.#active = new ActiveFiles(this.index, uri => this.file(uri), this.openUris, this.buffer)
+    this.#active ??= new ActiveFiles(this.index, uri => this.file(uri), this.openUris, this.buffer)
     const { chosen, aliases } = this.#active
     const sources = [...chosen.values()]
     if (!sources.some(doc => doc.source.includes('{{'))) return

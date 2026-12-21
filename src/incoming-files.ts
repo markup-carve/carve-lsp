@@ -47,7 +47,7 @@ export function directives(index: WorkspaceIndex, source: string): Directive[] {
 }
 
 /** Only candidate parents need a full merge for a single definition request. */
-export function incomingFiles(index: WorkspaceIndex, active: ActiveFiles, focus: string, canonical: (uri: string) => string,
+export function incomingFiles(index: WorkspaceIndex, active: ActiveFiles, focus: string | ReadonlySet<string>, canonical: (uri: string) => string,
   options: (uri: string) => IncludeOptions | undefined, sharedChildren = false): Set<string> {
   const uncertain = new Set<string>()
   const parents = new Map<string, Set<string>>()
@@ -56,8 +56,8 @@ export function incomingFiles(index: WorkspaceIndex, active: ActiveFiles, focus:
     if (directives(index, doc.source).some(d => d.partial && !d.code)) uncertain.add(file)
     const bases = new Set([file, doc.uri, ...active.aliases.get(file) ?? []])
     for (const base of bases) {
-      for (const edge of scanFileDependencies(index, base, doc.source, true)) {
-        if (!edge.to) continue
+      for (const edge of scanFileDependencies(index, base, doc.source, typeof focus === 'string')) {
+        if (edge.kind !== 'include' || !edge.to) continue
         const child = canonical(edge.to)
         if (!active.chosen.has(child)) uncertain.add(file)
         // Declaration safety also depends on other roots sharing a descendant usage.
@@ -67,11 +67,11 @@ export function incomingFiles(index: WorkspaceIndex, active: ActiveFiles, focus:
     }
   }
   const roots = new Set<string>()
-  const target = canonical(focus)
+  const targets = typeof focus === 'string' ? [canonical(focus)] : [...focus].map(canonical)
   for (const file of uncertain) roots.add(file)
-  pruneLeafReads(active, parents.get(target), roots, options)
-  if (active.chosen.get(target)?.source.includes('{{')) roots.add(target)
-  const pending = [target, ...roots]
+  if (typeof focus === 'string') pruneLeafReads(active, parents.get(targets[0]!), roots, options)
+  for (const target of targets) if (active.chosen.get(target)?.source.includes('{{')) roots.add(target)
+  const pending = [...targets, ...roots]
   while (pending.length) {
     for (const parent of parents.get(pending.pop()!) ?? []) {
       if (roots.has(parent)) continue

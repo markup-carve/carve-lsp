@@ -81,7 +81,9 @@ export function definitionLookup(
   const location = otherDefinition(uri, source, model, line, position, includes)
   if (!location && source.includes(':cite[')) {
     const offset = model.offsetAt(position)
-    if (citationNodes(model).some(node => node.role === 'use' && node.start <= offset && offset < node.end)) {
+    const nested = siteAt(model, position, site => !site.declaration && site.kind === 'linkref')
+    if (citationNodes(model).some(node => node.role === 'use' && node.start <= offset && offset < node.end &&
+      (!nested || model.offsetAt(nested.range.start) < node.start || model.offsetAt(nested.range.end) > node.end))) {
       return { location: null, final: false, inCitation: true }
     }
   }

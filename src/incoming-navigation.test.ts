@@ -643,3 +643,21 @@ test('visible and partially exposed usages in the same file return the same refe
   assert.equal(refs(3, 11)?.length, 2)
   assert.deepEqual(refs(0, 7), refs(3, 11))
 })
+
+test('citation rename does not replay roots unrelated to the edited files', () => {
+  const { index, includesFor, reads } = workspace('{{ child.crv }}')
+  for (let i = 0; i < 100; i++) index.update('file:///book/' + i + '.crv', '{{ child.crv }}', 1)
+  const text = '[@doe]\n\n[@doe]: /u'
+  const file = 'file:///book/notes.crv'
+  index.update(file, text, 1)
+  assert.equal(renameRequest(index, file, text, { line: 0, character: 2 }, 'smith', undefined, includesFor)?.changes?.[file]?.length, 2)
+  assert.deepEqual(reads, [])
+})
+
+test('links inside a citation extension resolve through their parent', () => {
+  const text = ':cite[[go][Title]]'
+  const { index, includesFor } = includedText(text, '# Title\n\n{{ child.crv }}')
+  for (const character of [7, 11]) {
+    assert.equal(definitionRequest(index, child, text, { line: 0, character }, undefined, undefined, undefined, includesFor)?.uri, root)
+  }
+})

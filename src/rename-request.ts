@@ -177,8 +177,11 @@ export function renameRequest(
     }
     return !contexts.get(token.uri)?.headingLabel(token)
   }
+  const focus = cursor?.kind === 'citation'
+    ? new Set(index.tokens().filter(item => item.kind === 'citation' && item.key === cursor.key).map(item => item.uri))
+    : cursor?.kind === 'linkref' ? uri : undefined
   const merged = new MergedAnchors(index, file => file === uri ? includes : includesFor?.(file), canonical, true, openUris,
-    undefined, cursor?.kind === 'linkref' ? uri : undefined)
+    undefined, focus)
   if (includesFor && index.mayInclude) {
     const label = incomingCandidate(index, uri, position)
     if (label && merged.implicitUsage(label)) return null

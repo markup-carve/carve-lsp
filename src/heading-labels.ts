@@ -34,6 +34,14 @@ export function incomingCandidate(index: WorkspaceIndex, uri: string, position: 
       if (line && ['@', '+@', '-@'].includes(line.slice(position.character, citation.range.start.character))) return citation
     }
   }
+  if (cursor?.kind === 'citation' && cursor.marked && cursor.citeStart !== undefined) {
+    const inner = labelAt(index, uri, position)
+    if (inner?.usageStart) {
+      const prefix = index.source(uri)?.replace(/\r\n?/g, '\n').slice(0, cursor.citeStart).split('\n')
+      if (prefix && (inner.usageStart.line >= prefix.length ||
+        inner.usageStart.line === prefix.length - 1 && inner.usageStart.character > prefix.at(-1)!.length)) return inner
+    }
+  }
   if (cursor?.kind === 'linkref') {
     const inner = labelAt(index, uri, position)
     if (inner?.nestedSpan) return inner
