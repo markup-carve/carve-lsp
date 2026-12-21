@@ -27,8 +27,10 @@ test('graph maps merged implicit sites back to full and collapsed labels (#785)'
   for (const text of ['[Child][]', '[go][Child]', '> [go][Child]{.link}']) {
     const { index, includes } = book(text, '# Child\n')
     const graph = workspaceGraph(index, { includesFor: () => includes })
+    const character = text.indexOf('Child')
+    const range = { start: { line: 2, character }, end: { line: 2, character: character + 5 } }
     assert.deepEqual(graph.edges.filter(edge => edge.kind === 'reference'), [
-      { kind: 'reference', from: root, to: child, key: 'Child' },
+      { kind: 'reference', from: root, to: child, key: 'Child', range },
     ])
   }
 })

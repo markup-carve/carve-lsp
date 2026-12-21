@@ -23,6 +23,7 @@ export interface ReferenceSite {
   range: Range
   /** The identifier as written, or null when it is not written (a generated id, an implicit `[Heading][]`). */
   keyRange: Range | null
+  fragmentRange?: Range
   /** A parser-derived heading id with no authored identifier. */
   generated?: boolean
   /** An unbound `[Heading][]` or `[text][Heading]` the engine resolved to a heading; `label` holds the label as written. */
@@ -279,9 +280,17 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
         }
         if (href.startsWith('#') && href.length > 1) {
           const id = href.slice(1)
+          const close = linkTextClose(text, node, at.start + 1, at.end)
+          const opener = close < 0 ? null : /^\]\(\s*<?/.exec(text.slice(close, at.end))
+          const hash = close + (opener?.[0].length ?? 0)
+          const boundary = text[hash + href.length] ?? ''
+          const complete = opener?.[0].endsWith('<') ? boundary === '>' : /[\s)]/.test(boundary)
+          const fragmentRange = opener && complete && hash + href.length < at.end && text.startsWith(href, hash)
+            ? range(hash + 1, hash + href.length) : range(at.start, at.end)
+          // Keep the existing rename safety checks independent of navigation.
           const keyStart = text.lastIndexOf(`#${id}`, at.end) + 1
           const keyRange = keyStart > at.start ? range(keyStart, keyStart + id.length) : null
-          sites.push({ kind: 'heading', key: id, declaration: false, node, range: range(at.start, at.end), keyRange })
+          sites.push({ kind: 'heading', key: id, declaration: false, node, range: range(at.start, at.end), keyRange, fragmentRange })
         }
         return
       }

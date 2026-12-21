@@ -2,7 +2,7 @@ import { directives, incomingFiles, scanFileDependencies } from './incoming-file
 import { portableIncludePaths } from './include-paths.js'
 import { ActiveFiles } from './active-files.js'
 import { hostShape } from './host-shape.js'
-import type { Position, TextEdit } from 'vscode-languageserver-types'
+import type { Position, Range, TextEdit } from 'vscode-languageserver-types'
 import { walkNodes } from './ast-walk.js'
 import { diskIncludes } from './disk-includes.js'
 import { AnchorReplay, implicitReference } from './anchor-replay.js'
@@ -13,7 +13,8 @@ import type { IncludeOptions } from './includes.js'
 import { referenceModel } from './reference-sites.js'
 import type { IndexedToken, WorkspaceIndex } from './workspace-index.js'
 
-type MergeVisitor = (uri: string, source: string, model: ReturnType<typeof referenceModel> | null, options: IncludeOptions) => void
+type MergeVisitor = (uri: string, source: string, model: ReturnType<typeof referenceModel> | null, options: IncludeOptions,
+  stale?: ReadonlySet<string>) => void
 
 function normalized(source: string): string {
   return source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
@@ -58,6 +59,19 @@ export class MergedAnchors {
   active(token: IndexedToken): boolean {
     this.#active ??= new ActiveFiles(this.index, uri => this.file(uri), this.openUris, this.buffer)
     return this.#active.active(token)
+  }
+
+  linkBase(uri: string): string {
+    return this.#active?.linkBase(this.file(uri)) ?? uri
+  }
+
+  /** Resolver coordinates omit a leading BOM and only apply to the snapshot read. */
+  indexedRange(uri: string, range: Range, stale: ReadonlySet<string> = this.#stale): Range | undefined {
+    const child = this.file(uri)
+    if (stale.has(child)) return undefined
+    if (range.start.line !== 0 || !this.#active?.chosen.get(child)?.source.startsWith('\uFEFF')) return range
+    const shift = (pos: Position) => pos.line === 0 ? { line: 0, character: pos.character + 1 } : pos
+    return { start: shift(range.start), end: shift(range.end) }
   }
 
   target(token: IndexedToken): IndexedToken | null | undefined {
@@ -265,6 +279,7 @@ export class MergedAnchors {
     visit?: MergeVisitor): void {
     const paths = options.paths ?? portableIncludePaths
     const opened = new Set<string>()
+    const stale = new Set<string>()
     const check: NonNullable<IncludeOptions['resolver']> = (path, context) => {
       const result = options.resolver!(path, context)
       if (result.ok && result.watch) {
@@ -272,13 +287,16 @@ export class MergedAnchors {
         opened.add(address)
         const child = this.file(address)
         const indexed = this.#active!.chosen.get(child)
-        if (indexed && normalized(indexed.source) !== normalized(result.source)) this.#stale.add(child)
+        if (indexed && normalized(indexed.source) !== normalized(result.source)) {
+          stale.add(child)
+          this.#stale.add(child)
+        }
       }
       return result
     }
     const reads = this.editing ? new ResolverRecord(check) : undefined
     const model = referenceModel(source, withResolver(options, reads?.recording ?? check))
-    visit?.(uri, source, model, options)
+    visit?.(uri, source, model, options, stale)
     const tree = model.crossref
     if (!tree?.merged) return
     const file = this.file(uri)
@@ -302,10 +320,9 @@ export class MergedAnchors {
       const at = tree.span(node.pos as SourcePosition)
       if (!at) return
       const child = this.file(at.uri)
-      if (this.#stale.has(child)) return
-      const start = at.range.start
-      const bom = start.line === 0 && this.#active!.chosen.get(child)?.source.startsWith('\uFEFF')
-      const usage = this.#usages.get(place(child, bom ? { line: 0, character: start.character + 1 } : start))
+      const range = this.indexedRange(at.uri, at.range)
+      if (!range) return
+      const usage = this.#usages.get(place(child, range.start))
       if (!usage) return
       if (usage.kind === 'linkref') {
         if (!implicit(node) || this.#bound.has(child + '\0' + usage.key) || !tree.rendered(node)) return

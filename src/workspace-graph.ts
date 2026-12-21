@@ -1,11 +1,13 @@
 import { headingLabels } from './heading-labels.js'
 import { portableIncludePaths } from './include-paths.js'
 import { MergedAnchors } from './merged-anchors.js'
+import { diskIncludes } from './disk-includes.js'
 import { ActiveFiles } from './active-files.js'
-import { scanFileDependencies } from './incoming-files.js'
-import { type Position } from 'vscode-languageserver-types'
+import { type Dependency, invalidInclude, continuation, directTarget, directiveInBlock, fileDirectory, fileEdge, scanFileDependencies } from './incoming-files.js'
+import { type Position, type Range } from 'vscode-languageserver-types'
 import { modelDefinitions, usageDefinitions, type DefinitionLookup } from './definition.js'
-import { walkNodes } from './ast-walk.js'
+import type { CrossrefModel } from './crossref-model.js'
+import { walkNodes, type AstNode } from './ast-walk.js'
 import type { Position as SourcePosition } from './engine.js'
 import { WorkspaceAnchors, workspaceDefinition } from './definition-request.js'
 import { type IncludeOptions } from './includes.js'
@@ -18,6 +20,7 @@ export interface WorkspaceGraphEdge {
   from: string
   to: string | null
   key: string
+  range: Range
 }
 
 export interface WorkspaceGraphSnapshot {
@@ -54,7 +57,7 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
   let files: ActiveFiles | undefined
   const active = canonical && (options.openUris || options.includesFor && documents.some(doc => doc.source.includes('{{')) || index.sources().some(doc => doc.disk))
     ? () => files ??= new ActiveFiles(index, canonical, options.openUris) : undefined
-  const { merged, resolved, bases, excluded, includesFor, nested } = graphMerges(index, options, canonical, active?.())
+  const { merged, resolved, bases, excluded, includesFor, nested, selectedPaths } = graphMerges(index, options, canonical, active?.())
   const cache = lookupCache(index, known)
   const edges: WorkspaceGraphEdge[] = []
 
@@ -77,21 +80,25 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
       edges.push({
         kind: token.kind === 'citation' ? 'citation' : 'reference',
         from: document.uri,
+        range: token.fragmentRange ?? token.range,
         to: definition ? indexedUri(definition.uri) : null,
         key: token.crossref && local.usage ? local.usage.key : token.key,
       })
     }
-    for (const dependency of dependencies(index, document, bases.get(file), known, indexedUri, selected?.get(file)?.disk ? file : document.uri)) {
+    const paths = selectedPaths.get(file)
+    const roots = bases.get(file) ?? (hasBraces && options.includesFor ? dependencyBases(file, files, includesFor) : undefined)
+    const local = dependencies(index, document, roots, known, indexedUri, files?.linkBase(file) ?? document.uri, paths)
+    const extra = nested.get(file)
+    if (extra) {
+      for (const edge of extra) local.push({ ...edge, from: document.uri })
+    }
+    if (extra || paths) local.sort(dependencyOrder)
+    for (const dependency of local) {
       const target = dependency.to && indexedUri(dependency.to)
       edges.push({ ...dependency, to: target && known.has(target) ? target : null })
     }
   }
 
-  for (const edge of nested) {
-    const from = selected?.get(canonical?.(edge.from) ?? edge.from)?.uri ?? indexedUri(edge.from)
-    const to = edge.to && indexedUri(edge.to)
-    if (known.has(from)) edges.push({ ...edge, from, to: to && known.has(to) ? to : null })
-  }
   const successes = new Set(edges.filter(edge => edge.kind === 'include' && edge.to).map(edge => edge.from + '\0' + edge.key))
   const unique = dedupeEdges(edges.filter(edge => edge.kind !== 'include' || edge.to || !successes.has(edge.from + '\0' + edge.key)))
   return {
@@ -212,13 +219,20 @@ function positionKey(position: Position): string {
 }
 
 function dedupeEdges(edges: WorkspaceGraphEdge[]): WorkspaceGraphEdge[] {
-  const seen = new Set<string>()
-  return edges.filter((edge) => {
-    const identity = `${edge.kind}\0${edge.from}\0${edge.to ?? ''}\0${edge.key}`
-    if (seen.has(identity)) return false
-    seen.add(identity)
-    return true
-  })
+  const unique = new Map<string, WorkspaceGraphEdge>()
+  for (const edge of edges) {
+    retainFirst(unique, `${edge.kind}\0${edge.from}\0${edge.to ?? ''}\0${edge.key}`, edge)
+  }
+  return [...unique.values()]
+}
+
+// Merged and opaque usages can arrive after a later occurrence in the same source.
+function retainFirst(edges: Map<string, WorkspaceGraphEdge>, key: string, edge: WorkspaceGraphEdge): void {
+  const prior = edges.get(key)?.range.start
+  const start = edge.range.start
+  if (!prior || start.line < prior.line || (start.line === prior.line && start.character < prior.character)) {
+    edges.set(key, edge)
+  }
 }
 
 function cachedCanonical(resolve?: (uri: string) => string): typeof resolve {
@@ -239,9 +253,10 @@ function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: Gr
     ? new MergedAnchors(index, includesFor, canonical, false, options.openUris) : undefined
   const resolved = new Map<string, Map<string, DefinitionLookup>>()
   const bases = new Map<string, Set<string>>()
-  const nested: WorkspaceGraphEdge[] = []
+  const nested = new Map<string, WorkspaceGraphEdge[]>()
+  const selectedPaths = new Map<string, Dependency[]>()
   const excluded = new Set<IndexedToken>()
-  merged?.collect((uri, source, model, config) => {
+  merged?.collect((uri, source, model, config, stale) => {
     const file = canonical?.(uri) ?? uri
     if (config.sourcePath) {
       const base = (config.paths ?? portableIncludePaths).toUri(config.sourcePath)
@@ -249,11 +264,22 @@ function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: Gr
     }
     if (!model) return
     const tree = model.crossref
-    if (tree?.merged) walkNodes(tree.targets, node => {
-      if (node.type !== 'include' || !node.pos || !('file' in node.pos) || typeof node.path !== 'string') return
-      const from = tree.fileOf(node.pos as SourcePosition)?.uri
-      const to = typeof node.file === 'string' ? tree.includedUri(node.file) ?? null : null
-      if (from) nested.push({ kind: 'include', from, to, key: node.path })
+    if (tree?.merged) walkNodes(tree.targets, (node, ancestors) => {
+      if (node.type === 'text') {
+        const item = nestedContinuation(tree, node, ancestors, merged, stale)
+        if (!item) return
+        const child = canonical?.(item.uri) ?? item.uri
+        const paths = selectedPaths.get(child) ?? []
+        paths.push(item)
+        selectedPaths.set(child, paths)
+        return
+      }
+      const edge = nestedEdge(tree, node, merged, stale)
+      if (!edge) return
+      const child = canonical?.(edge.from) ?? edge.from
+      const group = nested.get(child) ?? []
+      group.push(edge)
+      nested.set(child, group)
     })
     const skip = headingLabels(model)
     for (const token of index.tokens(active?.chosen.get(file)?.uri ?? uri)) {
@@ -266,26 +292,90 @@ function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: Gr
     }
     resolved.set(file, lookups)
   })
-  return { merged, resolved, bases, excluded, includesFor, nested }
+  return { merged, resolved, bases, excluded, includesFor, nested, selectedPaths }
+}
+
+// Continuation-only files and selected children may never run as standalone roots.
+function dependencyBases(file: string, active: ActiveFiles | undefined,
+  includesFor: (uri: string) => IncludeOptions | undefined): Set<string> {
+  const doc = active?.chosen.get(file)
+  const roots = doc?.disk && active ? diskIncludes(file, active.aliases.get(file)!, includesFor)
+    : [{ includes: includesFor(doc?.uri ?? file) }]
+  const bases = new Set<string>()
+  for (const { includes } of roots) {
+    if (includes?.sourcePath) bases.add((includes.paths ?? portableIncludePaths).toUri(includes.sourcePath))
+  }
+  return bases
+}
+
+const dependencyKinds: readonly WorkspaceEdgeKind[] = ['asset', 'document-link', 'include']
+
+function dependencyOrder(a: WorkspaceGraphEdge, b: WorkspaceGraphEdge): number {
+  return dependencyKinds.indexOf(a.kind) - dependencyKinds.indexOf(b.kind)
+    || a.range.start.line - b.range.start.line || a.range.start.character - b.range.start.character
 }
 
 function dependencies(index: WorkspaceIndex, doc: { uri: string, source: string }, bases: Set<string> | undefined,
-  known: Set<string>, indexedUri: (uri: string) => string, linkBase: string): WorkspaceGraphEdge[] {
-  if (!bases || bases.size < 2) return scanFileDependencies(index, doc.uri, doc.source, false, bases?.values().next().value, linkBase)
+  known: Set<string>, indexedUri: (uri: string) => string, linkBase: string, paths?: readonly Dependency[]): WorkspaceGraphEdge[] {
+  if (!bases || bases.size < 2) return scanFileDependencies(index, doc.uri, doc.source, false, bases?.values().next().value, linkBase, paths)
   const edges = new Map<string, WorkspaceGraphEdge>()
   const misses = new Map<string, WorkspaceGraphEdge>()
   const resolved = new Set<string>()
   for (const base of bases ?? [doc.uri]) {
-    for (const edge of scanFileDependencies(index, doc.uri, doc.source, false, base, linkBase)) {
+    for (const edge of scanFileDependencies(index, doc.uri, doc.source, false, base, linkBase, paths)) {
       const key = edge.kind + '\0' + edge.key
       const target = edge.to && indexedUri(edge.to)
-      if (!target || !known.has(target)) misses.set(key, edge)
+      if (!target || !known.has(target)) retainFirst(misses, key, edge)
       else {
         resolved.add(key)
-        edges.set(key + '\0' + target, edge)
+        retainFirst(edges, key + '\0' + target, edge)
       }
     }
   }
   for (const [key, edge] of misses) if (!resolved.has(key)) edges.set(key, edge)
   return [...edges.values()]
+}
+
+function nestedContinuation(tree: CrossrefModel, node: AstNode, ancestors: readonly AstNode[],
+  merged: MergedAnchors, stale?: ReadonlySet<string>): (Dependency & { uri: string }) | undefined {
+  if (!node.pos || !('file' in node.pos) || typeof node.value !== 'string' || !node.value.includes('{{')) return
+  const file = tree.fileOf(node.pos as SourcePosition)
+  if (!file) return
+  const item = continuation(node, ancestors, file.lines)
+  if (!item) return
+  const range = merged.indexedRange(file.uri, item.range, stale)
+  if (range) return { uri: file.uri, path: item.path, range }
+}
+
+function nestedEdge(tree: CrossrefModel, node: AstNode, merged: MergedAnchors,
+  stale?: ReadonlySet<string>): WorkspaceGraphEdge | undefined {
+  if (!node.pos || !('file' in node.pos)) return
+  if (node.type !== 'include' && node.type !== 'link' && node.type !== 'image') return
+  const site = tree.span(node.pos as SourcePosition)
+  if (!site) return
+  if (node.type !== 'include') {
+    const target = directTarget(node)
+    const range = merged.indexedRange(site.uri, site.range, stale)
+    const base = fileDirectory(merged.linkBase(site.uri))
+    if (!target || !range || !base) return
+    return fileEdge(site.uri, node.type === 'image' ? 'asset' : 'document-link', { path: target, range }, base)
+  }
+  const file = tree.fileOf(node.pos as SourcePosition)
+  if (!file || typeof node.path !== 'string' || invalidInclude(node)) return
+  const range = merged.indexedRange(site.uri, nestedDirectiveRange(file.lines, site.range), stale)
+  if (!range) return
+  const to = typeof node.file === 'string' ? tree.includedUri(node.file) ?? null : null
+  return { kind: 'include', from: site.uri, to, key: node.path, range }
+}
+
+function nestedDirectiveRange(lines: string[], block: Range): Range {
+  for (let line = block.start.line; line <= block.end.line; line++) {
+    const text = lines[line] ?? ''
+    const start = line === block.start.line ? block.start.character : 0
+    const directive = directiveInBlock(text.slice(start, line === block.end.line ? block.end.character : undefined))
+    if (!directive) continue
+    const end = start + directive[0].length
+    return { start: { line, character: end - directive[1]!.length }, end: { line, character: end } }
+  }
+  return block
 }

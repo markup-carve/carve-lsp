@@ -27,6 +27,12 @@ export class ActiveFiles {
     for (const doc of sources) if (chosen.get(canonical(doc.uri)) !== doc) this.#ignored.add(doc.uri)
   }
 
+  /** Open buffers resolve relative to their editor URI, disk reads to the canonical path. */
+  linkBase(file: string): string {
+    const doc = this.chosen.get(file)
+    return doc && !doc.disk ? doc.uri : file
+  }
+
   active(token: IndexedToken): boolean {
     return !this.#ignored.has(token.uri)
   }

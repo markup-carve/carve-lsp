@@ -20,6 +20,7 @@ import { type InlineNode } from './engine.js'
 export type IndexedKind = 'heading' | 'caption' | 'footnote' | 'linkref' | 'citation' | 'snippet'
 
 export interface IndexedToken {
+  fragmentRange?: Range
   kind: IndexedKind
   key: string
   uri: string
@@ -350,6 +351,7 @@ function scanTokens(uri: string, source: string, model = referenceModel(source),
     const range = opaque ? site.range : site.keyRange ?? (site.generated ? site.range : null)
     if (!range || (position && !contains(range, position))) continue
     const token: IndexedToken = { kind: site.kind, key: site.key, uri, declaration: site.declaration, range }
+    if (site.fragmentRange) token.fragmentRange = site.fragmentRange
     if ((site.kind === 'heading' || site.unbound) && !site.declaration) token.usageRange = site.range
     if (token.usageRange && site.node && model.crossref && !model.crossref.emits(site.node)) token.hiddenUsage = site.range
     if (opaque) token.opaque = true
