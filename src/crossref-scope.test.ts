@@ -129,9 +129,10 @@ test('a chain of snippet uses expands each snippet once', () => {
   let source = '{$s0}: end[^n].\n\n'
   for (let level = 1; level <= 40; level++) source += `{$s${level}}: {{ $s${level - 1} }} {{ $s${level - 1} }}\n\n`
   source += 'Use {{ $s40 }}.\n\n[^n]: {#x}\n    # Deep\n\nSee </#x>.\n'
-  const started = performance.now()
+  const started = process.cpuUsage()
   assert.equal(definitionLine(source, 'x'), refLine(source) - 2)
-  assert.ok(performance.now() - started < 1000)
+  const { user, system } = process.cpuUsage(started)
+  assert.ok((user + system) / 1000 < 1000, `Snippet chain used ${user + system} µs of CPU time`)
 })
 
 test('snippet expansion stops at the engine depth limit and never overflows the stack', () => {

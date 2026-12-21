@@ -241,7 +241,7 @@ function refuse(seam: Seam | undefined, key: string, refusal: Refusal): void {
 const RESOLVER_CODES = new Set(['include-not-found', 'include-outside-root', 'include-unreadable'])
 const DEFAULT_MAX_RESOLVER_CALLS = 1000
 const DEFAULT_MAX_WARNINGS = 100
-const ENGINE_MAX_DEPTH = 16
+export const ENGINE_MAX_DEPTH = 16
 // What the engine refuses as non-text (C2-N-011): a NUL or a lone surrogate. It is charged nothing.
 const NON_TEXT = /\0|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
 

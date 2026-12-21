@@ -23,6 +23,10 @@ export function reachedCount(doc: Document): number {
   return scopeOf(doc).reached
 }
 
+export function inExpandedBody(doc: Document, node: AstNode): boolean {
+  return scopeOf(doc).expandedBody.has(node)
+}
+
 /** Whether the render places any footnote: a note reached from rendered content. */
 export function rendersNotes(doc: Document): boolean {
   return scopeOf(doc).notes
@@ -45,7 +49,7 @@ export function resolvedNode<T>(doc: Document, node: T): T {
   return (scopeOf(doc).resolved.get(node as AstNode) as T | undefined) ?? node
 }
 
-type Scope = { nodes: AstNode[], resolved: Map<AstNode, AstNode>, notes: boolean, reached: number, members?: Set<unknown> }
+type Scope = { expandedBody: Set<AstNode>, nodes: AstNode[], resolved: Map<AstNode, AstNode>, notes: boolean, reached: number, members?: Set<unknown> }
 
 const scopeByDoc = new WeakMap<Document, Scope>()
 const completeDocs = new WeakMap<Document, SnippetGate | undefined>()
@@ -74,27 +78,29 @@ function collectScope(doc: Document): Scope {
   // Snippet expansion is the one step `parse` skips and a render runs; without a use the two trees resolve alike. A
   // render with uses only in captions expands nothing either (carve-js 6674), so its caption labels and numbers are
   // the parse tree's (#741).
-  if (!own.sawSnippetUse || !own.captionSnippets) return { nodes: own.nodes, resolved: new Map(), notes: own.notes, reached: own.reached }
+  if (!own.sawSnippetUse || !own.captionSnippets) return { expandedBody: own.expandedBody, nodes: own.nodes, resolved: new Map(), notes: own.notes, reached: own.reached }
   let view: AstNode
   try {
     view = renderView(doc) as unknown as AstNode
   } catch {
     // A tree the resolve stage refuses keeps the parse tree: snippet uses then count as unexpanded.
-    return { nodes: own.nodes, resolved: new Map(), notes: own.notes, reached: own.reached }
+    return { expandedBody: own.expandedBody, nodes: own.nodes, resolved: new Map(), notes: own.notes, reached: own.reached }
   }
   const twins = twinsOf(view, doc as unknown as AstNode)
   const walk = new ScopeWalk(view, complete, doc as unknown as AstNode, selection)
   const nodes: AstNode[] = []
   const resolved = new Map<AstNode, AstNode>()
+  const expandedBody = new Set<AstNode>()
   let reached = 0
   walk.nodes.forEach((copy, index) => {
     const twin = twins.get(copy)
     if (twin === undefined || resolved.has(twin)) return
     resolved.set(twin, copy)
     nodes.push(twin)
+    if (walk.expandedBody.has(copy)) expandedBody.add(twin)
     if (index < walk.reached) reached = nodes.length
   })
-  return { nodes, resolved, notes: walk.notes, reached }
+  return { expandedBody, nodes, resolved, notes: walk.notes, reached }
 }
 
 /**
@@ -201,7 +207,7 @@ type Snippet = { node: AstNode, scope: NoteScope }
 class ScopeWalk {
   readonly nodes: AstNode[] = []
   private readonly seen = new Set<AstNode>()
-  private readonly pending: Array<{ note: AstNode, scope: NoteScope }> = []
+  private readonly pending: Array<{ note: AstNode, scope: NoteScope, active: boolean }> = []
   // Whether a note was reached before the fallbacks that keep notes in scope without rendering them.
   notes = false
   // How many of `nodes` the render reaches, before the fallbacks.
@@ -214,6 +220,8 @@ class ScopeWalk {
   sawSnippetUse = false
   private drained = 0
   // The snippets whose expanded copies the walk reached.
+  private active = false
+  readonly expandedBody = new Set<AstNode>()
   private readonly expanded = new Set<string>()
   private expands: boolean | undefined
 
@@ -224,6 +232,7 @@ class ScopeWalk {
     this.drain()
     this.reached = this.nodes.length
     this.notes = this.pending.length > 0
+    const rendered = new Set(this.expanded)
     // An unresolved include may reference any root footnote, so with one present none is ruled out - in a standalone
     // file; a complete document's unresolved include renders nothing.
     if (this.unresolvedInclude && !complete) for (const note of this.root.notes.values()) this.queue(note, this.root)
@@ -231,7 +240,10 @@ class ScopeWalk {
     // Another file may use a snippet defined here: what its body references stays in scope, after the local uses. A
     // complete document has no other file: only the bodies the render expanded count.
     for (const [name, { node, scope }] of this.snippets) {
-      if (!complete || this.expanded.has(name)) this.walkBody(node.children ?? [], scope)
+      const active = rendered.has(name)
+      if (complete && !active) continue
+      this.active = active
+      this.walkBody(node.children ?? [], scope)
     }
     this.drain()
   }
@@ -278,7 +290,8 @@ class ScopeWalk {
 
   private drain(): void {
     for (; this.drained < this.pending.length; this.drained++) {
-      const { note, scope } = this.pending[this.drained]!
+      const { note, scope, active } = this.pending[this.drained]!
+      this.active = active
       this.walkBody(note.children ?? [], scope)
     }
   }
@@ -286,7 +299,7 @@ class ScopeWalk {
   private queue(note: AstNode, scope: NoteScope): void {
     if (this.seen.has(note)) return
     this.seen.add(note)
-    this.pending.push({ note, scope })
+    this.pending.push({ note, scope, active: this.active })
   }
 
   // Iterative: an expanded snippet chain can nest inlines deeper than the call stack.
@@ -345,6 +358,7 @@ class ScopeWalk {
     if (node.pos !== undefined && !this.seen.has(node)) {
       this.seen.add(node)
       this.nodes.push(node)
+      if (this.active) this.expandedBody.add(node)
     }
     if (node.type === 'footnote_ref' && typeof node.key === 'string') {
       const note = scope.lookUp(node.key)

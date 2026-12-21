@@ -1,5 +1,5 @@
 import { type Position, type Range, type WorkspaceEdit } from 'vscode-languageserver-types'
-import { referenceModel, siteAt, type ReferenceModel, type ReferenceSite } from './reference-sites.js'
+import { contains, referenceModel, siteAt, type ReferenceModel, type ReferenceSite } from './reference-sites.js'
 
 /** Footnote and link-reference labels the parser read, with the range of the label text. */
 function labelSites(model: ReferenceModel): ReferenceSite[] {
@@ -20,8 +20,7 @@ export function prepareRename(
   const site = labelAt(model, position)
   if (!site) return null
   const range = site.keyRange!
-  const line = model.lines[range.start.line] ?? ''
-  return { range, placeholder: line.slice(range.start.character, range.end.character) }
+  return { range, placeholder: model.text.slice(model.offsetAt(range.start), model.offsetAt(range.end)) }
 }
 
 /** Rename every occurrence of the label under the cursor (within its kind). */
@@ -44,8 +43,4 @@ export function renameEdits(
     .map((site) => ({ range: site.keyRange!, newText: trimmed }))
 
   return { changes: { [uri]: edits } }
-}
-
-function contains(range: Range, position: Position): boolean {
-  return position.line === range.start.line && position.character >= range.start.character && position.character <= range.end.character
 }

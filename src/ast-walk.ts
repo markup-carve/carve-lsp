@@ -30,3 +30,13 @@ export function walkNodes(root: unknown, visit: (node: AstNode, ancestors: reado
   }
   walk(root)
 }
+
+/** Only complete parser positions can identify a host in the rendered tree. */
+export function sourcePosition(pos: AstNode['pos']): import('./engine.js').Position | undefined {
+  return completePosition(pos) ? pos : undefined
+}
+
+function completePosition(pos: AstNode['pos']): pos is import('./engine.js').Position {
+  return pos !== undefined && pos.startOffset !== undefined && pos.endOffset !== undefined &&
+    pos.startLine !== undefined && pos.endLine !== undefined && pos.startColumn !== undefined && pos.endColumn !== undefined
+}
