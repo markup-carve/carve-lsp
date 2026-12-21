@@ -40,6 +40,17 @@ function inventory(index: WorkspaceIndex, source: string): Inventory {
   return result
 }
 
+/** Exclude attribute, comment and caption prefixes within an include block. */
+export function directiveInBlock(block: string): RegExpExecArray | null {
+  return /^[^{%^\n]*(\{\{.*\}\})/m.exec(block)
+}
+
+function escapedOpener(source: string, at: number): boolean {
+  let start = at
+  while (start && source[start - 1] === '\\') start--
+  return (at - start) % 2 === 1
+}
+
 function collectDependencies(source: string, result: Inventory): void {
   const text = source.replace(/\r\n?/g, '\n')
   const bom = text.startsWith('\uFEFF') ? 1 : 0
@@ -60,7 +71,7 @@ function collectDependencies(source: string, result: Inventory): void {
       const options = node.options as { code?: boolean } | undefined
       // A block position can also cover preceding attributes and a following caption.
       const block = normalized.slice(start, end)
-      const directive = /^[^{\n]*(\{\{.*\}\})/m.exec(block)
+      const directive = directiveInBlock(block)
       const after = directive ? start + directive.index + directive[0].length : end
       const range = rangeAt(directive ? after - directive[1]!.length : start, after)
       result.includes.push({ path: node.path, range, code: !!options?.code,
@@ -82,7 +93,10 @@ function collectDependencies(source: string, result: Inventory): void {
           code: false, dependencyOnly: true })
       }
     } else if (node.type === 'text') {
-      for (const match of normalized.slice(start, end).matchAll(/\{\{/g)) proseStarts.add(start + match.index + bom)
+      for (const match of normalized.slice(start, end).matchAll(/\{\{/g)) {
+        const offset = start + match.index
+        if (!escapedOpener(normalized, offset)) proseStarts.add(offset + bom)
+      }
     }
   })
   result.includes = result.includes.filter(item => !item.dependencyOnly || proseStarts.has(document.offsetAt(item.range.start)))

@@ -2,7 +2,7 @@ import { headingLabels } from './heading-labels.js'
 import { portableIncludePaths } from './include-paths.js'
 import { MergedAnchors } from './merged-anchors.js'
 import { ActiveFiles } from './active-files.js'
-import { scanFileDependencies } from './incoming-files.js'
+import { directiveInBlock, scanFileDependencies } from './incoming-files.js'
 import { type Position, type Range } from 'vscode-languageserver-types'
 import { modelDefinitions, usageDefinitions, type DefinitionLookup } from './definition.js'
 import { walkNodes } from './ast-walk.js'
@@ -250,7 +250,7 @@ function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: Gr
   const bases = new Map<string, Set<string>>()
   const nested: WorkspaceGraphEdge[] = []
   const excluded = new Set<IndexedToken>()
-  merged?.collect((uri, source, model, config) => {
+  merged?.collect((uri, source, model, config, stale) => {
     const file = canonical?.(uri) ?? uri
     if (config.sourcePath) {
       const base = (config.paths ?? portableIncludePaths).toUri(config.sourcePath)
@@ -264,7 +264,7 @@ function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: Gr
       const file = tree.fileOf(node.pos as SourcePosition)
       const to = typeof node.file === 'string' ? tree.includedUri(node.file) ?? null : null
       if (!site || !file) return
-      const range = merged.indexedRange(site.uri, nestedDirectiveRange(file.lines, site.range))
+      const range = merged.indexedRange(site.uri, nestedDirectiveRange(file.lines, site.range), stale)
       if (range) nested.push({ kind: 'include', from: site.uri, to, key: node.path, range })
     })
     const skip = headingLabels(model)
@@ -305,7 +305,7 @@ function dependencies(index: WorkspaceIndex, doc: { uri: string, source: string 
 function nestedDirectiveRange(lines: string[], block: Range): Range {
   for (let line = block.start.line; line <= block.end.line; line++) {
     const text = lines[line] ?? ''
-    const directive = /^[^{]*(\{\{.*\}\})/.exec(text)
+    const directive = directiveInBlock(text)
     if (!directive) continue
     const end = directive[0].length
     return { start: { line, character: end - directive[1]!.length }, end: { line, character: end } }

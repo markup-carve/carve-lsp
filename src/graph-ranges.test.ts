@@ -163,3 +163,31 @@ test('nested include ranges honor the indexed BOM and reject stale resolver line
     assert.deepEqual(edges.map(edge => [edge.from, edge.range]), [[other, expected]])
   }
 })
+
+test('comments and escaped openers cannot precede the first real include (#796)', () => {
+  for (const prefix of ['{#test}\n%% {{ a.crv }}\n', '\\{{ a.crv }}\n\n']) {
+    assert.deepEqual(backlinks(graphIndex(prefix + '{{ a.crv }}'), to).map(edge => edge.range), [span(2, 0, 11)])
+  }
+})
+
+test('a stale root cannot hide another root’s selected directive (#796)', () => {
+  const other = 'file:///ws/other.crv'
+  for (const roots of [['old', 'current'], ['current', 'old']]) {
+    const index = new WorkspaceIndex()
+    for (const root of roots) index.update('file:///ws/' + root + '.crv', '{{ other.crv @lines:2-4 }}', 1)
+    index.update(other, '~~~\n{#test}\n%% {{ decoy.crv }}\n{{ a.crv }}\n~~~', 1)
+    index.update(to, '= A', 1)
+    const edges = backlinks(index, to, {
+      includesFor: uri => ({
+        sourcePath: new URL(uri).pathname, includeRoot: '/ws',
+        resolver: name => {
+          const id = '/ws/' + name
+          const source = uri.endsWith('/old.crv') && name === 'other.crv'
+            ? '~~~\nold\ntext\nhere\n~~~' : index.source('file://' + id)!
+          return { ok: true, id, watch: id, source, bytes: source.length }
+        },
+      }),
+    })
+    assert.deepEqual(edges.map(edge => [edge.from, edge.range]), [[other, span(3, 0, 11)]])
+  }
+})
