@@ -19,6 +19,14 @@ export function citationMetadata(model: ReferenceModel): Array<{ start: number; 
     }
   }
   walkNodes(model.doc, (node) => {
+    if (node.type === 'link_reference_definition' && node.pos?.startOffset !== undefined && node.pos.endOffset !== undefined) {
+      const start = astOffsetToIndex(model.text, node.pos.startOffset)
+      const end = astOffsetToIndex(model.text, node.pos.endOffset)
+      // A legacy citation declaration can occupy the label itself.
+      const separator = model.text.slice(start, end).indexOf(']:')
+      if (separator >= 0) spans.push({ start: start + separator + 2, end })
+      return false
+    }
     if ((node.type === 'literal_inline' || node.type === 'critic_comment') &&
       node.pos?.startOffset !== undefined && node.pos.endOffset !== undefined) {
       spans.push({ start: astOffsetToIndex(model.text, node.pos.startOffset), end: astOffsetToIndex(model.text, node.pos.endOffset) })

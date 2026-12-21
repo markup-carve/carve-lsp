@@ -390,3 +390,16 @@ test('a selected continuation in an open alias reaches only its editor-relative 
   assert.deepEqual(backlinks(index, to, options), [])
   assert.deepEqual(backlinks(index, target, options).map(edge => [edge.from, edge.range]), [[alias, span(1, 0, 11)]])
 })
+
+test('link definition destinations and titles cannot claim a citation range (#796)', () => {
+  for (const definition of ['[manual]: a.crv "[@doe]"', '[manual]: a.crv\n  "[@doe]"', '[manual]: files/[@doe]']) {
+    const index = graphIndex(definition + '\n\nSee :cite[doe].')
+    const line = definition.split('\n').length + 1
+    assert.deepEqual(backlinks(index, to).map(edge => edge.range), [span(line, 10, 13)])
+  }
+})
+
+test('a BOM in paragraph content cannot start a continuation directive (#796)', () => {
+  const index = graphIndex('Text\n\uFEFF{{ a.crv }}\n\n{{ a.crv }}')
+  assert.deepEqual(backlinks(index, to).map(edge => edge.range), [span(3, 0, 11)])
+})

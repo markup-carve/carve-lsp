@@ -61,6 +61,8 @@ export function continuation(node: AstNode, ancestors: readonly AstNode[], lines
   if (!paragraph?.pos?.startLine || pos.startLine <= paragraph.pos.startLine) return
   const line = pos.startLine - 1
   const text = lines[line] ?? ''
+  // Parsing this line alone would discard an ordinary mid-document character.
+  if (text.startsWith('\uFEFF')) return
   let cache = continuations.get(lines)
   if (!cache) continuations.set(lines, cache = new Map())
   let item = cache.get(line)
