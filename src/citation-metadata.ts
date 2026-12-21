@@ -14,19 +14,12 @@ export function citationMetadata(model: ReferenceModel): Array<{ start: number; 
       spans.push({ start: model.offsetAt(site.range.start), end: model.offsetAt(site.range.end) })
     } else if (site.kind === 'linkref' && site.keyRange && !site.unbound) {
       const range = { start: model.offsetAt(site.keyRange.start), end: model.offsetAt(site.keyRange.end) }
+      if (site.declaration) spans.push({ start: range.end + 2, end: model.offsetAt(site.range.end) })
       if (!definitions.has(site.key)) spans.push(range)
       else if (site.node && site.node.refForm === 'full') bound.set(site.node, range)
     }
   }
   walkNodes(model.doc, (node) => {
-    if (node.type === 'link_reference_definition' && node.pos?.startOffset !== undefined && node.pos.endOffset !== undefined) {
-      const start = astOffsetToIndex(model.text, node.pos.startOffset)
-      const end = astOffsetToIndex(model.text, node.pos.endOffset)
-      // A legacy citation declaration can occupy the label itself.
-      const separator = model.text.slice(start, end).indexOf(']:')
-      if (separator >= 0) spans.push({ start: start + separator + 2, end })
-      return false
-    }
     if ((node.type === 'literal_inline' || node.type === 'critic_comment') &&
       node.pos?.startOffset !== undefined && node.pos.endOffset !== undefined) {
       spans.push({ start: astOffsetToIndex(model.text, node.pos.startOffset), end: astOffsetToIndex(model.text, node.pos.endOffset) })

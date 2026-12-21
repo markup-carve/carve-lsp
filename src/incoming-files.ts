@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { ActiveFiles } from './active-files.js'
 import type { WorkspaceGraphEdge, WorkspaceEdgeKind } from './workspace-graph.js'
 
-interface Dependency { path: string, range: Range }
+export interface Dependency { path: string, range: Range }
 interface Directive extends Dependency { code: boolean, dependencyOnly?: boolean, partial?: boolean }
 interface Inventory { assets: Dependency[], links: Dependency[], includes: Directive[] }
 
@@ -211,7 +211,7 @@ export function fileDirectory(uri: string): string | undefined {
   try { return path.dirname(fileURLToPath(uri)) } catch { return undefined }
 }
 
-export function scanFileDependencies(index: WorkspaceIndex, uri: string, source: string, includesOnly = false, includeBase?: string, linkBase = uri): WorkspaceGraphEdge[] {
+export function scanFileDependencies(index: WorkspaceIndex, uri: string, source: string, includesOnly = false, includeBase?: string, linkBase = uri, selected: readonly Dependency[] = []): WorkspaceGraphEdge[] {
   const directory = fileDirectory(linkBase)
   if (!directory) return []
   const edges: WorkspaceGraphEdge[] = []
@@ -225,6 +225,7 @@ export function scanFileDependencies(index: WorkspaceIndex, uri: string, source:
     for (const asset of files.assets) add('asset', asset)
     for (const link of files.links) add('document-link', link)
   }
+  for (const dependency of selected) add('include', dependency)
   for (const directive of files.includes) {
     if (!includesOnly || (!directive.code && !directive.dependencyOnly)) add('include', directive)
   }

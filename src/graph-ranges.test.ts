@@ -403,3 +403,29 @@ test('a BOM in paragraph content cannot start a continuation directive (#796)', 
   const index = graphIndex('Text\n\uFEFF{{ a.crv }}\n\n{{ a.crv }}')
   assert.deepEqual(backlinks(index, to).map(edge => edge.range), [span(3, 0, 11)])
 })
+
+test('a separator inside a prefix comment leaves the citation declaration visible (#796)', () => {
+  const index = new WorkspaceIndex()
+  index.update(from, '{#ref}\n%% Format [id]: title\n[@doe]: Source\n\nSee :cite[doe].', 1)
+  assert.deepEqual(backlinks(index, from).map(edge => edge.range), [span(4, 10, 13)])
+})
+
+test('continuations use the configured include base even when exposed by a parent (#796)', () => {
+  const index = graphIndex('{{ ch.crv }}')
+  const alias = 'file:///alias/ch.crv'
+  const source = 'Text\n{{ a.crv }}\n\n{{ another.crv }}'
+  index.update(alias, source, 1)
+  index.update('file:///alias/a.crv', '= Alias', 1)
+  const options = {
+    openUris: [alias, from],
+    canonical: (uri: string) => uri === alias ? 'file:///ws/ch.crv' : uri,
+    includesFor: (uri: string) => ({
+      sourcePath: uri === from ? '/ws/source.crv' : '/ws/ch.crv', includeRoot: '/ws',
+      resolver: (name: string) => name === 'ch.crv'
+        ? { ok: true as const, id: '/ws/ch.crv', watch: '/ws/ch.crv', source, bytes: source.length }
+        : { ok: false as const, id: name, denial: 'not-found' as const },
+    }),
+  }
+  assert.deepEqual(backlinks(index, 'file:///alias/a.crv', options), [])
+  assert.deepEqual(backlinks(index, to, options).map(edge => edge.range), [span(1, 0, 11)])
+})
