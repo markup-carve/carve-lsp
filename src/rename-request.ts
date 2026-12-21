@@ -132,7 +132,10 @@ export function prepareRenameRequest(
     if (candidate) {
       const merged = new MergedAnchors(index, incoming.includesFor, incoming.canonical, false, incoming.openUris, undefined, uri)
       if (merged.implicitUsage(candidate)) return null
-      if (!candidate.declaration && candidate.kind === 'heading' && merged.target(candidate) === null) return null
+      if (!candidate.declaration && candidate.kind === 'heading') {
+        const owner = merged.target(candidate)
+        if (owner === null || merged.unsafe(candidate) || owner && (owner.unsafeRename || merged.unsafe(owner))) return null
+      }
     }
   }
   // Plain labels cannot contain another key. Keep their cold path to a single parse.
@@ -156,7 +159,7 @@ export function renameRequest(
   const editable = (token: IndexedToken): boolean => {
     if (includesFor && token.kind === 'linkref' && merged.implicitUsage(token)) return false
     if (token.kind !== 'citation') return true
-    if (merged.headingLabel(token)) return false
+    if (!merged.active(token) || merged.headingLabel(token)) return false
     if (!contexts.has(token.uri) && includesFor) {
       const file = index.source(token.uri)
       contexts.set(token.uri, file?.includes('{{') ? RenameContext.of(file, includesFor(token.uri)) : null)

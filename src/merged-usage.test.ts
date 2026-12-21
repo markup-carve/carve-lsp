@@ -658,3 +658,23 @@ test('prepare rejects a shared crossref with competing parent declarations', () 
   index.update('file:///book/other.crv', source, 1)
   assert.equal(prepare(), null)
 })
+
+test('a stale disk citation cannot mask heading capture in the active buffer', () => {
+  const { index, includes, source } = book('# see:@smith\n\n[@doe]: /u', '[see:@doe][]\n\nHello world')
+  const alias = 'file:///link/child.crv'
+  index.update(alias, 'Old\n\n[@doe]', 'disk:2')
+  const rename = (name: string) => renameRequest(index, root, source, { line: 4, character: 2 }, name,
+    includes, () => includes, file => file === alias ? child : file, [root, child])
+  assert.equal(rename('smith'), null)
+  assert.deepEqual(Object.keys(rename('brown')?.changes ?? {}).sort(), [child, root])
+})
+
+test('nested legacy citation markers keep the local citation definition', () => {
+  const contents = '[go [@doe]][Title]\n\n[@doe]: /u'
+  const { index, includes } = book('# Title', contents)
+  for (const character of [5, 6]) {
+    const found = definitionRequest(index, child, contents, { line: 0, character }, undefined, undefined, undefined, () => includes)
+    assert.equal(found?.uri, child)
+    assert.equal(found?.range.start.line, 2)
+  }
+})

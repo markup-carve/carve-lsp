@@ -24,6 +24,11 @@ export function labelAt(index: WorkspaceIndex, uri: string, position: Position):
 }
 
 export function incomingCandidate(index: WorkspaceIndex, uri: string, position: Position, cursor = index.tokenAt(uri, position)): IndexedToken | undefined {
+  if (!cursor || cursor.kind === 'linkref' || cursor.kind === 'heading') {
+    const citation = index.tokens(uri).find(item => item.kind === 'citation' && !item.declaration &&
+      item.citeStart === undefined && item.range.start.line === position.line && item.range.start.character === position.character + 1)
+    if (citation) return citation
+  }
   if (!cursor || cursor.declaration && cursor.kind === 'heading') return labelAt(index, uri, position) ?? cursor ?? undefined
   return cursor
 }

@@ -31,6 +31,7 @@ export class MergedAnchors {
   readonly #implicit = new Set<IndexedToken>()
   readonly #labels = new Map<string, IndexedToken>()
   readonly #localLabels = new Map<string, Set<string>>()
+  readonly #loaded = new Set<string>()
   readonly #bound = new Set<string>()
   readonly #lines = new Map<string, string[]>()
   readonly #usages = new Map<string, IndexedToken>()
@@ -162,7 +163,6 @@ export class MergedAnchors {
     }
     const candidates = this.focus && incomingFiles(this.index, this.#active, this.focus, uri => this.file(uri), options)
     if (candidates && !candidates.size) return
-    for (const token of this.index.tokens()) if (this.#active.active(token)) this.add(token)
     for (const [file, { uri, source, disk }] of chosen) {
       if (!source.includes('{{') || (candidates && !candidates.has(file))) continue
       const includes = directives(this.index, source).filter(item => !item.dependencyOnly)
@@ -202,6 +202,13 @@ export class MergedAnchors {
       this.#unsafe.add(usage)
       for (const target of answers) if (target) this.#unsafe.add(target)
     }
+  }
+
+  private load(file: string): void {
+    const doc = this.#active!.chosen.get(file)
+    if (!doc || this.#loaded.has(file)) return
+    this.#loaded.add(file)
+    for (const token of this.index.tokens(doc.uri)) this.add(token)
   }
 
   private add(token: IndexedToken): void {
@@ -247,7 +254,9 @@ export class MergedAnchors {
     const tree = model.crossref
     if (!tree?.merged) return
     const file = this.file(uri)
-    this.#reads.set(file, new Set([file, ...tree.mergedUris().map(child => this.file(child))]))
+    const participants = new Set([file, ...tree.mergedUris().map(child => this.file(child))])
+    for (const participant of participants) this.load(participant)
+    this.#reads.set(file, participants)
     if (reads) this.#replays.push(new AnchorReplay(file, source, options, reads, [...opened], uri => this.file(uri)))
     for (const site of model.sites) {
       if (site.kind !== 'heading' || site.declaration) continue

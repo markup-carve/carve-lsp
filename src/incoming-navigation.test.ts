@@ -3,7 +3,7 @@ import test from 'node:test'
 import { definitionRequest } from './definition-request.js'
 import type { IncludeOptions } from './includes.js'
 import { referencesRequest } from './references-request.js'
-import { renameRequest } from './rename-request.js'
+import { prepareRenameRequest, renameRequest } from './rename-request.js'
 import { workspaceGraph } from './workspace-graph.js'
 import { WorkspaceIndex } from './workspace-index.js'
 
@@ -372,5 +372,13 @@ test('definition prefers the incoming heading across a legacy citation label', (
   })
   for (const character of [1, 6]) {
     assert.equal(definitionRequest(index, child, source, { line: 0, character }, undefined, undefined, undefined, includesFor)?.uri, root)
+  }
+})
+
+test('prepare refuses external targets and inconsistent parent resolution', () => {
+  for (const external of [false, true]) {
+    const { index, includesFor } = workspace(external ? '{{ mid.txt }}' : '{{ child.crv }}\n\n# X')
+    if (!external) index.update('file:///book/unresolved.crv', '{{ child.crv }}', 1)
+    assert.equal(prepareRenameRequest(index, child, contents, pos, undefined, { includesFor }), null)
   }
 })
