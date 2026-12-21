@@ -1,4 +1,5 @@
 import { type Location, type Position } from 'vscode-languageserver-types'
+import { citationNodes } from './workspace-index.js'
 import { parse, type Document, type InlineNode } from './engine.js'
 import { ownStartLine } from './tree.js'
 import { astColumnToCharacter, sourceLines } from './position.js'
@@ -51,11 +52,14 @@ export function definitionLookup(
   if (included) return { location: included, final: true }
   const lines = model.lines
   const line = lines[position.line] ?? ''
-  if (inVerbatim(model, model.offsetAt(position))) return { location: null, final: false }
+  if (inVerbatim(model, model.offsetAt(position))) return { location: null, final: false, verbatim: true }
 
   // 1. Citation [@key] - check before link-ref so `[@foo]` doesn't match as link-ref
   const citationTarget = resolveCitationAt(model, line, position)
-  if (citationTarget !== null) return { location: locationAtLine(uri, citationTarget), final: true }
+  if (citationTarget !== null && !(crossref?.implicit && crossref.key && crossref.labelStart &&
+    model.text.lastIndexOf('[', model.offsetAt(position)) + 1 === model.offsetAt(crossref.labelStart))) {
+    return { location: locationAtLine(uri, citationTarget), final: true, citation: true }
+  }
 
   // 2. Cross-reference </#id>, fragment link [text](#id), or a collapsed
   //    [Heading][] with no matching definition
@@ -63,23 +67,38 @@ export function definitionLookup(
     // A usage the render drops (an unreferenced footnote, a shadowed snippet body) reaches nothing anywhere.
     // A citation in its text is no part of the link: the workspace index answers it.
     if (citationInUsage(model, crossref, position)) return { location: null, final: false }
-    if (model.crossref && crossref.node && !model.crossref.anchored(crossref.node)) return { location: null, final: true }
+    if (model.crossref && crossref.node && !model.crossref.anchored(crossref.node)) {
+      return { location: null, final: true, hiddenStart: model.crossref.merged ? undefined : crossref.range.start }
+    }
     const location = crossrefDefinition(uri, source, model, crossref)
     // The column right after the link is the text that follows it.
     const end = crossref.range.end
     const inside = position.line < end.line || position.character < end.character
-    const usage = !crossref.implicit && inside ? { usage: { key: crossref.key, xref: crossref.node?.type === 'xref' } } : {}
+    const usage = !crossref.implicit && inside ? { usage: { start: crossref.range.start, key: crossref.key, xref: crossref.node?.type === 'xref' } } : {}
     return { location, final: model.crossref?.merged ?? false, ...usage }
   }
 
-  return { location: otherDefinition(uri, source, model, line, position, includes), final: false }
+  const location = otherDefinition(uri, source, model, line, position, includes)
+  if (!location && source.includes(':cite[')) {
+    const offset = model.offsetAt(position)
+    const nested = siteAt(model, position, site => !site.declaration && site.kind === 'linkref')
+    if (citationNodes(model).some(node => node.role === 'use' && node.start <= offset && offset < node.end &&
+      (!nested || model.offsetAt(nested.range.start) < node.start || model.offsetAt(nested.range.end) > node.end))) {
+      return { location: null, final: false, inCitation: true }
+    }
+  }
+  return { location, final: false }
 }
 
 /** A definition and whether it is final; `usage` is the crossref or fragment link under the cursor. */
 export interface DefinitionLookup {
   location: Location | null
   final: boolean
-  usage?: { key: string, xref: boolean }
+  hiddenStart?: Position
+  inCitation?: boolean
+  citation?: boolean
+  verbatim?: boolean
+  usage?: { key: string, xref: boolean, start?: Position }
 }
 
 /** A document's heading usage lookups, and whether its parse holds an include a resolver would merge. */
@@ -93,24 +112,28 @@ export interface UsageDefinitions {
  * resolver, as go to definition reads a crossref.
  */
 export function usageDefinitions(uri: string, source: string, includes?: IncludeOptions): UsageDefinitions {
-  const model = referenceModel(source, includes?.resolver ? includes : undefined)
+  return modelDefinitions(uri, source, referenceModel(source, includes?.resolver ? includes : undefined))
+}
+
+export function modelDefinitions(uri: string, source: string, model: ReferenceModel): UsageDefinitions {
   // Many usages share a target: each distinct one is located once.
   const located = new Map<string, Location | null>()
-  const usages = model.sites.filter((site) => site.kind === 'heading' && !site.declaration && !site.implicit && site.keyRange)
+  const usages = model.sites.filter((site) => site.kind === 'heading' && !site.declaration && (site.keyRange || site.labelStart))
     .map((site) => {
+      const position = site.keyRange?.start ?? site.labelStart!
       const xref = site.node?.type === 'xref'
       // A usage the render drops (an unreferenced footnote, a shadowed snippet body) reaches nothing anywhere.
       if (model.crossref && site.node && !model.crossref.anchored(site.node)) {
-        return { position: site.keyRange!.start, lookup: { location: null, final: true } }
+        return { position, lookup: { location: null, final: true, hiddenStart: model.crossref.merged ? undefined : site.range.start } }
       }
-      const cacheKey = `${xref}\u0000${site.key}`
+      const cacheKey = `${site.implicit === true}:${xref}\u0000${site.key}`
       let location = located.get(cacheKey)
       if (location === undefined) {
         location = crossrefDefinition(uri, source, model, site)
         located.set(cacheKey, location)
       }
       const lookup: DefinitionLookup = { location, final: model.crossref?.merged ?? false, usage: { key: site.key, xref } }
-      return { position: site.keyRange!.start, lookup }
+      return { position, lookup }
     })
   return { includes: model.doc !== null && holdsInclude(model.doc), usages }
 }
@@ -176,7 +199,7 @@ function resolveCitationAt(model: ReferenceModel, line: string, position: Positi
     // Extract the key that the cursor is on
     const inner = m[1]!
     // Keys: @key tokens separated by ; optionally prefixed with +/-
-    const keyRe = /-?@([\p{L}\p{N}_.:+-]+)/gu
+    const keyRe = /[+-]?@([\p{L}\p{N}_.:+-]+)/gu
     for (const km of inner.matchAll(keyRe)) {
       // offset of key label relative to full match
       const keyAbsStart = start + 1 + km.index! + 1 // skip '[' then '-?' then '@'

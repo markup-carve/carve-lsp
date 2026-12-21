@@ -1,10 +1,11 @@
+import { headingLabels, incomingCandidate } from './heading-labels.js'
+import { anchorFiles, MergedAnchors } from './merged-anchors.js'
 import { type Location, type Position, type Range, type ReferenceContext } from 'vscode-languageserver-types'
 import { activeCitationInUsage, citationKeyAt, documentReferences, referencesFromIncluder, referencesIn, type DeclaredHost } from './references.js'
 import { collapsedReferenceAt, crossrefUsageAt, inVerbatim, referenceModel, type ReferenceModel } from './reference-sites.js'
 import { type IndexedToken, type WorkspaceIndex } from './workspace-index.js'
 import { type IncludeOptions } from './includes.js'
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { diskIncludes } from './disk-includes.js'
 
 /**
  * `textDocument/references`: the workspace index groups an id across files, and inside the open document that
@@ -23,7 +24,30 @@ export function referencesRequest(
   // One model serves the lookup and the document's own answer.
   let model: ReferenceModel | undefined
   const built = (): ReferenceModel => model ??= referenceModel(source, includes)
-  const indexed = index.tokenAt(uri, position)
+  const cursor = index.tokenAt(uri, position)
+  const anchor = index.mayInclude && (cursor?.kind === 'heading' || cursor?.kind === 'caption') ? cursor : undefined
+  const focused = anchor?.declaration ? usageToken(index, uri, built(), position) ?? anchor : anchor
+  const focus = focused && anchorFiles(index, focused, focused.key)
+  const merged = new MergedAnchors(index, incoming?.includesFor ?? sameResolver(includes), incoming?.canonical,
+    false, undefined, incoming?.buffer, focus, !!focus)
+  const candidate = incoming && incomingCandidate(index, uri, position, cursor)
+  const labels = candidate?.kind === 'linkref' && incoming
+    ? new MergedAnchors(index, incoming.includesFor, incoming.canonical, false, undefined, incoming.buffer, uri) : merged
+  if (candidate?.nestedSpan && candidate !== cursor) return localReferences(index, uri, candidate, context, labels)
+  const ownLabel = candidate && includes?.resolver && source.includes('{{') &&
+    (candidate.kind === 'linkref' || candidate.kind === 'citation') && crossrefUsageAt(built(), position)?.implicit
+  const implicit = candidate && !ownLabel && labels.implicitUsage(candidate)
+  const innerUsage = implicit && !labels.own(implicit) ? usageToken(index, uri, built(), position) : null
+  if (implicit && !labels.own(implicit) && !innerUsage) {
+    if (inVerbatim(built(), built().offsetAt(position))) return []
+    const nested = citationKeyAt(built(), position)
+    if (nested === undefined || cursor?.kind === 'citation' || cursor?.kind === 'linkref' && !rangeSource(source, cursor.range).includes(':cite[')) {
+      labels.expand()
+      return index.references('heading', labels.target(implicit)?.key ?? implicit.key, context.includeDeclaration, uri, implicit, labels)
+    }
+  }
+  const indexed = cursor?.kind === 'citation' && !cursor.declaration && cursor.citeStart === undefined &&
+    includes?.resolver && source.includes('{{') && headingLabels(built())(cursor) ? null : cursor
   // A citation answers its own group from anywhere on it, inside a link or a heading line too (#776).
   // Only where the document's model is built anyway, or inline markup wraps or crosses a citation key (a nested
   // `:cite[`, a link in a references term): a footnote, a plain link reference or a plain key answers by itself.
@@ -32,18 +56,23 @@ export function referencesRequest(
   const nests = (indexed?.kind === 'citation' && indexed.marked === true) || (indexed?.kind === 'linkref' && /:cite\[|@/.test(text))
   const key = indexed === null || indexed.kind === 'heading' || indexed.kind === 'caption' || nests ? citationKeyAt(built(), position) : undefined
   if (key === null) return []
-  if (key !== undefined) return index.references('citation', key, context.includeDeclaration, uri)
+  if (key !== undefined || indexed?.kind === 'citation' && !nests) {
+    return citationLocations(index, key ?? indexed!.key, context.includeDeclaration, uri, built, incoming?.includesFor ?? sameResolver(includes), incoming && merged)
+  }
   // A usage inside a citation's text answers its own id, not the citation around it.
-  const token = (nests && indexed?.kind === 'citation' ? null : indexed) ?? usageToken(index, uri, built(), position)
+  const token = innerUsage ?? (nests && indexed?.kind === 'citation' ? null : indexed) ?? usageToken(index, uri, built(), position)
   if (!token) return referencesIn(uri, built(), position, context)
   // A usage the render does not write (an unreferenced footnote, a shadowed snippet body) reaches nothing, from any
   // column of it.
-  if (token.kind === 'heading' && !token.declaration && !rendersUsageAt(built(), position)) return []
+  if (token.kind === 'heading' && !token.declaration && !rendersUsageAt(built(), position)) {
+    if (!incoming || built().crossref?.merged || merged.target(token) === undefined) return []
+    return index.references(token.kind, token.key, context.includeDeclaration, uri, token, merged)
+  }
   const crossrefToken = token.kind === 'heading' || token.kind === 'caption'
   // The standalone index reads a collapsed reference only a merge resolves as a link reference.
   const collapsed = token.kind === 'linkref' && includes?.resolver !== undefined &&
     collapsedReferenceAt(referenceModel(source), position)
-  if (!crossrefToken && !collapsed) return index.references(token.kind, token.key, context.includeDeclaration, uri)
+  if (!crossrefToken && !collapsed) return localReferences(index, uri, token, context, labels)
   // A usage is looked up as a usage, so a heading line around it does not take over. A usage that resolves in this
   // document always reaches itself; none reaching it means the id is declared elsewhere - unless a merge ran, whose
   // answer, a miss or a declaration another host shadows included, is the render's: no file is matched by spelling.
@@ -64,22 +93,40 @@ export function referencesRequest(
   // Unmerged, an id this document's render drops, or one an earlier host takes, has no usages here; files that include
   // it (only part of it, say) may still reach it.
   if (token.localDrop || (token.declaration && local.unanchored)) {
-    const elsewhere = index.references(token.kind, token.key, context.includeDeclaration, uri, token).filter((found) => found.uri !== uri)
+    const elsewhere = index.references(token.kind, token.key, context.includeDeclaration, uri, token, merged).filter((found) => found.uri !== uri)
     return context.includeDeclaration ? [{ uri, range: token.range }, ...elsewhere] : elsewhere
   }
-  if (!crossrefToken) return index.references(token.kind, token.key, context.includeDeclaration, uri)
+  if (!crossrefToken) return localReferences(index, uri, token, context, labels)
   // A usage inside a heading groups other files by its own id, not by the heading the index found around it.
   const inner = token.declaration && local.usage !== undefined
-  // Grouped by spelling, but in this document only usages the render writes.
+  // The standalone render can hide a usage that a line selection renders in a parent.
+  const exposed = new Map(incoming && index.mayInclude ? index.tokens(uri, true)
+    .filter(item => item.usageStart && (merged.target(item) || merged.alternatives(item)?.size))
+    .map(item => [item.range, item.usageStart!] as const) : [])
   const workspace = (inner
-    ? index.references('heading', local.usage!, context.includeDeclaration, uri, { kind: 'heading', declaration: false, crossref: local.crossref })
-    : index.references(token.kind, token.key, context.includeDeclaration, uri, token))
-    .filter((found) => found.uri !== uri || !local.unrendered.has(`${found.range.start.line}:${found.range.start.character}`))
+    ? index.references('heading', local.usage!, context.includeDeclaration, uri,
+      usageToken(index, uri, built(), position) ?? { kind: 'heading', declaration: false, crossref: local.crossref }, merged)
+    : index.references(token.kind, token.key, context.includeDeclaration, uri, token, merged))
+    .filter((found) => found.uri !== uri || exposed.has(found.range) || !local.unrendered.has(`${found.range.start.line}:${found.range.start.character}`))
   const declaration = token.declaration && !inner
   if (local.locations === null || (!declaration && local.locations.length === 0)) return workspace
-  return [...local.locations, ...workspace.filter((location) => location.uri !== uri)]
+  const reported = new Set(local.locations.filter(item => item.uri === uri)
+    .map(({ range }) => `${range.start.line}:${range.start.character}`))
+  return [...local.locations, ...workspace.filter(item => {
+    if (item.uri !== uri) return true
+    const start = exposed.get(item.range)
+    return start && !reported.has(`${start.line}:${start.character}`) &&
+      !reported.has(`${item.range.start.line}:${item.range.start.character}`)
+  })]
 }
 
+
+function localReferences(index: WorkspaceIndex, uri: string, token: IndexedToken, context: ReferenceContext,
+  merged: MergedAnchors): Location[] {
+  if (token.kind !== 'linkref') return index.references(token.kind, token.key, context.includeDeclaration, uri)
+  return index.tokens(uri).filter(item => item.kind === 'linkref' && item.key === token.key &&
+    (context.includeDeclaration || !item.declaration) && !merged.implicitUsage(item)).map(item => ({ uri, range: item.range }))
+}
 
 // The index holds a usage by its id only: anywhere else inside the usage (`</#`, a link's text) asks for that id (#774).
 // Lines break as the index reads them: a lone carriage return is a line break too.
@@ -176,40 +223,6 @@ function includingReferences(index: WorkspaceIndex, uri: string, host: DeclaredH
   return kept
 }
 
-// A disk snapshot resolves relative includes from its real path, whichever alias the index read first (#778), inside
-// the real path's own root. Only a real path no workspace root holds takes the widest root an alias gets that holds
-// it: a workspace opened through a symlink takes its root from the link. A real path outside every declared root
-// merges as an indexed alias with a declared root does, the way its open buffer would, and reports under it: each
-// such alias in uri order until one merge reaches the target.
-function diskIncludes(file: string, indexed: Set<string>, includesFor: (uri: string) => IncludeOptions | undefined):
-  Array<{ uri: string, includes: IncludeOptions | undefined }> {
-  const named = indexed.has(file) ? file : [...indexed].sort()[0]!
-  const real = file.startsWith('file:') ? fileURLToPath(file) : undefined
-  if (real === undefined) return [{ uri: named, includes: includesFor(named) }]
-  const own = includesFor(file)
-  const covers = (options: IncludeOptions): boolean => options.includeRoot === undefined || holds(options.includeRoot, real)
-  // Resolved from the real path, so reported under it.
-  if (own && !own.rootFromDirectory && covers(own)) return [{ uri: file, includes: own }]
-  // Every root holding the real path is one of its ancestors, so the shortest is the widest.
-  const span = (options: IncludeOptions): number => options.includeRoot?.length ?? Infinity
-  const declared = [...indexed].sort().map((uri) => ({ uri, options: includesFor(uri) }))
-    .filter((alias): alias is { uri: string, options: IncludeOptions } => alias.options !== undefined && !alias.options.rootFromDirectory)
-  let widest: { uri: string, options: IncludeOptions } | undefined
-  for (const alias of declared) {
-    if (covers(alias.options) && (!widest || span(alias.options) < span(widest.options))) widest = alias
-  }
-  // Reported under the alias whose root the merge used, not one sorted before it.
-  if (widest) return [{ uri: widest.uri, includes: { ...widest.options, sourcePath: real } }]
-  if (declared.length > 0) return declared.map(({ uri, options }) => ({ uri, includes: options }))
-  // A directory root resolves from the real path, so reported under it.
-  return own ? [{ uri: file, includes: { ...own, sourcePath: real } }] : [{ uri: named, includes: undefined }]
-}
-
-function holds(root: string, file: string): boolean {
-  const relative = path.relative(root, file)
-  return relative !== '' && relative.split(path.sep)[0] !== '..' && !path.isAbsolute(relative)
-}
-
 // Without a host's per-file options, the open document's resolver serves every file, each merged as its own root.
 function sameResolver(includes: IncludeOptions | undefined): (uri: string) => IncludeOptions | undefined {
   return (uri) => {
@@ -217,4 +230,24 @@ function sameResolver(includes: IncludeOptions | undefined): (uri: string) => In
     const url = URL.canParse(uri) ? new URL(uri) : undefined
     return url?.protocol === 'file:' ? { ...includes, sourcePath: decodeURIComponent(url.pathname) } : includes
   }
+}
+
+function citationLocations(index: WorkspaceIndex, key: string, declarations: boolean, uri: string,
+  current: () => ReferenceModel, includesFor: IncomingOptions['includesFor'], merged?: MergedAnchors): Location[] {
+  const labels = new Map<string, (token: IndexedToken) => boolean>()
+  const locations: Location[] = []
+  for (const token of index.tokens()) {
+    if (token.kind !== 'citation' || token.key !== key || (token.declaration && !declarations)) continue
+    if (merged?.headingLabel(token)) continue
+    const source = index.source(token.uri)
+    if (!token.declaration && token.citeStart === undefined && source?.includes('{{')) {
+      if (!labels.has(token.uri)) {
+        const model = token.uri === uri ? current() : referenceModel(source, includesFor(token.uri))
+        labels.set(token.uri, headingLabels(model))
+      }
+      if (labels.get(token.uri)!(token)) continue
+    }
+    locations.push({ uri: token.uri, range: token.range })
+  }
+  return locations
 }

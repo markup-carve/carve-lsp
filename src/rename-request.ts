@@ -1,8 +1,12 @@
+import { AnchorIdentity } from './anchor-identity.js'
+import { ActiveFiles } from './active-files.js'
+import { headingLabels, incomingCandidate } from './heading-labels.js'
+import { anchorFiles, MergedAnchors } from './merged-anchors.js'
 import { type Position, type Range, type WorkspaceEdit } from 'vscode-languageserver-types'
 import { prepareRename, renameEdits } from './rename.js'
 import { contains, referenceModel, siteAt, type ReferenceModel, type ReferenceSite } from './reference-sites.js'
 import { holdsInclude } from './crossref-model.js'
-import { type WorkspaceIndex } from './workspace-index.js'
+import { type IndexedToken, type WorkspaceIndex } from './workspace-index.js'
 import { type IncludeOptions } from './includes.js'
 
 /**
@@ -14,6 +18,7 @@ class RenameContext {
   #plain: ReferenceModel | undefined
   #merged: ReferenceModel | null | undefined
   #bound: Set<string> | undefined
+  #labels?: (token: IndexedToken) => boolean
   #headingSpans: Set<string> | undefined
 
   private constructor(private readonly source: string, private readonly includes: IncludeOptions) {}
@@ -56,6 +61,14 @@ class RenameContext {
     return this.#headingSpans.has(spanKey(site.range))
   }
 
+  /** Only the bracket group itself can be heading text. A nested citation owns its own brackets. */
+  headingLabel(token: IndexedToken): boolean {
+    if (token.kind !== 'citation' || token.declaration || token.citeStart !== undefined) return false
+    if (!this.merged) return false
+    this.#labels ??= headingLabels(this.merged)
+    return this.#labels(token)
+  }
+
   /** The link references holding the position, innermost first; one that ends there leaves the next character to its host. */
   referencesAt(position: Position): ReferenceSite[] {
     return this.plain.sites
@@ -74,6 +87,7 @@ function renamerAt(context: RenameContext | null, index: WorkspaceIndex, uri: st
   if (host < 0) return 'any'
   if (references.slice(0, host).some((site) => site.keyRange !== null && contains(site.keyRange, position))) return 'any'
   const token = index.tokenAt(uri, position)
+  if (token && context?.headingLabel(token)) return 'none'
   if (!token || token.kind === 'linkref' || (token.kind === 'heading' && token.declaration)) return 'none'
   // A full reference's label is heading text as a whole: a citation pattern in it is not one.
   const label = references[host]!.node?.refForm === 'full' ? references[host]!.keyRange : null
@@ -108,23 +122,103 @@ function spanKey(range: Range): string {
 /** `textDocument/prepareRename`: the open document's label, else the index's token. */
 export function prepareRenameRequest(
   index: WorkspaceIndex, uri: string, source: string, position: Position, includes?: IncludeOptions,
+  incoming?: { includesFor?: (uri: string) => IncludeOptions | undefined, canonical?: (uri: string) => string, openUris?: readonly string[] },
 ): { range: Range; placeholder: string } | null {
   const context = RenameContext.of(source, includes)
   const renamer = renamerAt(context, index, uri, position)
   if (renamer === 'none') return null
-  const local = renamer === 'any' ? prepareRename(source, position, context?.plain) : null
-  if (local) return local
-  const token = index.tokenAt(uri, position)
-  return token && index.canRename(uri, position) ? { range: token.range, placeholder: token.key } : null
+  const plain = renamer === 'any' ? context?.plain ?? referenceModel(source) : undefined
+  const local = plain ? prepareRename(source, position, plain) : null
+  let incomingOwner = false
+  if (incoming?.includesFor && index.mayInclude) {
+    const candidate = incomingCandidate(index, uri, position)
+    if (candidate) {
+      const merged = new MergedAnchors(index, incoming.includesFor, incoming.canonical, false, incoming.openUris, undefined,
+        uri, candidate.declaration || candidate.kind === 'heading' || candidate.kind === 'caption')
+      const proposed = index.renameTarget(uri, position)
+      if (proposed && proposed !== candidate && merged.implicitUsage(proposed)) return null
+      if (merged.implicitUsage(candidate) || candidate.kind === 'citation' &&
+        (merged.headingLabel(candidate) || merged.unsafe(candidate))) return null
+      if (candidate.declaration && (candidate.kind === 'heading' || candidate.kind === 'caption') &&
+        (!merged.active(candidate) || merged.unsafe(candidate))) return null
+      if (!candidate.declaration && candidate.kind === 'heading') {
+        const owner = merged.target(candidate)
+        if (owner === undefined && !candidate.locallyHidden) {
+          const fallback = new AnchorIdentity(index.tokens(uri), candidate.key, merged).local(candidate)
+            ?? new AnchorIdentity(index.tokens(), candidate.key, merged).resolve(candidate)
+          if (typeof fallback !== 'string' && (fallback.unsafeRename || merged.unsafe(fallback))) return null
+          if (typeof fallback !== 'string' && fallback.uri !== uri) {
+            const parents = new MergedAnchors(index, incoming.includesFor, incoming.canonical, false, incoming.openUris,
+              undefined, fallback.uri, true)
+            if (fallback.unsafeRename || parents.unsafe(fallback)) return null
+          }
+        }
+        incomingOwner = !!owner
+        if (owner === null || merged.unsafe(candidate) || owner && (owner.unsafeRename || merged.unsafe(owner))) return null
+      }
+    }
+  }
+  // Plain labels cannot contain another key. Keep their cold path to a single parse.
+  if (local && local.range.start.line === local.range.end.line && !/[[@<{]/.test(local.placeholder)) return local
+  const token = index.renameTarget(uri, position, plain)
+  if (token && incoming?.canonical && incoming.openUris && (token.kind === 'heading' || token.kind === 'caption')) {
+    const file = incoming.canonical(uri)
+    const active = [...incoming.openUris].reverse().find(item => incoming.canonical!(item) === file)
+    if (active && active !== uri) return null
+  }
+  if (token?.locallyHidden && !incomingOwner) return null
+  if (token?.standaloneLabel && (!context?.merged?.crossref?.merged || context.headingLabel(token))) return null
+  if (local && (!token || token.kind === 'linkref' || token.kind === 'footnote')) return local
+  if (!token || token.unsafeRename) return null
+  if (token.kind === 'citation') {
+    const active = new ActiveFiles(index, incoming?.canonical ?? (file => file), incoming?.openUris)
+    if (!active.active(token)) return null
+    const group = index.tokens().filter(item => item.kind === 'citation' && item.key === token.key && active.active(item))
+    const owners = index.mayInclude && incoming?.includesFor && new MergedAnchors(index, incoming.includesFor,
+      incoming.canonical, false, incoming.openUris, undefined, new Set(group.map(item => item.uri)))
+    for (const item of group) {
+      if (owners && owners.headingLabel(item)) continue
+      if (item.unsafeRename || owners && owners.unsafe(item)) return null
+    }
+  }
+  return { range: token.range, placeholder: token.key }
 }
 
 /** `textDocument/rename`: the index's edit across files, else the open document's label edit. */
 export function renameRequest(
   index: WorkspaceIndex, uri: string, source: string, position: Position, newName: string, includes?: IncludeOptions,
+  includesFor?: (file: string) => IncludeOptions | undefined, canonical?: (file: string) => string, openUris?: readonly string[],
 ): WorkspaceEdit | null {
   const context = RenameContext.of(source, includes)
   const renamer = renamerAt(context, index, uri, position)
   if (renamer === 'none') return null
-  const edit = index.rename(uri, position, newName) ?? (renamer === 'any' ? renameEdits(uri, source, position, newName, context?.plain) : null)
+  const cursor = index.tokenAt(uri, position)
+  const fallback = renamer === 'any' && !cursor
+  const contexts = new Map([[uri, context]])
+  const editable = (token: IndexedToken): boolean => {
+    if (includesFor && token.kind === 'linkref' && merged.implicitUsage(token)) return false
+    if (token.kind !== 'citation') return true
+    if (!merged.active(token) || merged.headingLabel(token)) return false
+    if (!contexts.has(token.uri) && includesFor) {
+      const file = index.source(token.uri)
+      contexts.set(token.uri, file?.includes('{{') ? RenameContext.of(file, includesFor(token.uri)) : null)
+    }
+    return !contexts.get(token.uri)?.headingLabel(token)
+  }
+  const anchor = cursor?.kind === 'heading' || cursor?.kind === 'caption'
+  const focus = anchor && index.mayInclude ? anchorFiles(index, cursor, newName) : cursor?.kind === 'citation'
+    ? new Set(index.tokens().filter(item => item.kind === 'citation' && item.key === cursor.key).map(item => item.uri))
+    : cursor?.kind === 'linkref' ? uri : undefined
+  const merged = new MergedAnchors(index, file => file === uri ? includes : includesFor?.(file), canonical, true, openUris,
+    undefined, focus, anchor)
+  if (includesFor && index.mayInclude) {
+    const label = incomingCandidate(index, uri, position)
+    if (label && merged.implicitUsage(label)) return null
+  }
+  if (anchor && !cursor.declaration && index.mayInclude) {
+    const owner = merged.target(cursor)
+    if (owner && owner.key.normalize() !== cursor.key.normalize()) merged.expand()
+  }
+  const edit = index.rename(uri, position, newName, editable, merged) ?? (fallback ? renameEdits(uri, source, position, newName, context?.plain) : null)
   return edit && withoutHeadingLabels(context, uri, position, edit)
 }

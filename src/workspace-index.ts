@@ -1,3 +1,11 @@
+import { continuation, isValidName } from './rename-name.js'
+import { holdsInclude } from './crossref-model.js'
+import { hostShape } from './host-shape.js'
+import { AnchorEdits } from './anchor-edits.js'
+import type { MergedAnchors } from './merged-anchors.js'
+import { AnchorIdentity } from './anchor-identity.js'
+import { ownStartLine } from './tree.js'
+import { citationRenamePreservesKeys } from './citation-rename.js'
 import {
   DiagnosticSeverity,
   SymbolKind,
@@ -9,7 +17,7 @@ import {
   type TextEdit,
   type WorkspaceEdit,
 } from 'vscode-languageserver-types'
-import { inVerbatim, referenceModel } from './reference-sites.js'
+import { inVerbatim, referenceModel, type ReferenceModel } from './reference-sites.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { astOffsetToIndex } from './position.js'
 import { legacyCitationGroups } from './legacy-citation-groups.js'
@@ -38,21 +46,28 @@ export interface IndexedToken {
   localDrop?: boolean
   /** A caption declaration a `</#id>` reaches in its own document: a numbered host, not a bare block id (#755). */
   xref?: boolean
+  localXref?: boolean
   /** A block id a fragment link reaches in its own document: the first element the render gives the id. */
   fragment?: boolean
-  /**
-   * An implicit heading reference (`[text][Heading]`): it holds the cursor, so rename does not fall through to a heading
-   * around it, and no query sees it otherwise. Its label is heading text, not an id, so it has nothing to rename.
-   */
+  /** An implicit heading usage participates in navigation but has no editable id. */
   opaque?: boolean
   /** A `</#id>` usage, which reaches only what `crossrefReaches` accepts. */
   crossref?: boolean
   /** A caption declaration that spells a number its own document may not give it, which an including document can. */
   numberable?: boolean
+  hostLine?: number
+  hostShape?: string
+  labelStart?: Position
+  bracketStart?: Position
+  standaloneLabel?: boolean
+  nestedSpan?: Range
+  usageEnd?: Position
+  usageStart?: Position
+  locallyHidden?: boolean
 }
 
 /** Where a references query starts: a declaration or a usage, and whether that usage is a crossref. */
-export type ReferenceOrigin = Pick<IndexedToken, 'kind' | 'declaration' | 'xref' | 'crossref' | 'numberable'>
+export type ReferenceOrigin = IndexedToken | (Pick<IndexedToken, 'kind' | 'declaration' | 'xref' | 'crossref' | 'numberable' | 'fragment'> & { range?: never })
 
 /**
  * Whether a `</#id>` reaches a declaration: a heading or a numbered host, never a bare block id (carve-js
@@ -65,11 +80,6 @@ export function crossrefReaches(declaration: ReferenceOrigin): boolean {
 /** A declaration a `</#id>` reaches in its own document's render: a heading or the numbered host. */
 export function crossrefTarget(declaration: ReferenceOrigin): boolean {
   return declaration.kind === 'heading' || declaration.xref === true
-}
-
-/** The declaration a crossref goes to: one its own document's render reaches, else one an including document may number. */
-export function crossrefDeclaration<T extends ReferenceOrigin>(candidates: T[]): T | undefined {
-  return candidates.find(crossrefTarget) ?? candidates.find(crossrefReaches)
 }
 
 interface IndexedDocument {
@@ -99,12 +109,15 @@ export class WorkspaceIndex {
   readonly #documents = new Map<string, IndexedDocument>()
   readonly #listeners = new Set<() => void>()
   readonly #scan: (uri: string, source: string) => IndexedToken[]
+  readonly #braces = new Set<string>()
   #generation = 0
   #reads = 0
 
   constructor(scan: (uri: string, source: string) => IndexedToken[] = scanTokens) {
     this.#scan = scan
   }
+
+  get mayInclude(): boolean { return this.#braces.size > 0 }
 
   /** Bumped on every change: a diagnostic in one file can depend on any other. */
   get generation(): number {
@@ -124,15 +137,19 @@ export class WorkspaceIndex {
       current.read = ++this.#reads
       return
     }
+    if (source.includes('{{')) this.#braces.add(uri)
+    else this.#braces.delete(uri)
     this.#documents.set(uri, { version, source, read: ++this.#reads })
     this.#changed()
   }
 
   remove(uri: string): void {
+    this.#braces.delete(uri)
     if (this.#documents.delete(uri)) this.#changed()
   }
 
   clear(): void {
+    this.#braces.clear()
     this.#documents.clear()
     this.#changed()
   }
@@ -144,8 +161,8 @@ export class WorkspaceIndex {
     for (const listener of listeners) listener()
   }
 
-  tokens(uri?: string): IndexedToken[] {
-    return this.#tokens(uri).filter((token) => !token.opaque)
+  tokens(uri?: string, includeOpaque = false): IndexedToken[] {
+    return this.#tokens(uri).filter((token) => includeOpaque || !token.opaque)
   }
 
   #tokens(uri?: string): IndexedToken[] {
@@ -154,6 +171,10 @@ export class WorkspaceIndex {
       return document ? [...this.#scanned(uri, document)] : []
     }
     return [...this.#documents].flatMap(([key, document]) => this.#scanned(key, document))
+  }
+
+  source(uri: string): string | undefined {
+    return this.#documents.get(uri)?.source
   }
 
   /** Indexed URIs, without scanning any document. */
@@ -189,9 +210,14 @@ export class WorkspaceIndex {
   }
 
   /** The token rename acts on: none on an implicit heading reference, whatever surrounds it. */
-  #renameTarget(uri: string, position: Position): IndexedToken | null {
+  renameTarget(uri: string, position: Position, parsed?: ReferenceModel): IndexedToken | null {
+    const document = this.#documents.get(uri)
+    // Prepare already parsed this buffer. Only materialize candidates at the cursor on a cold index.
+    const tokens = parsed && document && !document.tokens && this.#scan === scanTokens &&
+      parsed.text === document.source.replace(/\r\n?/g, '\n')
+      ? scanTokens(uri, document.source, parsed, position) : this.#tokens(uri)
     // An opaque reference ends before its end position, which belongs to the text after it.
-    const candidates = this.#tokens(uri).filter((token) => contains(token.range, position) &&
+    const candidates = tokens.filter((token) => contains(token.range, position) &&
       !(token.opaque && token.range.end.line === position.line && token.range.end.character === position.character))
     // On equal ranges the reference wins over the heading line it sits on.
     candidates.sort((a, b) => rangeSize(a.range) - rangeSize(b.range) || Number(b.opaque === true) - Number(a.opaque === true))
@@ -199,10 +225,10 @@ export class WorkspaceIndex {
     return target && !target.opaque ? target : null
   }
 
-  canRename(uri: string, position: Position): boolean {
-    const target = this.#renameTarget(uri, position)
+  canRename(uri: string, position: Position, active?: (token: IndexedToken) => boolean): boolean {
+    const target = this.renameTarget(uri, position)
     return !!target && !this.tokens().some((token) =>
-      token.unsafeRename && sameIdentity(token, target.kind, target.key, uri))
+      token.unsafeRename && sameIdentity(token, target.kind, target.key, uri) && (!active || active(token)))
   }
 
   /** `from` scopes the file-local namespaces (footnotes, link references) to one document. */
@@ -215,8 +241,14 @@ export class WorkspaceIndex {
    * Asked from a crossref, only declarations it reaches count, and nothing when there is none; asked from a
    * declaration, crossref usages count when it is one they reach; otherwise when any declaration is.
    */
-  references(kind: IndexedKind, key: string, includeDeclaration = false, from?: string, origin?: ReferenceOrigin): Location[] {
-    const matches = this.tokens().filter((token) => sameIdentity(token, kind, key, from) && !token.localDrop)
+  references(kind: IndexedKind, key: string, includeDeclaration = false, from?: string, origin?: ReferenceOrigin, merged?: MergedAnchors): Location[] {
+    // A shadowed or dropped declaration can still be the target of a partial include.
+    // Without that parent's merge the only available evidence is the authored spelling.
+    const needsParent = origin?.declaration && !origin.xref && !origin.fragment && !(from && merged?.included(from))
+    const tokens = this.tokens(undefined, !!merged && anchorKind(kind) && !needsParent)
+    const matches = (anchorKind(kind) && origin && !needsParent && from !== undefined
+      ? new AnchorIdentity(tokens, key, merged).matches(tokens, from, key, origin)
+      : tokens.filter(token => sameIdentity(token, kind, key, from))).filter(token => !token.localDrop || merged?.reached(token))
     const reached = matches.some((token) => token.declaration && crossrefReaches(token))
     if (origin?.crossref && !reached) return []
     const crossrefsCount = origin?.declaration ? crossrefReaches(origin) : reached
@@ -244,7 +276,8 @@ export class WorkspaceIndex {
     for (const token of tokens) {
       // The engine reports snippet findings over the expanded tree (C2-N-090, C2-N-093).
       if (token.kind === 'snippet') continue
-      if (!token.declaration && this.definitions(token.kind, token.key, uri).length === 0) {
+      if (!token.declaration && this.definitions(token.kind, token.key, uri).length === 0 &&
+        !(token.crossref && new AnchorIdentity(this.tokens(), token.key).fallback(uri, token.key))) {
         diagnostics.push({
           range: token.range,
           severity: DiagnosticSeverity.Warning,
@@ -272,11 +305,15 @@ export class WorkspaceIndex {
     return diagnostics
   }
 
-  rename(uri: string, position: Position, newName: string): WorkspaceEdit | null {
-    const target = this.#renameTarget(uri, position)
+  rename(uri: string, position: Position, newName: string, editable: (token: IndexedToken) => boolean = () => true, merged?: MergedAnchors): WorkspaceEdit | null {
+    const target = this.renameTarget(uri, position)
     if (target?.kind === 'snippet' && newName.startsWith('$')) newName = newName.slice(1)
-    if (!target) return null
-    const matches = this.tokens().filter((token) => sameIdentity(token, target.kind, target.key, uri))
+    if (!target || !editable(target)) return null
+    const tokens = this.tokens()
+    const matches = anchorKind(target.kind)
+      ? new AnchorIdentity(tokens, target.key, merged).matches(tokens, uri, target.key, target)
+      : tokens.filter(token => sameIdentity(token, target.kind, target.key, uri) && editable(token))
+    if (!matches.length || matches.some(token => merged?.unsafe(token))) return null
     if (matches.some((token) => token.unsafeRename)) return null
     const legacyCitation = target.kind === 'citation' && matches.some((token) =>
       isLegacyCitation(this.#documents.get(token.uri)?.source, token.range))
@@ -292,47 +329,10 @@ export class WorkspaceIndex {
         : { range: token.range, newText: newName })
       edits.set(token.uri, entries)
     }
-    if (target.kind === 'citation' && !citationRenamePreservesKeys(this.#documents, edits, target.key, newName)) return null
+    if (target.kind === 'citation' && (!citationRenamePreservesKeys(this.#documents, edits, target.key, newName) || merged && !merged.preserves(edits))) return null
+    if (anchorKind(target.kind) && merged && (!new AnchorEdits(this, merged).preserves(edits, matches, newName) || !merged.preserves(edits))) return null
     return { changes: Object.fromEntries(edits) }
   }
-}
-
-/** A citation edit is offered only when the reparsed key inventory is exactly the intended one. */
-function citationRenamePreservesKeys(
-  documents: Map<string, IndexedDocument>, edits: Map<string, TextEdit[]>, oldKey: string, newKey: string,
-): boolean {
-  for (const [uri, changes] of edits) {
-    const source = documents.get(uri)?.source.replace(/\r\n?/g, '\n')
-    if (source === undefined) return false
-    const expected = citationCounts(uri, source)
-    changeCount(expected, oldKey, -changes.length)
-    changeCount(expected, newKey, changes.length)
-    const actual = citationCounts(uri, applyCitationEdits(source, changes))
-    if (expected.size !== actual.size || [...expected].some(([key, count]) => actual.get(key) !== count)) return false
-  }
-  return true
-}
-
-function citationCounts(uri: string, source: string): Map<string, number> {
-  const counts = new Map<string, number>()
-  for (const token of scanDocument(uri, source)) if (token.kind === 'citation') changeCount(counts, token.key, 1)
-  return counts
-}
-
-function changeCount(counts: Map<string, number>, key: string, delta: number): void {
-  const count = (counts.get(key) ?? 0) + delta
-  if (count === 0) counts.delete(key)
-  else counts.set(key, count)
-}
-
-function applyCitationEdits(source: string, changes: TextEdit[]): string {
-  const starts = [0]
-  for (let at = 0; at < source.length; at += 1) if (source[at] === '\n') starts.push(at + 1)
-  const at = (position: Position): number => starts[position.line]! + position.character
-  const ordered = changes.map((edit) => ({ edit, start: at(edit.range.start), end: at(edit.range.end) }))
-    .sort((a, b) => b.start - a.start)
-  for (const { edit, start, end } of ordered) source = source.slice(0, start) + edit.newText + source.slice(end)
-  return source
 }
 
 /** The document's tokens, without the opaque ones only the index's rename reads. */
@@ -340,20 +340,31 @@ export function scanDocument(uri: string, source: string): IndexedToken[] {
   return scanTokens(uri, source).filter((token) => !token.opaque)
 }
 
-function scanTokens(uri: string, source: string): IndexedToken[] {
-  const model = referenceModel(source)
+function scanTokens(uri: string, source: string, model = referenceModel(source), position?: Position): IndexedToken[] {
   const tokens: IndexedToken[] = []
   for (const site of model.sites) {
-    if (site.implicit) {
-      tokens.push({ kind: 'heading', key: site.key, uri, declaration: false, range: site.range, opaque: true })
-      continue
-    }
-    const range = site.keyRange ?? (site.generated ? site.range : null)
-    if (!range) continue
+    const range = site.keyRange ?? (site.generated || site.implicit ? site.range : null)
+    if (!range || (position && !contains(range, position))) continue
     const token: IndexedToken = { kind: site.kind, key: site.key, uri, declaration: site.declaration, range }
+    if (!site.declaration && (site.kind === 'footnote' || site.kind === 'snippet' || site.kind === 'linkref' && site.node?.type === 'image')) token.nestedSpan = site.range
+    if (site.kind === 'linkref' && !site.declaration && site.node?.type === 'link' && site.node.refForm !== 'shortcut') {
+      token.usageStart = site.range.start
+      token.usageEnd = site.range.end
+    }
+    if (site.kind === 'heading' && !site.declaration) {
+      token.usageStart = site.range.start
+      if (site.implicit) { token.opaque = true; token.labelStart = site.labelStart }
+      if (site.node && model.crossref && (!model.crossref.anchored(site.node) ||
+        site.node.type === 'link' && !site.implicit && model.crossref.hasInlineId(site.key))) token.locallyHidden = true
+    }
+    if (site.declaration && anchorKind(site.kind) && site.node?.pos) token.hostLine = ownStartLine(site.node.pos, model.lines)
+    if (!position && site.kind === 'caption' && site.node?.pos && model.crossref) {
+      token.hostShape = hostShape(model.crossref, model.lines, site.node.pos)
+    }
     if (site.generated) token.generated = true
     if (site.localDrop) token.localDrop = true
     if (site.xref) token.xref = true
+    if (site.localXref || (site.kind === 'heading' && site.xref)) token.localXref = true
     if (site.fragment) token.fragment = true
     if (site.node?.type === 'xref') token.crossref = true
     if (site.numberable) token.numberable = true
@@ -363,20 +374,27 @@ function scanTokens(uri: string, source: string): IndexedToken[] {
     tokens.push(token)
   }
   // A loop, not a spread: one `:cite[...]` can hold more keys than a call takes arguments.
-  for (const token of citationTokens(uri, model)) tokens.push(token)
+  for (const token of citationTokens(uri, model, model.text.includes('{{') && !model.crossref?.merged && !!model.doc && holdsInclude(model.doc))) tokens.push(token)
+  if (position) return tokens
   tokens.sort((a, b) => a.range.start.line - b.range.start.line || a.range.start.character - b.range.start.character)
   return dedupe(tokens)
 }
 
 /** The citation tokens of a document: the `:cite[...]` extension, its definition lists and the older bracketed forms. */
-export function citationTokens(uri: string, model: ReturnType<typeof referenceModel>): IndexedToken[] {
+export function citationTokens(uri: string, model: ReturnType<typeof referenceModel>, retainLabels = false): IndexedToken[] {
   const tokens: IndexedToken[] = []
-  // Keep the older bracketed citation forms available for existing documents.
+  // The legacy forms all require an @. Skip their metadata and bracket walks otherwise.
+  if (!model.text.includes('@')) {
+    if (!model.text.includes(':')) return tokens
+    scanExtensionCitations(tokens, uri, model)
+    return tokens
+  }
   const { lines } = model
   // A bracket the parser reads as a `:cite[...]` or a references term's key is that citation's, not a legacy group.
   const extensionSpans = [...citationExtensionSpans(model), ...definitionSpans(model)]
     .sort((a, b) => a.start - b.start)
   const metadata = linkMetadataSpans(model)
+  const implicitLabels = new Set(model.sites.flatMap(site => site.implicit && site.key && site.labelStart ? [model.offsetAt(site.labelStart)] : []))
   let spanAt = 0
   let metadataAt = 0
   let offset = 0
@@ -395,13 +413,17 @@ export function citationTokens(uri: string, model: ReturnType<typeof referenceMo
     for (const group of legacyCitationGroups(lineText)) {
       if (citationDef && group.index === lineText.indexOf(`[@${citationDef[1]}]`)) continue
       const groupStart = lineStart + group.index
+      if (!retainLabels && implicitLabels.has(groupStart + 1)) continue
       while (extensionSpans[spanAt] && extensionSpans[spanAt]!.end <= groupStart) spanAt += 1
       if (extensionSpans[spanAt] && extensionSpans[spanAt]!.start <= groupStart) continue
       // A key's `@`, or the `+` or `-` signing it, follows no letter or digit: `[a@b.com](#x)` and
       // `[team-@example.org](#x)` are addresses, `[see:@doe]` cites `doe`. An odd run of backslashes escapes it.
       for (const cite of group.body.matchAll(/(?<![\p{L}\p{N}_])(?<![\p{L}\p{N}_][+-])(?<!(?:^|[^\\])\\(?:\\\\)*)[+-]?@([\p{L}\p{N}_:.+-]+)/gu)) {
         const character = group.index + 1 + cite.index! + cite[0].indexOf('@') + 1
-        if (!skip(character)) push(tokens, uri, 'citation', cite[1]!, line, character, false)
+        if (skip(character)) continue
+        push(tokens, uri, 'citation', cite[1]!, line, character, false)
+        tokens.at(-1)!.bracketStart = { line, character: group.index + 1 }
+        if (implicitLabels.has(groupStart + 1)) tokens.at(-1)!.standaloneLabel = true
       }
     }
   }
@@ -726,10 +748,7 @@ function push(
     key,
     uri,
     declaration,
-    range: {
-      start: { line, character },
-      end: { line, character: character + key.length },
-    },
+    range: { start: { line, character }, end: { line, character: character + key.length } },
   })
 }
 
@@ -754,11 +773,6 @@ function fileLocal(kind: IndexedKind): boolean {
   return kind === 'footnote' || kind === 'linkref'
 }
 
-/** A container prefix as a continuation line spells it: quote markers kept, list and footnote markers blanked. */
-function continuation(prefix: string): string {
-  return prefix.replace(/[^>\s]/g, ' ')
-}
-
 function anchorKind(kind: IndexedKind): boolean {
   return kind === 'heading' || kind === 'caption'
 }
@@ -779,15 +793,4 @@ function symbolKind(kind: IndexedKind): SymbolKind {
   if (kind === 'citation') return SymbolKind.Key
   if (kind === 'snippet') return SymbolKind.Constant
   return SymbolKind.Variable
-}
-
-function isValidName(kind: IndexedKind, value: string, legacyCitation = false): boolean {
-  if (value.length === 0 || /[\[\]\r\n]/.test(value)) return false
-  // An id is written as `{#id}`, which admits only the lexical explicit_identifier.
-  if (kind === 'heading' || kind === 'caption') return /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(value)
-  // A snippet name is ASCII only (C2-B-236).
-  if (kind === 'snippet') return /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(value)
-  if (kind === 'citation') return value === value.trim() && !value.includes(';') && (!legacyCitation || !/\s/.test(value))
-  if (kind === 'linkref') return !/^[@^]/.test(value)
-  return true
 }

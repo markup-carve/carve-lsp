@@ -131,6 +131,20 @@ export class CrossrefModel {
     return first && first.kind !== 'heading' ? { ...first, pos: this.authoredAt(first.pos) } : first ?? null
   }
 
+  private inlineIds?: Set<string>
+
+  /** Inline owners have no editable declaration in the workspace index. */
+  hasInlineId(id: string): boolean {
+    if (!this.inlineIds) {
+      this.inlineIds = new Set()
+      walkNodes(this.targets, (node, ancestors) => {
+        const key = (node.attrs as { id?: string } | undefined)?.id
+        if (key && ancestors.some(parent => INLINE_HOSTS.has(parent.type!)) && this.rendered(node)) this.inlineIds!.add(key)
+      })
+    }
+    return this.inlineIds.has(id)
+  }
+
   private normalized: Map<string, XrefWinner> | undefined
 
   /** The anchor id a `</#id>` links (carve-js `resolveXrefs`); null when none. */
@@ -305,6 +319,11 @@ export class CrossrefModel {
     if (!this.merge) return []
     const paths = this.merge.includes.paths ?? portableIncludePaths
     return this.merge.resolution.documents.flatMap((document) => document.watch === undefined ? [] : [paths.toUri(document.watch)])
+  }
+
+  includedUri(id: string): string | undefined {
+    const watch = this.merge?.resolution.dependencies.find(dependency => dependency.id === id)?.watch
+    return watch && (this.merge!.includes.paths ?? portableIncludePaths).toUri(watch)
   }
 
   /** The included file a target-tree position sits in, when it has a real path; undefined for the root. */

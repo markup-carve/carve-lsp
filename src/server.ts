@@ -519,7 +519,7 @@ connection.onRequest(DocumentLinkRequest.type, (params) => {
 
 connection.onRequest(DocumentHighlightRequest.type, (params) => {
   const document = documents.get(params.textDocument.uri)
-  return document ? documentHighlights(document.uri, document.getText(), params.position) : []
+  return document ? documentHighlights(document.uri, document.getText(), params.position, workspaceIndex, graphOptions()) : []
 })
 
 connection.onRequest(SelectionRangeRequest.type, (params) => {
@@ -741,14 +741,14 @@ connection.onRequest(PrepareRenameRequest.type, (params) => {
   const document = documents.get(params.textDocument.uri)
   if (!document) return null
   const source = document.getText()
-  return prepareRenameRequest(workspaceIndex, document.uri, source, params.position, renameIncludeOptions(document, source))
+  return prepareRenameRequest(workspaceIndex, document.uri, source, params.position, renameIncludeOptions(document, source), graphOptions())
 })
 
 connection.onRequest(RenameRequest.type, (params) => {
   const document = documents.get(params.textDocument.uri)
   if (!document) return null
   const source = document.getText()
-  return renameRequest(workspaceIndex, document.uri, source, params.position, params.newName, renameIncludeOptions(document, source))
+  return renameRequest(workspaceIndex, document.uri, source, params.position, params.newName, renameIncludeOptions(document, source), graphOptions().includesFor, canonicalUri, documents.keys())
 })
 
 // Rename merges includes only for text that holds a directive; skip collecting the open buffers otherwise.
@@ -764,7 +764,9 @@ connection.onRequest(CodeLensRequest.type, (params) => {
 connection.onRequest(DefinitionRequest.type, (params) => {
   const document = documents.get(params.textDocument.uri)
   if (!document) return null
-  return definitionRequest(workspaceIndex, document.uri, document.getText(), params.position, includeOptions(document))
+  const options = graphOptions()
+  return definitionRequest(workspaceIndex, document.uri, document.getText(), params.position, includeOptions(document),
+    options.canonical, options.openUris, options.includesFor)
 })
 
 connection.onRequest(ReferencesRequest.type, (params) => {
@@ -945,7 +947,7 @@ function openDocumentsByPath(): OpenDocument[] {
 function graphOptions(): GraphOptions {
   const canonical = new Map<string, string>()
   return {
-    includesFor: lazyIncludeOptions(() => includeGate(), mainCaches),
+    openUris: documents.keys(), includesFor: lazyIncludeOptions(() => includeGate(), mainCaches),
     canonical: (uri) => {
       let real = canonical.get(uri)
       if (real === undefined) canonical.set(uri, real = canonicalUri(uri))

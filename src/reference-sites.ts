@@ -27,6 +27,8 @@ export interface ReferenceSite {
   generated?: boolean
   /** An unbound `[Heading][]` or `[text][Heading]` the engine resolved to a heading; `label` holds the label as written. */
   implicit?: boolean
+  /** Authored label position for matching an implicit reference to its standalone token. */
+  labelStart?: Position
   /** Text before a heading's `#` on its line, for inserting an attribute line inside a container. */
   prefix?: string
   label?: string
@@ -35,6 +37,7 @@ export interface ReferenceSite {
   localDrop?: boolean
   /** A block id a `</#id>` reaches: a numbered caption host. Any other block id is a fragment anchor only. */
   xref?: boolean
+  localXref?: boolean
   /** A block id whose host a fragment link to it reaches: the first element the render gives the id. */
   fragment?: boolean
   /** A caption that spells a number (`^ Table #: ...`): a document including this one may number it. */
@@ -152,6 +155,7 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
       if (authored) {
         const site: ReferenceSite = {
           kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored,
+          ...(numberable && resolved ? { localXref: true } : {}),
           ...(localDrop ? { localDrop } : {}), ...(xref ? { xref } : {}), ...(fragment ? { fragment } : {}),
           ...(spellsNumber ? { numberable: true } : {}),
         }
@@ -261,10 +265,10 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
           const resolvedHref = crossref.resolved(node).href
           const target = typeof resolvedHref === 'string' ? resolvedHref : ''
           if (!definedLabels.has(key) && node.refForm !== 'shortcut' && target.startsWith('#')) {
-            sites.push({ kind: 'heading', key: target.slice(1), declaration: false, implicit: true, label: rawLabel, node, range: range(at.start, at.end), keyRange: null })
+            sites.push({ kind: 'heading', key: target.slice(1), declaration: false, implicit: true, labelStart: keyRange?.start, label: rawLabel, node, range: range(at.start, at.end), keyRange: null })
           } else if (!definedLabels.has(key) && node.refForm !== 'shortcut' && node.type === 'link' && target === '' && crossref.merged) {
             // The merged render leaves it literal: an implicit heading reference that reaches nothing (empty key).
-            sites.push({ kind: 'heading', key: '', declaration: false, implicit: true, label: rawLabel, node, range: range(at.start, at.end), keyRange: null })
+            sites.push({ kind: 'heading', key: '', declaration: false, implicit: true, labelStart: keyRange?.start, label: rawLabel, node, range: range(at.start, at.end), keyRange: null })
           } else {
             sites.push({ kind: 'linkref', key, declaration: false, node, range: range(at.start, at.end), keyRange })
           }
