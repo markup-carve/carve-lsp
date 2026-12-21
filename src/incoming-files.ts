@@ -1,6 +1,6 @@
 import { TextDocument } from 'vscode-languageserver-textdocument'
 import type { Range } from 'vscode-languageserver-types'
-import { astColumnToCharacter, astOffsetToIndex } from './position.js'
+import { astColumnToCharacter, ByteOffsetIndex } from './position.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { parse } from './engine.js'
 import { resolveIncludes, type IncludeOptions } from './includes.js'
@@ -100,12 +100,13 @@ function collectDependencies(source: string, result: Inventory): void {
   })
   let root: ReturnType<typeof parse>
   try { root = parse(normalized) } catch { return }
+  const bytes = new ByteOffsetIndex(normalized)
   const lines = normalized.split('\n')
   walkNodes(root, (node, ancestors) => {
     const pos = node.pos
     if (pos?.startOffset === undefined || pos.endOffset === undefined) return
-    const start = astOffsetToIndex(normalized, pos.startOffset)
-    const end = astOffsetToIndex(normalized, pos.endOffset)
+    const start = bytes.indexAt(pos.startOffset)
+    const end = bytes.indexAt(pos.endOffset)
     if (node.type === 'include' && typeof node.path === 'string') {
       const options = node.options as { code?: boolean } | undefined
       // A block position can also cover preceding attributes and a following caption.

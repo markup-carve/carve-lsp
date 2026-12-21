@@ -80,7 +80,7 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
       edges.push({
         kind: token.kind === 'citation' ? 'citation' : 'reference',
         from: document.uri,
-        range: token.range,
+        range: token.fragmentRange ?? token.range,
         to: definition ? indexedUri(definition.uri) : null,
         key: token.crossref && local.usage ? local.usage.key : token.key,
       })
