@@ -263,8 +263,9 @@ function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: Gr
       const site = tree.span(node.pos as SourcePosition)
       const file = tree.fileOf(node.pos as SourcePosition)
       const to = typeof node.file === 'string' ? tree.includedUri(node.file) ?? null : null
-      if (site && file) nested.push({ kind: 'include', from: site.uri, to, key: node.path,
-        range: nestedDirectiveRange(file.lines, site.range) })
+      if (!site || !file) return
+      const range = merged.indexedRange(site.uri, nestedDirectiveRange(file.lines, site.range))
+      if (range) nested.push({ kind: 'include', from: site.uri, to, key: node.path, range })
     })
     const skip = headingLabels(model)
     for (const token of index.tokens(active?.chosen.get(file)?.uri ?? uri)) {

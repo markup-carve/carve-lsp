@@ -127,3 +127,39 @@ test('multiple include roots preserve first resolved and missing uses (#796)', (
   })
   assert.deepEqual(graph.edges.map(edge => edge.range), [span(0, 0, 12), span(4, 0, 15)])
 })
+
+test('simple and nested labels share complete parenthesized destinations (#796)', () => {
+  const uri = 'file:///ws/a(1).crv'
+  for (const prefix of ['', '!']) {
+    for (const path of ['a(1).crv', 'a\\(1\\).crv']) {
+      const first = prefix + '[a](' + path + ')'
+      const index = graphIndex(first + ' ' + prefix + '[a [b]](a(1).crv)')
+      index.update(uri, '= Target', 1)
+      assert.deepEqual(workspaceGraph(index).unresolved, [])
+      assert.deepEqual(backlinks(index, uri).map(edge => [edge.key, edge.range]), [
+        ['a(1).crv', span(0, 0, first.length)],
+      ])
+    }
+  }
+})
+
+test('nested include ranges honor the indexed BOM and reject stale resolver lines (#796)', () => {
+  const other = 'file:///ws/other.crv'
+  const directive = '{{ a.crv }}'
+  for (const prefix of ['\uFEFF', 'hello\n\n']) {
+    const index = graphIndex('{{ other.crv }}')
+    index.update(other, prefix + directive, 1)
+    const edges = backlinks(index, to, {
+      includesFor: uri => uri === from ? {
+        sourcePath: '/ws/source.crv', includeRoot: '/ws',
+        resolver: name => {
+          const id = '/ws/' + name
+          const source = name === 'other.crv' ? directive : '= Intro'
+          return { ok: true, id, watch: id, source, bytes: source.length }
+        },
+      } : undefined,
+    })
+    const expected = prefix.length === 1 ? span(0, 1, 1 + directive.length) : span(2, 0, directive.length)
+    assert.deepEqual(edges.map(edge => [edge.from, edge.range]), [[other, expected]])
+  }
+})

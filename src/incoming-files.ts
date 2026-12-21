@@ -70,9 +70,7 @@ function collectDependencies(source: string, result: Inventory): void {
       const target = node.type === 'image' ? node.src : node.href
       if (node.key === undefined && typeof target === 'string' && target) {
         const group = node.type === 'image' ? result.assets : result.links
-        // Preserve the graph's authored spelling for simple labels, even if the parser unescapes it.
-        const raw = /^!?\[[^\[\]]*\]\(([^\s)]+)/.exec(normalized.slice(start, end))?.[1]
-        group.push({ path: raw ?? target, range: rangeAt(start, end) })
+        group.push({ path: target, range: rangeAt(start, end) })
       }
     } else if (node.type === 'paragraph') {
       // Quotes can split a directive across several inline nodes. Scan the paragraph once,
