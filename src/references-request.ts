@@ -31,7 +31,8 @@ export function referencesRequest(
   const ownLabel = candidate && includes?.resolver && source.includes('{{') &&
     (candidate.kind === 'linkref' || candidate.kind === 'citation') && crossrefUsageAt(built(), position)?.implicit
   const implicit = candidate && !ownLabel && merged.implicitUsage(candidate)
-  if (implicit && !merged.own(implicit) && !usageToken(index, uri, built(), position)) {
+  const innerUsage = implicit && !merged.own(implicit) ? usageToken(index, uri, built(), position) : null
+  if (implicit && !merged.own(implicit) && !innerUsage) {
     if (inVerbatim(built(), built().offsetAt(position))) return []
     const nested = citationKeyAt(built(), position)
     if (nested === undefined || cursor?.kind === 'citation' || cursor?.kind === 'linkref' && !rangeSource(source, cursor.range).includes(':cite[')) {
@@ -52,12 +53,12 @@ export function referencesRequest(
     return citationLocations(index, key ?? indexed!.key, context.includeDeclaration, uri, built, incoming?.includesFor ?? sameResolver(includes), incoming && merged)
   }
   // A usage inside a citation's text answers its own id, not the citation around it.
-  const token = (nests && indexed?.kind === 'citation' ? null : indexed) ?? usageToken(index, uri, built(), position)
+  const token = innerUsage ?? (nests && indexed?.kind === 'citation' ? null : indexed) ?? usageToken(index, uri, built(), position)
   if (!token) return referencesIn(uri, built(), position, context)
   // A usage the render does not write (an unreferenced footnote, a shadowed snippet body) reaches nothing, from any
   // column of it.
   if (token.kind === 'heading' && !token.declaration && !rendersUsageAt(built(), position)) {
-    if (!incoming || built().crossref?.merged || !merged.target(token)) return []
+    if (!incoming || built().crossref?.merged || merged.target(token) === undefined) return []
     return index.references(token.kind, token.key, context.includeDeclaration, uri, token, merged)
   }
   const crossrefToken = token.kind === 'heading' || token.kind === 'caption'

@@ -50,7 +50,7 @@ export function definitionRequest(
  * Where a usage goes when its own document's lookup gives `local`: that answer, else the workspace index's. The index
  * token is read only on a miss, since reading it may rescan the document.
  */
-export function workspaceDefinition(index: WorkspaceIndex, uri: string, local: DefinitionLookup, tokenAt: () => IndexedToken | null, active?: () => ActiveFiles, merged?: MergedAnchors): Location | null {
+export function workspaceDefinition(index: WorkspaceIndex, uri: string, local: DefinitionLookup, tokenAt: () => IndexedToken | null, active?: () => ActiveFiles, merged?: MergedAnchors, anchors?: WorkspaceAnchors): Location | null {
   if (local.hiddenStart && merged) {
     const usage = tokenAt()
     const host = usage?.locallyHidden && merged.target(usage)
@@ -67,7 +67,7 @@ export function workspaceDefinition(index: WorkspaceIndex, uri: string, local: D
   }
   const usage = local.usage
   if (usage !== undefined && (token === null || token.kind === 'heading' || token.kind === 'caption')) {
-    if (usage.xref) return crossrefLocation(index, uri, usage.key, active?.())
+    if (usage.xref) return crossrefLocation(index, uri, usage.key, active?.(), anchors)
     const files = active?.()
     const candidates = index.definitions('heading', usage.key, uri).filter((found) => found.uri !== uri && !found.localDrop && (!files || files.active(found)))
     // The host its own render gives the id first wins over one that spells it later (a heading in a footnote).
@@ -75,13 +75,35 @@ export function workspaceDefinition(index: WorkspaceIndex, uri: string, local: D
     return target ? { uri: target.uri, range: target.range } : null
   }
   // Unmerged, a usage never reaches a declaration its own document's render drops; on a declaration, a merge may.
-  if (token?.crossref) return crossrefLocation(index, uri, token.key, active?.())
+  if (token?.crossref) return crossrefLocation(index, uri, token.key, active?.(), anchors)
   const candidates = token ? index.definitions(token.kind, token.key, uri).filter((found) => token.declaration || !found.localDrop) : []
   const target = candidates[0]
   return target ? { uri: target.uri, range: target.range } : null
 }
 
-function crossrefLocation(index: WorkspaceIndex, uri: string, key: string, files?: ActiveFiles): Location | null {
-  const target = new AnchorIdentity(index.tokens().filter(token => !files || files.active(token)), key).fallback(uri, key)
+export class WorkspaceAnchors {
+  readonly #groups = new Map<string, IndexedToken[]>()
+  readonly #winners = new Map<string, AnchorIdentity>()
+
+  constructor(tokens: IndexedToken[], files?: ActiveFiles) {
+    for (const token of tokens) {
+      if (!token.declaration || (token.kind !== 'heading' && token.kind !== 'caption') || files && !files.active(token)) continue
+      const form = token.key.normalize()
+      const group = this.#groups.get(form) ?? []
+      group.push(token)
+      this.#groups.set(form, group)
+    }
+  }
+
+  fallback(uri: string, key: string): IndexedToken | undefined {
+    const form = key.normalize()
+    let winners = this.#winners.get(form)
+    if (!winners) this.#winners.set(form, winners = new AnchorIdentity(this.#groups.get(form) ?? [], key))
+    return winners.fallback(uri, key)
+  }
+}
+
+function crossrefLocation(index: WorkspaceIndex, uri: string, key: string, files?: ActiveFiles, anchors?: WorkspaceAnchors): Location | null {
+  const target = (anchors ?? new WorkspaceAnchors(index.tokens(), files)).fallback(uri, key)
   return target ? { uri: target.uri, range: target.range } : null
 }

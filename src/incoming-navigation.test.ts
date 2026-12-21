@@ -4,7 +4,7 @@ import { definitionRequest } from './definition-request.js'
 import type { IncludeOptions } from './includes.js'
 import { referencesRequest } from './references-request.js'
 import { prepareRenameRequest, renameRequest } from './rename-request.js'
-import { workspaceGraph } from './workspace-graph.js'
+import { rebuildImpact, workspaceGraph } from './workspace-graph.js'
 import { WorkspaceIndex } from './workspace-index.js'
 
 const root = 'file:///book/root.crv'
@@ -535,4 +535,54 @@ test('graph skips listing reads for shortcuts and reference images', () => {
     graph()
     assert.deepEqual(reads, [])
   }
+})
+
+test('a selected line can expose a dependency hidden in a fenced example', () => {
+  const { index } = workspace('{{ other.crv @lines:2-2 }}')
+  const other = 'file:///book/other.crv'
+  index.update(other, '~~~\n{{ child.crv }}\n~~~', 1)
+  const includesFor = (file: string): IncludeOptions => ({
+    sourcePath: new URL(file).pathname, includeRoot: '/book',
+    resolver: name => {
+      const id = '/book/' + name
+      const source = index.source('file://' + id)!
+      return { ok: true, id, watch: id, source, bytes: source.length }
+    },
+  })
+  assert.deepEqual(rebuildImpact(index, child, { includesFor }), [other, root])
+})
+
+test('graph shares workspace anchor fallback across repeated crossrefs', () => {
+  let inventories = 0
+  class CountingIndex extends WorkspaceIndex {
+    override tokens(uri?: string, includeOpaque = false) {
+      if (!uri) inventories++
+      return super.tokens(uri, includeOpaque)
+    }
+  }
+  const index = new CountingIndex()
+  index.update(child, '# Intro', 1)
+  index.update(root, 'See </#Intro>. '.repeat(100), 1)
+  assert.equal(workspaceGraph(index).edges[0]?.to, child)
+  assert.ok(inventories <= 1, String(inventories))
+})
+
+test('ambiguous exposed crossrefs retain both incoming reference groups', () => {
+  const text = '[^n]: foo\n    See </#X>.'
+  const parent = '# X\n\n{{ child.crv @lines:2-2 }}'
+  const { index, includesFor } = includedText(text, parent)
+  const other = 'file:///book/other.crv'
+  index.update(other, parent, 1)
+  const refs = referencesRequest(index, child, text, { line: 1, character: 11 }, { includeDeclaration: true }, undefined, { includesFor })
+  assert.deepEqual(refs?.map(ref => ref.uri).sort(), [child, other, root])
+})
+
+test('nested crossref markup selects the key group throughout a collapsed link', () => {
+  const text = '[go </#X>][]'
+  const { index, includesFor } = includedText(text, '# go </#X>\n\n# X\n\n{{ child.crv }}')
+  const refs = (character: number) => referencesRequest(index, child, text, { line: 0, character },
+    { includeDeclaration: true }, undefined, { includesFor })
+  const expected = refs(7)
+  assert.ok(expected?.length)
+  for (const character of [4, 5, 6]) assert.deepEqual(refs(character), expected)
 })

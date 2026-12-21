@@ -5,7 +5,9 @@ import { ActiveFiles } from './active-files.js'
 import { scanFileDependencies } from './incoming-files.js'
 import { type Position } from 'vscode-languageserver-types'
 import { modelDefinitions, usageDefinitions, type DefinitionLookup } from './definition.js'
-import { workspaceDefinition } from './definition-request.js'
+import { walkNodes } from './ast-walk.js'
+import type { Position as SourcePosition } from './engine.js'
+import { WorkspaceAnchors, workspaceDefinition } from './definition-request.js'
 import { type IncludeOptions } from './includes.js'
 import { type IndexedToken, type WorkspaceIndex } from './workspace-index.js'
 
@@ -52,10 +54,11 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
   let files: ActiveFiles | undefined
   const active = canonical && (options.openUris || options.includesFor && documents.some(doc => doc.source.includes('{{')) || index.sources().some(doc => doc.disk))
     ? () => files ??= new ActiveFiles(index, canonical, options.openUris) : undefined
-  const { merged, resolved, bases, excluded, includesFor } = graphMerges(index, options, canonical, active?.())
+  const { merged, resolved, bases, excluded, includesFor, nested } = graphMerges(index, options, canonical, active?.())
   const cache = lookupCache(index, known)
   const edges: WorkspaceGraphEdge[] = []
 
+  const anchors = new WorkspaceAnchors(documents.flatMap(doc => doc.tokens), active?.())
   const selected = active?.().chosen
   for (const document of documents) {
     const file = (selected || resolved.size) && canonical ? canonical(document.uri) : document.uri
@@ -70,7 +73,7 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
     for (const token of usages) {
       if (excluded.has(token) || (merged ? merged.headingLabel(token) : token.standaloneLabel)) continue
       const local = lookups.get(positionKey(token.labelStart ?? token.range.start)) ?? { location: null, final: false }
-      const definition = workspaceDefinition(index, document.uri, local, () => token, active, merged)
+      const definition = workspaceDefinition(index, document.uri, local, () => token, active, merged, anchors)
       edges.push({
         kind: token.kind === 'citation' ? 'citation' : 'reference',
         from: document.uri,
@@ -84,6 +87,11 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
     }
   }
 
+  for (const edge of nested) {
+    const from = indexedUri(edge.from)
+    const to = edge.to && indexedUri(edge.to)
+    if (known.has(from) && to && known.has(to)) edges.push({ ...edge, from, to })
+  }
   return {
     documents: [...known].sort(),
     edges: dedupeEdges(edges),
@@ -229,6 +237,7 @@ function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: Gr
     ? new MergedAnchors(index, includesFor, canonical, false, options.openUris) : undefined
   const resolved = new Map<string, Map<string, DefinitionLookup>>()
   const bases = new Map<string, Set<string>>()
+  const nested: WorkspaceGraphEdge[] = []
   const excluded = new Set<IndexedToken>()
   merged?.collect((uri, source, model, config) => {
     const file = canonical?.(uri) ?? uri
@@ -237,6 +246,13 @@ function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: Gr
       bases.set(file, (bases.get(file) ?? new Set()).add(base))
     }
     if (!model) return
+    const tree = model.crossref
+    if (tree?.merged) walkNodes(tree.targets, node => {
+      if (node.type !== 'include' || !node.pos || !('file' in node.pos) || typeof node.file !== 'string' || typeof node.path !== 'string') return
+      const from = tree.fileOf(node.pos as SourcePosition)?.uri
+      const to = tree.includedUri(node.file)
+      if (from && to) nested.push({ kind: 'include', from, to, key: node.path })
+    })
     const skip = headingLabels(model)
     for (const token of index.tokens(active?.chosen.get(file)?.uri ?? uri)) {
       if (skip(token)) excluded.add(token)
@@ -248,7 +264,7 @@ function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: Gr
     }
     resolved.set(file, lookups)
   })
-  return { merged, resolved, bases, excluded, includesFor }
+  return { merged, resolved, bases, excluded, includesFor, nested }
 }
 
 function dependencies(index: WorkspaceIndex, doc: { uri: string, source: string }, bases: Set<string> | undefined,

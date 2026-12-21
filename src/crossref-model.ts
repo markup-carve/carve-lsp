@@ -307,6 +307,11 @@ export class CrossrefModel {
     return this.merge.resolution.documents.flatMap((document) => document.watch === undefined ? [] : [paths.toUri(document.watch)])
   }
 
+  includedUri(id: string): string | undefined {
+    const watch = this.merge?.resolution.documents.find(document => document.id === id)?.watch
+    return watch && (this.merge!.includes.paths ?? portableIncludePaths).toUri(watch)
+  }
+
   /** The included file a target-tree position sits in, when it has a real path; undefined for the root. */
   fileOf(pos: SourcePosition): { uri: string, lines: string[] } | null | undefined {
     const file = (pos as { file?: string }).file
