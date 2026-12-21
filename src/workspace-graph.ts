@@ -1,6 +1,7 @@
 import { headingLabels } from './heading-labels.js'
 import { portableIncludePaths } from './include-paths.js'
 import { MergedAnchors } from './merged-anchors.js'
+import { diskIncludes } from './disk-includes.js'
 import { ActiveFiles } from './active-files.js'
 import { type Dependency, continuation, directTarget, directiveInBlock, fileDirectory, fileEdge, scanFileDependencies } from './incoming-files.js'
 import { type Position, type Range } from 'vscode-languageserver-types'
@@ -290,7 +291,23 @@ function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: Gr
     }
     resolved.set(file, lookups)
   })
+  for (const file of selectedPaths.keys()) {
+    if (!bases.has(file)) bases.set(file, selectedBases(file, active, includesFor))
+  }
   return { merged, resolved, bases, excluded, includesFor, nested, selectedPaths }
+}
+
+// A fenced child exposed only by selection never runs as a standalone root.
+function selectedBases(file: string, active: ActiveFiles | undefined,
+  includesFor: (uri: string) => IncludeOptions | undefined): Set<string> {
+  const doc = active?.chosen.get(file)
+  const roots = doc?.disk && active ? diskIncludes(file, active.aliases.get(file)!, includesFor)
+    : [{ includes: includesFor(doc?.uri ?? file) }]
+  const bases = new Set<string>()
+  for (const { includes } of roots) {
+    if (includes?.sourcePath) bases.add((includes.paths ?? portableIncludePaths).toUri(includes.sourcePath))
+  }
+  return bases
 }
 
 const dependencyKinds: readonly WorkspaceEdgeKind[] = ['asset', 'document-link', 'include']

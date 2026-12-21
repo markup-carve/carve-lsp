@@ -429,3 +429,28 @@ test('continuations use the configured include base even when exposed by a paren
   assert.deepEqual(backlinks(index, 'file:///alias/a.crv', options), [])
   assert.deepEqual(backlinks(index, to, options).map(edge => edge.range), [span(1, 0, 11)])
 })
+
+test('a fragment range excludes repetitions outside the destination (#796)', () => {
+  for (const link of ['[go](#Intro)#Intro', '[go](#Intro "#Intro")', '[go](#Intro){title="#Intro"}']) {
+    const index = graphIndex('# Intro\n\n' + link)
+    assert.deepEqual(backlinks(index, from).map(edge => edge.range), [span(2, 6, 11)], link)
+  }
+})
+
+test('a selected-only continuation gets its configured base without a standalone merge (#796)', () => {
+  const index = graphIndex('{{ ch.crv @lines:2-3 }}')
+  const alias = 'file:///alias/ch.crv'
+  const source = '```\nText\n{{ a.crv }}\n```'
+  index.update(alias, source, 1)
+  index.update('file:///alias/a.crv', '= Alias', 1)
+  const options = {
+    openUris: [alias, from],
+    canonical: (uri: string) => uri === alias ? 'file:///ws/ch.crv' : uri,
+    includesFor: (uri: string) => ({
+      sourcePath: uri === from ? '/ws/source.crv' : '/ws/ch.crv', includeRoot: '/ws',
+      resolver: () => ({ ok: true as const, id: '/ws/ch.crv', watch: '/ws/ch.crv', source, bytes: source.length }),
+    }),
+  }
+  assert.deepEqual(backlinks(index, 'file:///alias/a.crv', options), [])
+  assert.deepEqual(backlinks(index, to, options).map(edge => edge.range), [span(2, 0, 11)])
+})

@@ -279,7 +279,10 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
         }
         if (href.startsWith('#') && href.length > 1) {
           const id = href.slice(1)
-          const keyStart = text.lastIndexOf(`#${id}`, at.end) + 1
+          const close = linkTextClose(text, node, at.start + 1, at.end)
+          const opener = close < 0 ? null : /^\]\(\s*<?/.exec(text.slice(close, at.end))
+          const hash = close + (opener?.[0].length ?? 0)
+          const keyStart = opener && hash + href.length <= at.end && text.startsWith(href, hash) ? hash + 1 : 0
           const keyRange = keyStart > at.start ? range(keyStart, keyStart + id.length) : null
           sites.push({ kind: 'heading', key: id, declaration: false, node, range: range(at.start, at.end), keyRange })
         }
