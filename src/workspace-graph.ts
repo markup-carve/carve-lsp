@@ -68,7 +68,7 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
       ? resolved.get(file) ?? usageLookups(cache, document, hasBraces ? includesFor(document.uri) : undefined)
       : new Map<string, DefinitionLookup>()
     for (const token of usages) {
-      if (excluded.has(token) || merged?.headingLabel(token)) continue
+      if (excluded.has(token) || (merged ? merged.headingLabel(token) : token.standaloneLabel)) continue
       const local = lookups.get(positionKey(token.range.start)) ?? { location: null, final: false }
       const definition = workspaceDefinition(index, document.uri, local, () => token, active, merged)
       edges.push({

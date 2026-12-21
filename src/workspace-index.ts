@@ -60,6 +60,7 @@ export interface IndexedToken {
   numberable?: boolean
   hostLine?: number
   hostShape?: string
+  standaloneLabel?: boolean
   nestedSpan?: Range
   usageEnd?: Position
   usageStart?: Position
@@ -423,7 +424,9 @@ export function citationTokens(uri: string, model: ReturnType<typeof referenceMo
       // `[team-@example.org](#x)` are addresses, `[see:@doe]` cites `doe`. An odd run of backslashes escapes it.
       for (const cite of group.body.matchAll(/(?<![\p{L}\p{N}_])(?<![\p{L}\p{N}_][+-])(?<!(?:^|[^\\])\\(?:\\\\)*)[+-]?@([\p{L}\p{N}_:.+-]+)/gu)) {
         const character = group.index + 1 + cite.index! + cite[0].indexOf('@') + 1
-        if (!skip(character)) push(tokens, uri, 'citation', cite[1]!, line, character, false)
+        if (skip(character)) continue
+        push(tokens, uri, 'citation', cite[1]!, line, character, false)
+        if (implicitLabels.has(groupStart + 1)) tokens.at(-1)!.standaloneLabel = true
       }
     }
   }
@@ -748,10 +751,7 @@ function push(
     key,
     uri,
     declaration,
-    range: {
-      start: { line, character },
-      end: { line, character: character + key.length },
-    },
+    range: { start: { line, character }, end: { line, character: character + key.length } },
   })
 }
 

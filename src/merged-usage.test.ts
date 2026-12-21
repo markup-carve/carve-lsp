@@ -721,3 +721,22 @@ test('declarations sharing an ambiguously owned child cannot prepare a rename', 
     assert.equal(prepareRenameRequest(index, uri, source, { line: 2, character: 2 }, includesFor(uri), { includesFor }), null)
   }
 })
+
+test('opaque implicit links remain heading-only when a paragraph owns the fragment', () => {
+  const contents = '{#X}\n# Title'
+  const { index, includes } = book('', contents)
+  index.update(root, '{#X}\nparagraph\n\n{{ child.crv }}\n\n# Title\n\n[Title][]', 2)
+  const includesFor = () => includes
+  assert.equal(workspaceGraph(index, { includesFor }).edges.find(edge => edge.kind === 'reference')?.to, child)
+  const refs = referencesRequest(index, child, contents, { line: 0, character: 2 }, { includeDeclaration: false }, undefined, { includesFor })
+  assert.deepEqual(refs?.map(ref => ref.uri), [root])
+})
+
+test('disabled includes preserve the standalone heading label across citation operations', () => {
+  const index = new WorkspaceIndex()
+  const source = '# see:@doe\n\n[see:@doe][]\n\n[@doe]: /u\n\n{{ b.crv }}'
+  index.update(root, source, 1)
+  const edit = renameRequest(index, root, source, { line: 4, character: 2 }, 'smith')
+  assert.deepEqual(edit?.changes?.[root]?.map(change => change.range.start.line), [4])
+  assert.deepEqual(workspaceGraph(index).edges.filter(edge => edge.kind === 'citation'), [])
+})

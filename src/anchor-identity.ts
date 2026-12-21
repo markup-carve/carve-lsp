@@ -3,20 +3,59 @@ import type { IndexedToken, ReferenceOrigin } from './workspace-index.js'
 
 type Anchor = Pick<IndexedToken, 'uri' | 'key' | 'crossref'>
 
-function rank(host: IndexedToken, key: string): number {
-  const heading = host.kind === 'heading'
-  const order = host.xref ? (heading ? 0 : 1) : heading ? 2 : 3
-  return order * 2 + Number(host.key !== key)
+/** A fallback can exclude one file. Keep the first two distinct files at each priority. */
+class Winners {
+  readonly headings = new Map<string, IndexedToken>()
+  readonly fragments = new Map<string, IndexedToken>()
+  heading?: IndexedToken
+  fragment?: IndexedToken
+  readonly #ranked: IndexedToken[][] = [[], [], [], []]
+
+  add(host: IndexedToken): void {
+    const heading = host.kind === 'heading'
+    if (heading) {
+      this.heading ??= host
+      if (!this.headings.has(host.uri)) this.headings.set(host.uri, host)
+    }
+    if (host.fragment) {
+      this.fragment ??= host
+      if (!this.fragments.has(host.uri)) this.fragments.set(host.uri, host)
+    }
+    if (!host.xref && !heading && !host.numberable) return
+    const rank = host.xref ? (heading ? 0 : 1) : heading ? 2 : 3
+    const pair = this.#ranked[rank]!
+    if (pair.length < 2 && pair[0]?.uri !== host.uri) pair.push(host)
+  }
+
+  fallback(uri: string, exact?: Winners): IndexedToken | undefined {
+    for (const [rank, pair] of this.#ranked.entries()) {
+      const preferred = exact ? exact.#ranked[rank] : undefined
+      const winner = preferred?.find(host => host.uri !== uri) ?? pair.find(host => host.uri !== uri)
+      if (winner) return winner
+    }
+    return undefined
+  }
 }
 
 /** The candidates for one NFC form. Only crossrefs fold, and only after local resolution. */
 export class AnchorIdentity {
-  readonly #hosts: IndexedToken[]
+  readonly #all = new Winners()
+  readonly #exact = new Map<string, Winners>()
+  readonly #local = new Map<string, IndexedToken>()
+  readonly #xref = new Map<string, IndexedToken>()
   readonly #form: string
 
   constructor(tokens: IndexedToken[], key: string, private readonly merged?: MergedAnchors) {
     this.#form = key.normalize()
-    this.#hosts = tokens.filter(token => token.declaration && !token.localDrop && this.related(token) && (!merged || merged.active(token)))
+    for (const host of tokens) {
+      if (!host.declaration || host.localDrop || !this.related(host) || merged && !merged.active(host)) continue
+      this.#all.add(host)
+      const exact = this.#exact.get(host.key) ?? new Winners()
+      exact.add(host)
+      this.#exact.set(host.key, exact)
+      if (host.localXref && !this.#local.has(host.uri)) this.#local.set(host.uri, host)
+      if (host.xref && !this.#xref.has(host.uri)) this.#xref.set(host.uri, host)
+    }
   }
 
   related(token: IndexedToken): boolean {
@@ -24,25 +63,17 @@ export class AnchorIdentity {
   }
 
   fallback(uri: string, key: string): IndexedToken | undefined {
-    let best: IndexedToken | undefined
-    for (const host of this.#hosts) {
-      if (host.uri === uri || !(host.xref || host.kind === 'heading' || host.numberable)) continue
-      if (!best || rank(host, key) < rank(best, key)) best = host
-    }
-    return best
+    return this.#all.fallback(uri, this.#exact.get(key))
   }
 
   resolve(usage: Anchor): IndexedToken | string {
+    const exact = this.#exact.get(usage.key)
     if (usage.crossref) {
-      return this.#hosts.find(host => host.uri === usage.uri && host.localXref)
-        ?? this.#hosts.find(host => host.uri === usage.uri && host.kind === 'heading' && host.key === usage.key)
-        ?? this.fallback(usage.uri, usage.key)
-        ?? this.#hosts.find(host => host.uri === usage.uri && host.xref) ?? '\0' + this.#form
+      return this.#local.get(usage.uri) ?? exact?.headings.get(usage.uri)
+        ?? this.#all.fallback(usage.uri, exact) ?? this.#xref.get(usage.uri) ?? '\0' + this.#form
     }
-    const exact = this.#hosts.filter(host => host.key === usage.key)
-    return exact.find(host => host.uri === usage.uri && host.fragment)
-      ?? exact.find(host => host.uri === usage.uri && host.kind === 'heading')
-      ?? exact.find(host => host.fragment) ?? exact.find(host => host.kind === 'heading') ?? usage.key
+    return exact?.fragments.get(usage.uri) ?? exact?.headings.get(usage.uri)
+      ?? exact?.fragment ?? exact?.heading ?? usage.key
   }
 
   private identity(token: IndexedToken): IndexedToken | string | null {

@@ -101,7 +101,9 @@ export class MergedAnchors {
   }
 
   headingLabel(token: IndexedToken): boolean {
-    return token.kind === 'citation' && !!this.implicitUsage(token)
+    if (token.kind !== 'citation') return false
+    if (this.implicitUsage(token)) return true
+    return !!token.standaloneLabel && !this.#reads.has(this.file(token.uri))
   }
 
   implicitUsage(token: IndexedToken): IndexedToken | undefined {
@@ -304,7 +306,7 @@ export class MergedAnchors {
 
   private record(usage: IndexedToken, tree: CrossrefModel, uri: string, source: string, id?: string): IndexedToken | null {
     const key = id && usage.crossref ? tree.xrefId(id) ?? id : id
-    const host = key ? tree.target(key, !!usage.crossref, usage.kind === 'linkref') : null
+    const host = key ? tree.target(key, !!usage.crossref, usage.kind === 'linkref' || !!usage.opaque) : null
     const at = host && tree.locate(uri, host.pos, source)
     if (!at || this.#stale.has(this.file(at.uri))) return this.answer(usage, null)
     const line = `${this.file(at.uri)}\0${at.range.start.line}`
