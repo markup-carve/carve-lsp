@@ -60,7 +60,7 @@ export function referencesRequest(
   // The standalone index reads a collapsed reference only a merge resolves as a link reference.
   const collapsed = token.kind === 'linkref' && includes?.resolver !== undefined &&
     collapsedReferenceAt(referenceModel(source), position)
-  if (!crossrefToken && !collapsed) return index.references(token.kind, token.key, context.includeDeclaration, uri)
+  if (!crossrefToken && !collapsed) return localReferences(index, uri, token, context, merged)
   // A usage is looked up as a usage, so a heading line around it does not take over. A usage that resolves in this
   // document always reaches itself; none reaching it means the id is declared elsewhere - unless a merge ran, whose
   // answer, a miss or a declaration another host shadows included, is the render's: no file is matched by spelling.
@@ -84,7 +84,7 @@ export function referencesRequest(
     const elsewhere = index.references(token.kind, token.key, context.includeDeclaration, uri, token, merged).filter((found) => found.uri !== uri)
     return context.includeDeclaration ? [{ uri, range: token.range }, ...elsewhere] : elsewhere
   }
-  if (!crossrefToken) return index.references(token.kind, token.key, context.includeDeclaration, uri)
+  if (!crossrefToken) return localReferences(index, uri, token, context, merged)
   // A usage inside a heading groups other files by its own id, not by the heading the index found around it.
   const inner = token.declaration && local.usage !== undefined
   // Grouped by spelling, but in this document only usages the render writes.
@@ -98,6 +98,13 @@ export function referencesRequest(
   return [...local.locations, ...workspace.filter((location) => location.uri !== uri)]
 }
 
+
+function localReferences(index: WorkspaceIndex, uri: string, token: IndexedToken, context: ReferenceContext,
+  merged: MergedAnchors): Location[] {
+  if (token.kind !== 'linkref') return index.references(token.kind, token.key, context.includeDeclaration, uri)
+  return index.tokens(uri).filter(item => item.kind === 'linkref' && item.key === token.key &&
+    (context.includeDeclaration || !item.declaration) && !merged.implicitUsage(item)).map(item => ({ uri, range: item.range }))
+}
 
 // The index holds a usage by its id only: anywhere else inside the usage (`</#`, a link's text) asks for that id (#774).
 // Lines break as the index reads them: a lone carriage return is a line break too.

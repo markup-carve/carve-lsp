@@ -740,3 +740,26 @@ test('disabled includes preserve the standalone heading label across citation op
   assert.deepEqual(edit?.changes?.[root]?.map(change => change.range.start.line), [4])
   assert.deepEqual(workspaceGraph(index).edges.filter(edge => edge.kind === 'citation'), [])
 })
+
+test('citation extension punctuation does not navigate to the enclosing incoming heading', () => {
+  const contents = '[go :cite[foo; bar]][Intro]'
+  const { index, includes } = book('# Intro', contents)
+  for (const character of [4, 5, 9, 14]) {
+    assert.equal(definitionRequest(index, child, contents, { line: 0, character }, undefined, undefined, undefined, () => includes), null)
+  }
+})
+
+test('retained standalone heading labels never prepare as citations', () => {
+  const { index, includes, source } = book('# see:@doe\n\n[see:@doe][]\n\n[@doe]: /u', '# Other')
+  const pos = { line: 4, character: 6 }
+  assert.equal(prepareRenameRequest(index, root, source, pos, includes, { includesFor: () => includes }), null)
+  assert.equal(prepareRenameRequest(index, root, source, pos), null)
+})
+
+test('file-local image references exclude a same-key incoming heading link', () => {
+  const contents = '[go][X] and ![pic][X]'
+  const { index, includes } = book('# X', contents)
+  const pos = { line: 0, character: contents.lastIndexOf('X') }
+  const refs = referencesRequest(index, child, contents, pos, { includeDeclaration: true }, undefined, { includesFor: () => includes })
+  assert.deepEqual(refs?.map(ref => ref.range.start), [pos])
+})

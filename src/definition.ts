@@ -1,4 +1,5 @@
 import { type Location, type Position } from 'vscode-languageserver-types'
+import { citationNodes } from './workspace-index.js'
 import { parse, type Document, type InlineNode } from './engine.js'
 import { ownStartLine } from './tree.js'
 import { astColumnToCharacter, sourceLines } from './position.js'
@@ -75,13 +76,21 @@ export function definitionLookup(
     return { location, final: model.crossref?.merged ?? false, ...usage }
   }
 
-  return { location: otherDefinition(uri, source, model, line, position, includes), final: false }
+  const location = otherDefinition(uri, source, model, line, position, includes)
+  if (!location && source.includes(':cite[')) {
+    const offset = model.offsetAt(position)
+    if (citationNodes(model).some(node => node.role === 'use' && node.start <= offset && offset < node.end)) {
+      return { location: null, final: false, inCitation: true }
+    }
+  }
+  return { location, final: false }
 }
 
 /** A definition and whether it is final; `usage` is the crossref or fragment link under the cursor. */
 export interface DefinitionLookup {
   location: Location | null
   final: boolean
+  inCitation?: boolean
   citation?: boolean
   verbatim?: boolean
   usage?: { key: string, xref: boolean, start?: Position }

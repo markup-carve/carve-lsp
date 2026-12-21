@@ -132,7 +132,8 @@ export function prepareRenameRequest(
     if (candidate) {
       const merged = new MergedAnchors(index, incoming.includesFor, incoming.canonical, false, incoming.openUris, undefined,
         uri, candidate.declaration)
-      if (merged.implicitUsage(candidate)) return null
+      if (merged.implicitUsage(candidate) || candidate.kind === 'citation' &&
+        (merged.headingLabel(candidate) || merged.unsafe(candidate))) return null
       if (candidate.declaration && (candidate.kind === 'heading' || candidate.kind === 'caption') &&
         (!merged.active(candidate) || merged.unsafe(candidate))) return null
       if (!candidate.declaration && candidate.kind === 'heading') {
@@ -144,6 +145,7 @@ export function prepareRenameRequest(
   // Plain labels cannot contain another key. Keep their cold path to a single parse.
   if (local && local.range.start.line === local.range.end.line && !/[[@<{]/.test(local.placeholder)) return local
   const token = index.renameTarget(uri, position, plain)
+  if (token?.standaloneLabel && (!context?.merged?.crossref?.merged || context.headingLabel(token))) return null
   if (local && (!token || token.kind === 'linkref' || token.kind === 'footnote')) return local
   if (!token || token.unsafeRename || (token.kind === 'citation' && !index.canRename(uri, position))) return null
   return { range: token.range, placeholder: token.key }
