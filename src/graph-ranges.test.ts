@@ -287,3 +287,12 @@ test('a BOM after the first selected line stays counted across original line end
     }
   }
 })
+
+test('links and images keep source order across table continuation cells (#796)', () => {
+  for (const prefix of ['', '!']) {
+    const index = graphIndex('| note | ' + prefix + '[first](a.crv#A) |\n+ ' + prefix + '[second](a.crv#B) | more |')
+    for (const edges of [workspaceGraph(index).edges, backlinks(index, to)]) {
+      assert.deepEqual(edges.map(edge => [edge.key, edge.range.start.line]), [['a.crv#A', 0], ['a.crv#B', 1]])
+    }
+  }
+})

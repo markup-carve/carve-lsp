@@ -36,6 +36,11 @@ function inventory(index: WorkspaceIndex, source: string): Inventory {
   if (known) return known
   const result: Inventory = { assets: [], links: [], includes: [] }
   if (source.includes('](') || source.includes('{{')) collectDependencies(source, result)
+  // Table continuations are visited by cell, which can cross source lines.
+  const bySource = (a: Dependency, b: Dependency) =>
+    a.range.start.line - b.range.start.line || a.range.start.character - b.range.start.character
+  result.assets.sort(bySource)
+  result.links.sort(bySource)
   cache.sources.set(source, result)
   return result
 }
