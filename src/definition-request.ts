@@ -21,7 +21,11 @@ export function definitionRequest(
 ): Location | null {
   const local = definitionLookup(uri, source, position, includes)
   const merged = includesFor && index.mayInclude ? new MergedAnchors(index, includesFor, canonical, false, openUris, undefined, uri) : undefined
-  if ((local.verbatim || local.inCitation) && index.tokenAt(uri, position)?.kind !== 'citation') return null
+  if (local.verbatim && index.tokenAt(uri, position)?.kind !== 'citation') return null
+  if (local.inCitation) {
+    const nested = index.tokenAt(uri, position)
+    if (!nested || nested.declaration || nested.kind === 'linkref') return null
+  }
   if (merged && local.citation) {
     const candidate = incomingCandidate(index, uri, position)
     const implicit = candidate && merged.implicitUsage(candidate)

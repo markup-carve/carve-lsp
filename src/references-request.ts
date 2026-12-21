@@ -52,6 +52,7 @@ export function referencesRequest(
   }
   // A usage inside a citation's text answers its own id, not the citation around it.
   const token = (nests && indexed?.kind === 'citation' ? null : indexed) ?? usageToken(index, uri, built(), position)
+  if (!token && candidate?.kind === 'linkref' && candidate.nestedSpan) return localReferences(index, uri, candidate, context, merged)
   if (!token) return referencesIn(uri, built(), position, context)
   // A usage the render does not write (an unreferenced footnote, a shadowed snippet body) reaches nothing, from any
   // column of it.

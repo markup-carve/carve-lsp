@@ -49,10 +49,7 @@ export interface IndexedToken {
   localXref?: boolean
   /** A block id a fragment link reaches in its own document: the first element the render gives the id. */
   fragment?: boolean
-  /**
-   * An implicit heading reference (`[text][Heading]`): it holds the cursor, so rename does not fall through to a heading
-   * around it, and no query sees it otherwise. Its label is heading text, not an id, so it has nothing to rename.
-   */
+  /** An implicit heading usage participates in navigation but has no editable id. */
   opaque?: boolean
   /** A `</#id>` usage, which reaches only what `crossrefReaches` accepts. */
   crossref?: boolean
@@ -245,10 +242,12 @@ export class WorkspaceIndex {
    */
   references(kind: IndexedKind, key: string, includeDeclaration = false, from?: string, origin?: ReferenceOrigin, merged?: MergedAnchors): Location[] {
     const tokens = this.tokens()
-    if (merged && anchorKind(kind)) tokens.push(...merged.navigationSites())
     // A shadowed or dropped declaration can still be the target of a partial include.
     // Without that parent's merge the only available evidence is the authored spelling.
     const needsParent = origin?.declaration && !origin.xref && !origin.fragment && !(from && merged?.included(from))
+    if (merged && anchorKind(kind) && !needsParent) {
+      for (const site of merged.navigationSites()) tokens.push(site)
+    }
     const matches = (anchorKind(kind) && origin && !needsParent && from !== undefined
       ? new AnchorIdentity(tokens, key, merged).matches(tokens, from, key, origin)
       : tokens.filter(token => sameIdentity(token, kind, key, from))).filter(token => !token.localDrop || merged?.reached(token))
@@ -346,11 +345,7 @@ export function scanDocument(uri: string, source: string): IndexedToken[] {
 function scanTokens(uri: string, source: string, model = referenceModel(source), position?: Position): IndexedToken[] {
   const tokens: IndexedToken[] = []
   for (const site of model.sites) {
-    if (site.implicit) {
-      tokens.push({ kind: 'heading', key: site.key, uri, declaration: false, range: site.range, opaque: true, usageStart: site.range.start, labelStart: site.labelStart })
-      continue
-    }
-    const range = site.keyRange ?? (site.generated ? site.range : null)
+    const range = site.keyRange ?? (site.generated || site.implicit ? site.range : null)
     if (!range || (position && !contains(range, position))) continue
     const token: IndexedToken = { kind: site.kind, key: site.key, uri, declaration: site.declaration, range }
     if (!site.declaration && (site.kind === 'footnote' || site.kind === 'linkref' && site.node?.type === 'image')) token.nestedSpan = site.range
@@ -360,7 +355,8 @@ function scanTokens(uri: string, source: string, model = referenceModel(source),
     }
     if (site.kind === 'heading' && !site.declaration) {
       token.usageStart = site.range.start
-      if (!position && site.node && model.crossref && !model.crossref.anchored(site.node)) token.locallyHidden = true
+      if (site.implicit) { token.opaque = true; token.labelStart = site.labelStart }
+      if (site.node && model.crossref && !model.crossref.anchored(site.node)) token.locallyHidden = true
     }
     if (site.declaration && anchorKind(site.kind) && site.node?.pos) token.hostLine = ownStartLine(site.node.pos, model.lines)
     if (!position && site.kind === 'caption' && site.node?.pos && model.crossref) {

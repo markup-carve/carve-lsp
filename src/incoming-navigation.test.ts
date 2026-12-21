@@ -441,3 +441,62 @@ test('signed markers in a nested legacy citation belong to its own declaration',
     }
   }
 })
+
+function includedText(text: string, parent = '{{ child.crv }}') {
+  const { index } = workspace(parent)
+  index.update(child, text, 2)
+  const id = '/book/child.crv'
+  const includesFor = (file: string): IncludeOptions => ({
+    sourcePath: new URL(file).pathname, includeRoot: '/book',
+    resolver: () => ({ ok: true, id, watch: id, source: text, bytes: Buffer.byteLength(text) }),
+  })
+  const other = 'file:///book/third.crv'
+  const from = (usage: string) => {
+    index.update(other, usage, 1)
+    return referencesRequest(index, other, usage, { line: 0, character: usage.indexOf('X') }, { includeDeclaration: false },
+      undefined, { includesFor })?.filter(ref => ref.uri === child).map(ref => ref.range.start.line)
+  }
+  return { index, includesFor, from }
+}
+
+test('nested snippet keys navigate independently inside a citation', () => {
+  const text = ':cite[foo {{ $name }}]'
+  const { index, includesFor } = includedText(text, '{$name}: Hello\n\n{{ child.crv }}')
+  assert.equal(definitionRequest(index, child, text, { line: 0, character: 15 }, undefined, undefined, undefined, includesFor)?.uri, root)
+})
+
+test('an unrelated usage does not find a dropped opaque footnote link', () => {
+  const { from } = includedText('# X\n\n[^n]: [X][]')
+  assert.deepEqual(from('</#X>'), [])
+})
+
+test('an omitted implicit link belongs to the heading and never to the paragraph', () => {
+  const { from } = includedText('{#X}\nparagraph\n\n{#X}\n# Title\n\n[Title][]', '{{ child.crv @lines:1-2 }}')
+  assert.deepEqual(from('[go](#X)'), [])
+  assert.deepEqual(from('</#X>'), [6])
+})
+
+test('a shadowed table cannot take an unrelated implicit heading usage', () => {
+  const { index, includesFor } = includedText('# Other', '# x\n\n[x][]\n\n{{ child.crv }}')
+  const tables = '{#x}\n| a |\n^ Table #: A\n\n{#x}\n| b |\n^ Table #: B'
+  const uri = 'file:///book/tables.crv'
+  index.update(uri, tables, 1)
+  assert.deepEqual(referencesRequest(index, uri, tables, { line: 4, character: 2 }, { includeDeclaration: false }, undefined, { includesFor }), [])
+})
+
+test('image alt text selects only the image reference group', () => {
+  const text = '[go][X] and ![pic][X]'
+  const { index, includesFor } = includedText(text, '# X\n\n{{ child.crv }}')
+  const refs = referencesRequest(index, child, text, { line: 0, character: 15 }, { includeDeclaration: true }, undefined, { includesFor })
+  assert.equal(refs?.length, 1)
+})
+
+test('cold and warm preparation reject an unrendered anchor', () => {
+  const text = '# X\n\n[^n]: See </#X>.'
+  const index = new WorkspaceIndex()
+  index.update(child, text, 1)
+  const prepare = () => prepareRenameRequest(index, child, text, { line: 2, character: 13 })
+  assert.equal(prepare(), null)
+  index.tokens(child)
+  assert.equal(prepare(), null)
+})

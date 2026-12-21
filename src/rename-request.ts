@@ -127,6 +127,7 @@ export function prepareRenameRequest(
   if (renamer === 'none') return null
   const plain = renamer === 'any' ? context?.plain ?? referenceModel(source) : undefined
   const local = plain ? prepareRename(source, position, plain) : null
+  let incomingOwner = false
   if (incoming?.includesFor && index.mayInclude) {
     const candidate = incomingCandidate(index, uri, position)
     if (candidate) {
@@ -138,6 +139,7 @@ export function prepareRenameRequest(
         (!merged.active(candidate) || merged.unsafe(candidate))) return null
       if (!candidate.declaration && candidate.kind === 'heading') {
         const owner = merged.target(candidate)
+        incomingOwner = !!owner
         if (owner === null || merged.unsafe(candidate) || owner && (owner.unsafeRename || merged.unsafe(owner))) return null
       }
     }
@@ -145,6 +147,7 @@ export function prepareRenameRequest(
   // Plain labels cannot contain another key. Keep their cold path to a single parse.
   if (local && local.range.start.line === local.range.end.line && !/[[@<{]/.test(local.placeholder)) return local
   const token = index.renameTarget(uri, position, plain)
+  if (token?.locallyHidden && !incomingOwner) return null
   if (token?.standaloneLabel && (!context?.merged?.crossref?.merged || context.headingLabel(token))) return null
   if (local && (!token || token.kind === 'linkref' || token.kind === 'footnote')) return local
   if (!token || token.unsafeRename || (token.kind === 'citation' && !index.canRename(uri, position))) return null
