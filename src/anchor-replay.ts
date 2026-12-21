@@ -138,13 +138,15 @@ function editedLines(edits: TextEdit[]): (line: number) => number {
 
 function explicitIds(tree: CrossrefModel): Map<string, number> {
   const counts = new Map<string, number>()
-  const seen = new Set<object>()
+  const seen = new Set<string>()
   for (const node of crossrefScopeNodes(tree.targets)) {
     const id = (node.attrs as { id?: string } | undefined)?.id
     if (!id || !node.pos || !tree.rendered(node)) continue
     const host = tree.hostPos(node.pos as SourcePosition)
-    if (seen.has(host)) continue
-    seen.add(host)
+    const identity = JSON.stringify(['file' in host ? host.file : '', host.startLine, host.startColumn,
+      host.endLine, host.endColumn, host.startOffset, host.endOffset, id])
+    if (seen.has(identity)) continue
+    seen.add(identity)
     counts.set(id, (counts.get(id) ?? 0) + 1)
   }
   return counts

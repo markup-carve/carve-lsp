@@ -4,7 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { WorkspaceIndex } from './workspace-index.js'
 import { documentHighlights } from './document-highlights.js'
-import { prepareRenameRequest } from './rename-request.js'
+import { prepareRenameRequest, renameRequest } from './rename-request.js'
 import { workspaceGraph } from './workspace-graph.js'
 import type { IncludeOptions } from './includes.js'
 
@@ -134,4 +134,37 @@ test('an unresolved highlight cannot take a resolved shifted heading usage', () 
   const { index, includesFor } = project('# A\n\n{{ b.crv @lines:1-3 }}', text)
   const hits = documentHighlights(b, text, { line: 4, character: 3 }, index, { includesFor })
   assert.deepEqual(hits.map(hit => hit.range.start.line), [4])
+})
+
+test('anchor rename skips disconnected include roots', () => {
+  const { index, includesFor } = project('# Local', 'Plain')
+  for (let i = 0; i < 100; i++) index.update('file:///book/' + i + '.crv', '{{ b.crv }}', 1)
+  let calls = 0
+  assert.ok(renameRequest(index, a, '# Local', { line: 0, character: 2 }, 'New', undefined,
+    file => { calls++; return includesFor(file) }))
+  assert.equal(calls, 0)
+})
+
+test('fallback usage preparation checks competing owners of shared descendants', () => {
+  const parent = '# X\n\n{{ b.crv }}'
+  const { index, includesFor } = project(parent, '</#X>')
+  index.update(c, parent, 2)
+  const other = 'file:///book/other.crv'
+  index.update(other, '</#X>', 1)
+  assert.equal(prepareRenameRequest(index, other, '</#X>', { line: 0, character: 3 }, undefined, { includesFor }), null)
+})
+
+test('repeated expansions count one authored explicit id', () => {
+  const source = '{{ b.crv }}\n\n{{ b.crv }}\n\n</#X>'
+  const { index, includesFor } = project(source, '{#X}\n# X')
+  const edit = renameRequest(index, a, source, { line: 4, character: 3 }, 'Z', includesFor(a), includesFor)
+  assert.equal(edit?.changes?.[b]?.length, 1)
+})
+
+test('implicit highlight inventory uses the resolved id for multiword labels', () => {
+  const text = '[go][My Title]\n\n</#My-Title>'
+  const { index, includesFor } = project('# My Title\n\n{{ b.crv @lines:1-1 }}', text)
+  for (const [line, character] of [[0, 5], [2, 3]] as const) {
+    assert.equal(documentHighlights(b, text, { line, character }, index, { includesFor }).length, 2)
+  }
 })

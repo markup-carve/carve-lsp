@@ -1,3 +1,4 @@
+import { AnchorIdentity } from './anchor-identity.js'
 import { ActiveFiles } from './active-files.js'
 import { headingLabels, incomingCandidate } from './heading-labels.js'
 import { MergedAnchors } from './merged-anchors.js'
@@ -142,6 +143,14 @@ export function prepareRenameRequest(
         (!merged.active(candidate) || merged.unsafe(candidate))) return null
       if (!candidate.declaration && candidate.kind === 'heading') {
         const owner = merged.target(candidate)
+        if (owner === undefined && !candidate.locallyHidden) {
+          const fallback = new AnchorIdentity(index.tokens(), candidate.key, merged).resolve(candidate)
+          if (typeof fallback !== 'string' && fallback.uri !== uri) {
+            const parents = new MergedAnchors(index, incoming.includesFor, incoming.canonical, false, incoming.openUris,
+              undefined, fallback.uri, true)
+            if (fallback.unsafeRename || parents.unsafe(fallback)) return null
+          }
+        }
         incomingOwner = !!owner
         if (owner === null || merged.unsafe(candidate) || owner && (owner.unsafeRename || merged.unsafe(owner))) return null
       }
@@ -194,15 +203,27 @@ export function renameRequest(
     }
     return !contexts.get(token.uri)?.headingLabel(token)
   }
-  const focus = cursor?.kind === 'citation'
+  const anchor = cursor?.kind === 'heading' || cursor?.kind === 'caption'
+  const focus = anchor && index.mayInclude ? anchorFiles(index, cursor, newName) : cursor?.kind === 'citation'
     ? new Set(index.tokens().filter(item => item.kind === 'citation' && item.key === cursor.key).map(item => item.uri))
     : cursor?.kind === 'linkref' ? uri : undefined
   const merged = new MergedAnchors(index, file => file === uri ? includes : includesFor?.(file), canonical, true, openUris,
-    undefined, focus)
+    undefined, focus, anchor)
   if (includesFor && index.mayInclude) {
     const label = incomingCandidate(index, uri, position)
     if (label && merged.implicitUsage(label)) return null
   }
   const edit = index.rename(uri, position, newName, editable, merged) ?? (fallback ? renameEdits(uri, source, position, newName, context?.plain) : null)
   return edit && withoutHeadingLabels(context, uri, position, edit)
+}
+
+function anchorFiles(index: WorkspaceIndex, cursor: IndexedToken, name: string): Set<string> {
+  const keys = new Set([cursor.key.normalize(), name.normalize()])
+  const files = new Set([cursor.uri])
+  for (const token of index.tokens()) {
+    if (token.kind !== 'heading' && token.kind !== 'caption') continue
+    const key = token.key.normalize()
+    if (keys.has(key) || keys.has(key.replace(/-\d+$/, ''))) files.add(token.uri)
+  }
+  return files
 }
