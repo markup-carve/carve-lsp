@@ -283,7 +283,9 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
           const close = linkTextClose(text, node, at.start + 1, at.end)
           const opener = close < 0 ? null : /^\]\(\s*<?/.exec(text.slice(close, at.end))
           const hash = close + (opener?.[0].length ?? 0)
-          const fragmentRange = opener && hash + href.length <= at.end && text.startsWith(href, hash)
+          const boundary = text[hash + href.length] ?? ''
+          const complete = opener?.[0].endsWith('<') ? boundary === '>' : /[\s)]/.test(boundary)
+          const fragmentRange = opener && complete && hash + href.length < at.end && text.startsWith(href, hash)
             ? range(hash + 1, hash + href.length) : range(at.start, at.end)
           // Keep the existing rename safety checks independent of navigation.
           const keyStart = text.lastIndexOf(`#${id}`, at.end) + 1

@@ -14,7 +14,11 @@ export function citationMetadata(model: ReferenceModel): Array<{ start: number; 
       spans.push({ start: model.offsetAt(site.range.start), end: model.offsetAt(site.range.end) })
     } else if (site.kind === 'linkref' && site.keyRange && !site.unbound) {
       const range = { start: model.offsetAt(site.keyRange.start), end: model.offsetAt(site.keyRange.end) }
-      if (site.declaration) spans.push({ start: range.end + 2, end: model.offsetAt(site.range.end) })
+      if (site.declaration) {
+        const start = model.offsetAt(site.range.start)
+        if (start < range.start - 1) spans.push({ start, end: range.start - 1 })
+        spans.push({ start: range.end + 2, end: model.offsetAt(site.range.end) })
+      }
       if (!definitions.has(site.key)) spans.push(range)
       else if (site.node && site.node.refForm === 'full') bound.set(site.node, range)
     }

@@ -79,7 +79,7 @@ function parseContinuation(text: string, line: number): Dependency | undefined {
   let result: Dependency | undefined
   walkNodes(parse(text), candidate => {
     if (candidate.type !== 'include' || typeof candidate.path !== 'string' || !candidate.pos?.startColumn) return
-    if (Array.isArray(candidate.invalid) && candidate.invalid.length) return
+    if (invalidInclude(candidate)) return
     const column = astColumnToCharacter(text, candidate.pos.startColumn)
     const directive = directiveInBlock(text.slice(column))
     if (!directive) return
@@ -108,6 +108,7 @@ function collectDependencies(source: string, result: Inventory): void {
     const start = bytes.indexAt(pos.startOffset)
     const end = bytes.indexAt(pos.endOffset)
     if (node.type === 'include' && typeof node.path === 'string') {
+      if (invalidInclude(node)) return
       const options = node.options as { code?: boolean } | undefined
       // A block position can also cover preceding attributes and a following caption.
       const block = normalized.slice(start, end)
@@ -231,4 +232,8 @@ export function scanFileDependencies(index: WorkspaceIndex, uri: string, source:
     if (!includesOnly || (!directive.code && !directive.dependencyOnly)) add('include', directive)
   }
   return edges
+}
+
+export function invalidInclude(node: AstNode): boolean {
+  return Array.isArray(node.invalid) && node.invalid.length > 0
 }

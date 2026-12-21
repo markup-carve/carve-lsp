@@ -454,3 +454,39 @@ test('a selected-only continuation gets its configured base without a standalone
   assert.deepEqual(backlinks(index, 'file:///alias/a.crv', options), [])
   assert.deepEqual(backlinks(index, to, options).map(edge => edge.range), [span(2, 0, 11)])
 })
+
+test('standalone continuations resolve from the configured source path (#796)', () => {
+  const index = graphIndex('Text\n{{ a.crv }}')
+  const target = 'file:///other/a.crv'
+  index.update(target, '= Other', 1)
+  const options = {
+    includesFor: () => ({
+      sourcePath: '/other/source.crv', includeRoot: '/other',
+      resolver: () => ({ ok: false as const, id: 'a.crv', denial: 'not-found' as const }),
+    }),
+  }
+  assert.deepEqual(backlinks(index, target, options).map(edge => edge.range), [span(1, 0, 11)])
+})
+
+test('decoded fragments never select half an escape (#796)', () => {
+  const source = '[link](#foo\\\\)'
+  assert.deepEqual(workspaceGraph(graphIndex(source)).edges.map(edge => edge.range), [span(0, 0, source.length)])
+})
+
+test('Unicode separators in comments leave citation declarations visible (#796)', () => {
+  for (const separator of ['\u2028', '\u2029']) {
+    const index = new WorkspaceIndex()
+    index.update(from, `{#ref}\n%% Format [id]: title${separator}\n[@doe]: Source\n\nSee :cite[doe].`, 1)
+    assert.deepEqual(backlinks(index, from).map(edge => edge.range), [span(4, 10, 13)])
+  }
+})
+
+test('invalid include options yield to the first valid use (#796)', () => {
+  const index = graphIndex('{{ a.crv @lines:10-1 }}\n\n{{ a.crv }}')
+  assert.deepEqual(backlinks(index, to).map(edge => edge.range), [span(2, 0, 11)])
+})
+
+test('definition attributes cannot claim a citation range (#796)', () => {
+  const index = graphIndex('{title="[@doe]"}\n[manual]: a.crv\n\nSee :cite[doe].')
+  assert.deepEqual(backlinks(index, to).map(edge => edge.range), [span(3, 10, 13)])
+})

@@ -3,7 +3,7 @@ import { portableIncludePaths } from './include-paths.js'
 import { MergedAnchors } from './merged-anchors.js'
 import { diskIncludes } from './disk-includes.js'
 import { ActiveFiles } from './active-files.js'
-import { type Dependency, continuation, directTarget, directiveInBlock, fileDirectory, fileEdge, scanFileDependencies } from './incoming-files.js'
+import { type Dependency, invalidInclude, continuation, directTarget, directiveInBlock, fileDirectory, fileEdge, scanFileDependencies } from './incoming-files.js'
 import { type Position, type Range } from 'vscode-languageserver-types'
 import { modelDefinitions, usageDefinitions, type DefinitionLookup } from './definition.js'
 import type { CrossrefModel } from './crossref-model.js'
@@ -86,7 +86,8 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
       })
     }
     const paths = selectedPaths.get(file)
-    const local = dependencies(index, document, bases.get(file), known, indexedUri, files?.linkBase(file) ?? document.uri, paths)
+    const roots = bases.get(file) ?? (hasBraces && options.includesFor ? dependencyBases(file, files, includesFor) : undefined)
+    const local = dependencies(index, document, roots, known, indexedUri, files?.linkBase(file) ?? document.uri, paths)
     const extra = nested.get(file)
     if (extra) {
       for (const edge of extra) local.push({ ...edge, from: document.uri })
@@ -291,14 +292,11 @@ function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: Gr
     }
     resolved.set(file, lookups)
   })
-  for (const file of selectedPaths.keys()) {
-    if (!bases.has(file)) bases.set(file, selectedBases(file, active, includesFor))
-  }
   return { merged, resolved, bases, excluded, includesFor, nested, selectedPaths }
 }
 
-// A fenced child exposed only by selection never runs as a standalone root.
-function selectedBases(file: string, active: ActiveFiles | undefined,
+// Continuation-only files and selected children may never run as standalone roots.
+function dependencyBases(file: string, active: ActiveFiles | undefined,
   includesFor: (uri: string) => IncludeOptions | undefined): Set<string> {
   const doc = active?.chosen.get(file)
   const roots = doc?.disk && active ? diskIncludes(file, active.aliases.get(file)!, includesFor)
@@ -363,7 +361,7 @@ function nestedEdge(tree: CrossrefModel, node: AstNode, merged: MergedAnchors,
     return fileEdge(site.uri, node.type === 'image' ? 'asset' : 'document-link', { path: target, range }, base)
   }
   const file = tree.fileOf(node.pos as SourcePosition)
-  if (!file || typeof node.path !== 'string') return
+  if (!file || typeof node.path !== 'string' || invalidInclude(node)) return
   const range = merged.indexedRange(site.uri, nestedDirectiveRange(file.lines, site.range), stale)
   if (!range) return
   const to = typeof node.file === 'string' ? tree.includedUri(node.file) ?? null : null
