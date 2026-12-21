@@ -519,7 +519,7 @@ connection.onRequest(DocumentLinkRequest.type, (params) => {
 
 connection.onRequest(DocumentHighlightRequest.type, (params) => {
   const document = documents.get(params.textDocument.uri)
-  return document ? documentHighlights(document.uri, document.getText(), params.position, workspaceIndex) : []
+  return document ? documentHighlights(document.uri, document.getText(), params.position, workspaceIndex, graphOptions()) : []
 })
 
 connection.onRequest(SelectionRangeRequest.type, (params) => {
@@ -741,7 +741,7 @@ connection.onRequest(PrepareRenameRequest.type, (params) => {
   const document = documents.get(params.textDocument.uri)
   if (!document) return null
   const source = document.getText()
-  return prepareRenameRequest(workspaceIndex, document.uri, source, params.position, renameIncludeOptions(document, source), workspaceIndex.mayInclude ? graphOptions() : undefined)
+  return prepareRenameRequest(workspaceIndex, document.uri, source, params.position, renameIncludeOptions(document, source), graphOptions())
 })
 
 connection.onRequest(RenameRequest.type, (params) => {

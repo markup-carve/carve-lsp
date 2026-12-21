@@ -308,7 +308,7 @@ export class CrossrefModel {
   }
 
   includedUri(id: string): string | undefined {
-    const watch = this.merge?.resolution.documents.find(document => document.id === id)?.watch
+    const watch = this.merge?.resolution.dependencies.find(dependency => dependency.id === id)?.watch
     return watch && (this.merge!.includes.paths ?? portableIncludePaths).toUri(watch)
   }
 

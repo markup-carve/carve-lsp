@@ -1,3 +1,4 @@
+import { documentHighlights } from './document-highlights.js'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { definitionRequest } from './definition-request.js'
@@ -700,4 +701,28 @@ test('a references request reads the focused parent once', () => {
   const refs = referencesRequest(index, child, text, { line: 0, character: 5 }, { includeDeclaration: true }, undefined, incoming)
   assert.equal(refs?.length, 2)
   assert.equal(reads, 1)
+})
+
+test('a missing section still depends on the indexed file read by a nested include', () => {
+  const { index } = workspace('{{ other.crv @lines:2-2 }}')
+  index.update(child, '# Existing', 2)
+  const other = 'file:///book/other.crv'
+  index.update(other, '~~~\n{{ child.crv #Missing }}\n~~~', 1)
+  const includesFor = (file: string): IncludeOptions => ({
+    sourcePath: new URL(file).pathname, includeRoot: '/book',
+    resolver: name => {
+      const id = '/book/' + name
+      const source = index.source('file://' + id)!
+      return { ok: true, id, watch: id, source, bytes: source.length }
+    },
+  })
+  assert.deepEqual(rebuildImpact(index, child, { includesFor }), [other, root])
+  assert.deepEqual(workspaceGraph(index, { includesFor }).unresolved, [])
+})
+
+test('merged highlights ignore unrelated exact-spelling declarations', () => {
+  const text = '{{ child.crv }}\n\n</#Café> </#Cafe\u0301>'
+  const { index, includesFor } = includedText('# Café', text)
+  index.update('file:///book/other.crv', '{id="Cafe\u0301"}\n# Other', 1)
+  assert.equal(documentHighlights(root, text, { line: 2, character: 3 }, index, { includesFor }).length, 2)
 })
