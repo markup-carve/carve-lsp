@@ -86,10 +86,10 @@ test('editing one buffer refreshes its edges without changing another source (#7
 })
 
 test('a selected nested include points into the original child file (#796)', () => {
-  const index = graphIndex('{{ other.crv @lines:2-2 }}')
+  const index = graphIndex('{{ other.crv @lines:2-3 }}')
   const other = 'file:///ws/other.crv'
   const directive = '{{ a.crv #Missing }}'
-  index.update(other, '~~~\n' + directive + '\n~~~', 1)
+  index.update(other, '~~~\n{#attr}\n' + directive + '\n~~~', 1)
   const edges = backlinks(index, to, {
     includesFor: uri => ({
       sourcePath: new URL(uri).pathname, includeRoot: '/ws',
@@ -100,5 +100,30 @@ test('a selected nested include points into the original child file (#796)', () 
       },
     }),
   })
-  assert.deepEqual(edges.map(edge => [edge.from, edge.range]), [[other, span(1, 0, directive.length)]])
+  assert.deepEqual(edges.map(edge => [edge.from, edge.range]), [[other, span(2, 0, directive.length)]])
+})
+
+test('the first implicit label precedes a later explicit reference (#796)', () => {
+  const index = new WorkspaceIndex()
+  index.update(from, '# Intro\n\n[Intro][] and </#Intro>', 1)
+  assert.deepEqual(backlinks(index, from).map(edge => edge.range), [span(2, 0, 9)])
+})
+
+test('multiple include roots preserve first resolved and missing uses (#796)', () => {
+  const index = new WorkspaceIndex()
+  const top = 'file:///a/top.crv'
+  const alias = 'file:///z/top.crv'
+  const source = '{{ ch.crv }}\n\n{{ ch.crv }}\n\n[one](gone.crv)\n[two](gone.crv)'
+  index.update(top, source, 'disk:1')
+  index.update(alias, source, 'disk:2')
+  index.update('file:///a/ch.crv', '# X', 1)
+  const graph = workspaceGraph(index, {
+    canonical: uri => uri === top || uri === alias ? 'file:///outside/top.crv' : uri,
+    includesFor: uri => uri === top || uri === alias ? {
+      sourcePath: new URL(uri).pathname, includeRoot: uri === top ? '/a' : '/z',
+      resolver: () => uri === top ? { ok: true, id: '/a/ch.crv', watch: '/a/ch.crv', source: '# X', bytes: 3 }
+        : { ok: false, id: '/z/ch.crv', denial: 'not-found' },
+    } : undefined,
+  })
+  assert.deepEqual(graph.edges.map(edge => edge.range), [span(0, 0, 12), span(4, 0, 15)])
 })

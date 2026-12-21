@@ -214,13 +214,20 @@ function positionKey(position: Position): string {
 }
 
 function dedupeEdges(edges: WorkspaceGraphEdge[]): WorkspaceGraphEdge[] {
-  const seen = new Set<string>()
-  return edges.filter((edge) => {
-    const identity = `${edge.kind}\0${edge.from}\0${edge.to ?? ''}\0${edge.key}`
-    if (seen.has(identity)) return false
-    seen.add(identity)
-    return true
-  })
+  const unique = new Map<string, WorkspaceGraphEdge>()
+  for (const edge of edges) {
+    retainFirst(unique, `${edge.kind}\0${edge.from}\0${edge.to ?? ''}\0${edge.key}`, edge)
+  }
+  return [...unique.values()]
+}
+
+// Merged and opaque usages can arrive after a later occurrence in the same source.
+function retainFirst(edges: Map<string, WorkspaceGraphEdge>, key: string, edge: WorkspaceGraphEdge): void {
+  const prior = edges.get(key)?.range.start
+  const start = edge.range.start
+  if (!prior || start.line < prior.line || (start.line === prior.line && start.character < prior.character)) {
+    edges.set(key, edge)
+  }
 }
 
 function cachedCanonical(resolve?: (uri: string) => string): typeof resolve {
@@ -254,8 +261,10 @@ function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: Gr
     if (tree?.merged) walkNodes(tree.targets, node => {
       if (node.type !== 'include' || !node.pos || !('file' in node.pos) || typeof node.path !== 'string') return
       const site = tree.span(node.pos as SourcePosition)
+      const file = tree.fileOf(node.pos as SourcePosition)
       const to = typeof node.file === 'string' ? tree.includedUri(node.file) ?? null : null
-      if (site) nested.push({ kind: 'include', from: site.uri, to, key: node.path, range: site.range })
+      if (site && file) nested.push({ kind: 'include', from: site.uri, to, key: node.path,
+        range: nestedDirectiveRange(file.lines, site.range) })
     })
     const skip = headingLabels(model)
     for (const token of index.tokens(active?.chosen.get(file)?.uri ?? uri)) {
@@ -281,13 +290,24 @@ function dependencies(index: WorkspaceIndex, doc: { uri: string, source: string 
     for (const edge of scanFileDependencies(index, doc.uri, doc.source, false, base, linkBase)) {
       const key = edge.kind + '\0' + edge.key
       const target = edge.to && indexedUri(edge.to)
-      if (!target || !known.has(target)) misses.set(key, edge)
+      if (!target || !known.has(target)) retainFirst(misses, key, edge)
       else {
         resolved.add(key)
-        edges.set(key + '\0' + target, edge)
+        retainFirst(edges, key + '\0' + target, edge)
       }
     }
   }
   for (const [key, edge] of misses) if (!resolved.has(key)) edges.set(key, edge)
   return [...edges.values()]
+}
+
+function nestedDirectiveRange(lines: string[], block: Range): Range {
+  for (let line = block.start.line; line <= block.end.line; line++) {
+    const text = lines[line] ?? ''
+    const directive = /^[^{]*(\{\{.*\}\})/.exec(text)
+    if (!directive) continue
+    const end = directive[0].length
+    return { start: { line, character: end - directive[1]!.length }, end: { line, character: end } }
+  }
+  return block
 }
