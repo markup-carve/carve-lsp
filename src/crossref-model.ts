@@ -392,9 +392,12 @@ export class CrossrefModel {
     if (!lines[line]?.startsWith('\uFEFF')) return false
     let offsets = this.fragmentOffsets.get(lines)
     if (!offsets) {
+      const id = (pos as { file?: string }).file
+      const source = this.merge?.resolution.documents.find(document => document.id === id)?.source
+      if (!source) return false
       const starts = [0]
-      for (const text of lines) starts.push(starts[starts.length - 1]! + text.length + 1)
-      offsets = { bytes: new ByteOffsetIndex(lines.join('\n')), starts }
+      for (const match of source.matchAll(/\r\n?|\n/g)) starts.push(match.index + match[0].length)
+      offsets = { bytes: new ByteOffsetIndex(source), starts }
       this.fragmentOffsets.set(lines, offsets)
     }
     const column = astColumnToCharacter(lines[line]!, pos.startColumn)

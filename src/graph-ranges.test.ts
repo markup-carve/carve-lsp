@@ -269,3 +269,21 @@ test('a BOM on the selected first line counts once in the original child (#796)'
     }
   }
 })
+
+test('a BOM after the first selected line stays counted across original line endings (#796)', () => {
+  const other = 'file:///ws/other.crv'
+  for (const bom of ['', '\uFEFF']) for (const eol of ['\n', '\r\n', '\r']) {
+    for (const start of [2, 3]) {
+      const index = graphIndex('{{ other.crv @lines:' + start + '-3 }}')
+      const source = bom + ['```', 'text', '\uFEFF[a](a.crv)', '```'].join(eol)
+      index.update(other, source, 1)
+      const edges = backlinks(index, to, {
+        includesFor: () => ({
+          sourcePath: '/ws/source.crv', includeRoot: '/ws',
+          resolver: () => ({ ok: true, id: '/ws/other.crv', watch: '/ws/other.crv', source, bytes: Buffer.byteLength(source) }),
+        }),
+      })
+      assert.deepEqual(edges.map(edge => edge.range), [span(2, 1, 11)], JSON.stringify({ bom, eol, start }))
+    }
+  }
+})
