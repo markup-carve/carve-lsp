@@ -106,3 +106,32 @@ test('inactive anchor aliases cannot prepare even without includes', () => {
     assert.equal(prepareRenameRequest(index, b, text, { line, character }, undefined, { canonical, openUris: [b, alias] }), null)
   }
 })
+
+test('local and merged references report one range per authored construct', () => {
+  const text = '# X\n\nSee </#X>.\n\n[go](#X)'
+  const { index, includesFor } = project('{{ b.crv }}', text)
+  const refs = referencesRequest(index, b, text, { line: 0, character: 2 }, { includeDeclaration: false }, undefined, { includesFor })
+  assert.deepEqual(refs?.map(ref => ref.range.start.line), [2, 4])
+})
+
+test('an additional root usage shares the ambiguity of its declaration', () => {
+  const source = '# X\n\n</#X>\n\n{{ b.crv }}'
+  const { index, includesFor } = project(source, '</#X>')
+  index.update(c, '# X\n\n{{ b.crv }}', 2)
+  assert.equal(prepareRenameRequest(index, a, source, { line: 2, character: 3 }, includesFor(a), { includesFor }), null)
+})
+
+test('implicit and explicit links share highlights through selection and fallback', () => {
+  const text = '[go][X]\n\n</#X>'
+  const { index, includesFor } = project('# X\n\n{{ b.crv @lines:1-1 }}', text)
+  for (const [line, character] of [[0, 5], [2, 3]] as const) {
+    assert.equal(documentHighlights(b, text, { line, character }, index, { includesFor }).length, 2)
+  }
+})
+
+test('an unresolved highlight cannot take a resolved shifted heading usage', () => {
+  const text = '# A\n\n</#A-2>\n\n</#A-2>'
+  const { index, includesFor } = project('# A\n\n{{ b.crv @lines:1-3 }}', text)
+  const hits = documentHighlights(b, text, { line: 4, character: 3 }, index, { includesFor })
+  assert.deepEqual(hits.map(hit => hit.range.start.line), [4])
+})

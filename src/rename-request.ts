@@ -133,7 +133,7 @@ export function prepareRenameRequest(
     const candidate = incomingCandidate(index, uri, position)
     if (candidate) {
       const merged = new MergedAnchors(index, incoming.includesFor, incoming.canonical, false, incoming.openUris, undefined,
-        uri, candidate.declaration)
+        uri, candidate.declaration || candidate.kind === 'heading' || candidate.kind === 'caption')
       const proposed = index.renameTarget(uri, position)
       if (proposed && proposed !== candidate && merged.implicitUsage(proposed)) return null
       if (merged.implicitUsage(candidate) || candidate.kind === 'citation' &&

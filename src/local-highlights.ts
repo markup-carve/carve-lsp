@@ -18,7 +18,8 @@ export function documentHighlights(uri: string, source: string, position: Positi
   const target = merged?.implicitUsage(cursor) ?? cursor
   const anchors = target.kind === 'heading' || target.kind === 'caption' || !!merged?.implicitUsage(target)
   const local = anchors && new AnchorIdentity(tokens, target.key)
-  const hasOwner = local && merged && tokens.some(token => !token.declaration && local.related(token) && merged.target(token) !== undefined)
+  const hasOwner = local && merged && tokens.some(token => !token.declaration &&
+    (local.related(token) || !!merged.implicitUsage(token)) && merged.target(token) !== undefined)
   const external = local && index && tokens.some(token => !token.declaration && local.related(token) &&
     (token.key !== target.key || !!token.crossref !== !!target.crossref || hasOwner) &&
     typeof local.resolve(token) === 'string' && merged?.target(token) === undefined)
@@ -28,7 +29,8 @@ export function documentHighlights(uri: string, source: string, position: Positi
   // Without a declaration, crossrefs share the NFC spelling and fragments keep their exact spelling.
   if (group && (!merged || merged.target(target) === undefined) && !inventory.some(token => token.declaration && group.related(token))) {
     const mixed = tokens.some(token => group.related(token) && token.key !== target.key)
-    return tokens.filter(token => token.kind === target.kind && (mixed
+    return tokens.filter(token => token.kind === target.kind && !token.locallyHidden &&
+      merged?.target(token) === undefined && (mixed
       ? !!token.crossref === !!target.crossref && (target.crossref ? group.related(token) : token.key === target.key)
       : token.key === target.key))
       .map(token => ({ range: token.range, kind: DocumentHighlightKind.Read }))
