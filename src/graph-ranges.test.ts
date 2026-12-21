@@ -191,3 +191,24 @@ test('a stale root cannot hide another root’s selected directive (#796)', () =
     assert.deepEqual(edges.map(edge => [edge.from, edge.range]), [[other, span(3, 0, 11)]])
   }
 })
+
+test('partial includes expose child links, images and captioned directives at their own columns (#796)', () => {
+  const other = 'file:///ws/other.crv'
+  const index = graphIndex('{{ other.crv @lines:2-3 }}')
+  const options = {
+    includesFor: (uri: string) => ({
+      sourcePath: new URL(uri).pathname, includeRoot: '/ws',
+      resolver: (name: string) => {
+        const id = '/ws/' + name
+        const source = index.source('file://' + id)!
+        return { ok: true as const, id, watch: id, source, bytes: source.length }
+      },
+    }),
+  }
+  index.update(other, '```\n[go](a.crv)\n![plot](plot.svg)\n```', 1)
+  assert.deepEqual(backlinks(index, to, options).map(edge => [edge.from, edge.range]), [[other, span(1, 0, 11)]])
+  assert.deepEqual(workspaceGraph(index, options).unresolved.map(edge => [edge.key, edge.range]),
+    [['plot.svg', span(2, 0, 17)]])
+  index.update(other, '```\n[^a]: {{ a.crv @code }}\n  ^ caption\n```', 2)
+  assert.deepEqual(backlinks(index, to, options).map(edge => edge.range), [span(1, 6, 23)])
+})

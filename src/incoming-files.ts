@@ -2,7 +2,7 @@ import { TextDocument } from 'vscode-languageserver-textdocument'
 import type { Range } from 'vscode-languageserver-types'
 import { astOffsetToIndex } from './position.js'
 import { findDirectives } from './include-directive.js'
-import { walkNodes } from './ast-walk.js'
+import { walkNodes, type AstNode } from './ast-walk.js'
 import { parse } from './engine.js'
 import { resolveIncludes, type IncludeOptions } from './includes.js'
 import type { WorkspaceIndex } from './workspace-index.js'
@@ -77,9 +77,8 @@ function collectDependencies(source: string, result: Inventory): void {
       result.includes.push({ path: node.path, range, code: !!options?.code,
         partial: !!node.section || !!options && ('lines' in options || 'region' in options) })
     } else if (node.type === 'image' || node.type === 'link') {
-      // A linked image has two destinations. Each node owns its own target.
-      const target = node.type === 'image' ? node.src : node.href
-      if (node.key === undefined && typeof target === 'string' && target) {
+      const target = directTarget(node)
+      if (target) {
         const group = node.type === 'image' ? result.assets : result.links
         group.push({ path: target, range: rangeAt(start, end) })
       }
@@ -167,16 +166,32 @@ function pruneLeafReads(active: ActiveFiles, direct: Set<string> | undefined, un
   }
 }
 
+export function directTarget(node: AstNode): string | undefined {
+  const target = node.type === 'image' ? node.src : node.href
+  return node.key === undefined && typeof target === 'string' ? target : undefined
+}
+
+export function fileEdge(uri: string, kind: WorkspaceEdgeKind, { path: target, range }: Dependency,
+  base: string): WorkspaceGraphEdge | undefined {
+  if (/^[a-z][a-z\d+.-]*:/i.test(target)) return
+  const clean = kind === 'include' ? target : target.split('#', 1)[0]!
+  if (!clean) return
+  const to = pathToFileURL(path.resolve(base, clean)).toString()
+  return { kind, from: uri, to, key: target, range }
+}
+
+export function fileDirectory(uri: string): string | undefined {
+  try { return path.dirname(fileURLToPath(uri)) } catch { return undefined }
+}
+
 export function scanFileDependencies(index: WorkspaceIndex, uri: string, source: string, includesOnly = false, includeBase?: string, linkBase = uri): WorkspaceGraphEdge[] {
-  let directory: string
-  try { directory = path.dirname(fileURLToPath(linkBase)) } catch { return [] }
+  const directory = fileDirectory(linkBase)
+  if (!directory) return []
   const edges: WorkspaceGraphEdge[] = []
-  const add = (kind: WorkspaceEdgeKind, { path: target, range }: Dependency): void => {
-    if (/^[a-z][a-z\d+.-]*:/i.test(target)) return
-    const clean = kind === 'include' ? target : target.split('#', 1)[0]!
-    if (clean.length === 0) return
+  const add = (kind: WorkspaceEdgeKind, dependency: Dependency): void => {
     const base = kind === 'include' && includeBase?.startsWith('file:') ? path.dirname(fileURLToPath(includeBase)) : directory
-    edges.push({ kind, from: uri, to: pathToFileURL(path.resolve(base, clean)).toString(), key: target, range })
+    const edge = fileEdge(uri, kind, dependency, base)
+    if (edge) edges.push(edge)
   }
   const files = inventory(index, source)
   if (!includesOnly) {
