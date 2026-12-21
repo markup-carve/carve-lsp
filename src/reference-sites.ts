@@ -29,6 +29,8 @@ export interface ReferenceSite {
   implicit?: boolean
   /** Authored label position for matching an implicit reference to its standalone token. */
   labelStart?: Position
+  /** An unbound label an including render may resolve to a heading. */
+  unbound?: boolean
   /** Text before a heading's `#` on its line, for inserting an attribute line inside a container. */
   prefix?: string
   label?: string
@@ -214,8 +216,8 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
         const id = node.key
         if (typeof id !== 'string') return
         const keyStart = at.start + 2
-        const written = text.slice(keyStart, keyStart + id.length) === id
-        sites.push({ kind: 'footnote', key: id, declaration: false, node, range: range(at.start, at.end), keyRange: written ? range(keyStart, keyStart + id.length) : null })
+        const close = unescapedClose(text, keyStart, at.end)
+        sites.push({ kind: 'footnote', key: id, declaration: false, node, range: range(at.start, at.end), keyRange: close < 0 ? null : range(keyStart, close) })
         return
       }
       case 'snippet_definition': {
@@ -270,7 +272,8 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
             // The merged render leaves it literal: an implicit heading reference that reaches nothing (empty key).
             sites.push({ kind: 'heading', key: '', declaration: false, implicit: true, labelStart: keyRange?.start, label: rawLabel, node, range: range(at.start, at.end), keyRange: null })
           } else {
-            sites.push({ kind: 'linkref', key, declaration: false, node, range: range(at.start, at.end), keyRange })
+            const unbound = !definedLabels.has(key) && node.refForm !== 'shortcut'
+            sites.push({ kind: 'linkref', key, declaration: false, node, range: range(at.start, at.end), keyRange, unbound })
           }
           return
         }
@@ -298,12 +301,13 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
     if (node.type !== 'footnote' || node.pos === undefined) continue
     const label = node.key
     const pos = node.pos
-    const start = index(pos.startOffset)
-    const column = text.indexOf(`[^${label}]:`, start)
-    const lineEnd = text.indexOf('\n', start)
-    if (column < 0 || (lineEnd >= 0 && column > lineEnd)) continue
-    const keyStart = column + 2
-    sites.push({ kind: 'footnote', key: label, declaration: true, range: range(column, keyStart + label.length + 1), keyRange: range(keyStart, keyStart + label.length) })
+    const start = lineStarts[ownStartLine(pos, lines)]!
+    const column = text.indexOf('[^', start)
+    const end = lineStarts[ownStartLine(pos, lines) + 1] ?? text.length
+    if (column < 0 || column >= end) continue
+    const close = unescapedClose(text, column + 2, end)
+    if (close < 0 || text[close + 1] !== ':') continue
+    sites.push({ kind: 'footnote', key: label, declaration: true, range: range(column, close + 1), keyRange: range(column + 2, close) })
   }
 
   sites.sort((a, b) => a.range.start.line - b.range.start.line || a.range.start.character - b.range.start.character)

@@ -7,19 +7,13 @@ import { AnchorIdentity } from './anchor-identity.js'
 import { ownStartLine } from './tree.js'
 import { citationRenamePreservesKeys } from './citation-rename.js'
 import {
-  DiagnosticSeverity,
-  SymbolKind,
-  type Diagnostic,
-  type Location,
-  type Position,
-  type Range,
-  type SymbolInformation,
-  type TextEdit,
-  type WorkspaceEdit,
+  DiagnosticSeverity, SymbolKind, type Diagnostic, type Location, type Position,
+  type Range, type SymbolInformation, type TextEdit, type WorkspaceEdit,
 } from 'vscode-languageserver-types'
 import { inVerbatim, referenceModel, type ReferenceModel } from './reference-sites.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { astOffsetToIndex } from './position.js'
+import { citationMetadata } from './citation-metadata.js'
 import { legacyCitationGroups } from './legacy-citation-groups.js'
 import { type InlineNode } from './engine.js'
 
@@ -42,6 +36,9 @@ export interface IndexedToken {
   marked?: boolean
   /** Source decorations inside this key cannot be preserved by one replacement edit. */
   unsafeRename?: boolean
+  /** Full authored span of a usage only an including render may emit. */
+  hiddenUsage?: Range
+  usageRange?: Range
   /** A declaration its own document's render drops: only a merged document can tell whether it renders. */
   localDrop?: boolean
   /** A caption declaration a `</#id>` reaches in its own document: a numbered host, not a bare block id (#755). */
@@ -51,6 +48,8 @@ export interface IndexedToken {
   fragment?: boolean
   /** An implicit heading usage participates in navigation but has no editable id. */
   opaque?: boolean
+  decoded?: boolean
+  hiddenDeclaration?: boolean
   /** A `</#id>` usage, which reaches only what `crossrefReaches` accepts. */
   crossref?: boolean
   /** A caption declaration that spells a number its own document may not give it, which an including document can. */
@@ -164,7 +163,9 @@ export class WorkspaceIndex {
   tokens(uri?: string, includeOpaque = false): IndexedToken[] {
     return this.#tokens(uri).filter((token) => includeOpaque || !token.opaque)
   }
-
+  usageTokens(uri?: string): IndexedToken[] {
+    return this.#tokens(uri).filter((token) => token.usageRange)
+  }
   #tokens(uri?: string): IndexedToken[] {
     if (uri !== undefined) {
       const document = this.#documents.get(uri)
@@ -181,8 +182,10 @@ export class WorkspaceIndex {
   uris(): string[] {
     return [...this.#documents.keys()]
   }
+  diskVersion(uri: string): number | string | undefined {
+    return this.#documents.get(uri)?.version
+  }
 
-  /** Source snapshots for path edits, without triggering semantic token scans. */
   /** `read` orders updates; `disk` marks a snapshot read from disk rather than an editor buffer. */
   sources(): Array<{ uri: string; source: string; read: number; disk: boolean }> {
     return [...this.#documents].map(([uri, document]) => ({
@@ -245,10 +248,10 @@ export class WorkspaceIndex {
     // A shadowed or dropped declaration can still be the target of a partial include.
     // Without that parent's merge the only available evidence is the authored spelling.
     const needsParent = origin?.declaration && !origin.xref && !origin.fragment && !(from && merged?.included(from))
-    const tokens = this.tokens(undefined, !!merged && anchorKind(kind) && !needsParent)
+    const tokens = this.tokens(undefined, anchorKind(kind) && !needsParent)
     const matches = (anchorKind(kind) && origin && !needsParent && from !== undefined
       ? new AnchorIdentity(tokens, key, merged).matches(tokens, from, key, origin)
-      : tokens.filter(token => sameIdentity(token, kind, key, from))).filter(token => !token.localDrop || merged?.reached(token))
+      : tokens.filter(token => sameIdentity(token, kind, key, from))).filter(token => (!token.localDrop && !token.hiddenDeclaration && !token.hiddenUsage) || merged?.reached(token))
     const reached = matches.some((token) => token.declaration && crossrefReaches(token))
     if (origin?.crossref && !reached) return []
     const crossrefsCount = origin?.declaration ? crossrefReaches(origin) : reached
@@ -343,9 +346,14 @@ export function scanDocument(uri: string, source: string): IndexedToken[] {
 function scanTokens(uri: string, source: string, model = referenceModel(source), position?: Position): IndexedToken[] {
   const tokens: IndexedToken[] = []
   for (const site of model.sites) {
-    const range = site.keyRange ?? (site.generated || site.implicit ? site.range : null)
+    const opaque = site.implicit || (site.kind === 'heading' && !site.declaration && !site.keyRange)
+    const range = opaque ? site.range : site.keyRange ?? (site.generated ? site.range : null)
     if (!range || (position && !contains(range, position))) continue
     const token: IndexedToken = { kind: site.kind, key: site.key, uri, declaration: site.declaration, range }
+    if ((site.kind === 'heading' || site.unbound) && !site.declaration) token.usageRange = site.range
+    if (token.usageRange && site.node && model.crossref && !model.crossref.emits(site.node)) token.hiddenUsage = site.range
+    if (opaque) token.opaque = true
+    if (opaque && !site.implicit) token.decoded = true
     if (!site.declaration && (site.kind === 'footnote' || site.kind === 'snippet' || site.kind === 'linkref' && site.node?.type === 'image')) token.nestedSpan = site.range
     if (site.kind === 'linkref' && !site.declaration && site.node?.type === 'link' && site.node.refForm !== 'shortcut') {
       token.usageStart = site.range.start
@@ -363,6 +371,8 @@ function scanTokens(uri: string, source: string, model = referenceModel(source),
     }
     if (site.generated) token.generated = true
     if (site.localDrop) token.localDrop = true
+    if (site.declaration && (site.kind === 'heading' || site.kind === 'caption') && site.node && model.crossref &&
+      !model.crossref.emits(site.node) && !(model.doc && holdsInclude(model.doc))) token.hiddenDeclaration = true
     if (site.xref) token.xref = true
     if (site.localXref || (site.kind === 'heading' && site.xref)) token.localXref = true
     if (site.fragment) token.fragment = true
@@ -393,7 +403,7 @@ export function citationTokens(uri: string, model: ReturnType<typeof referenceMo
   // A bracket the parser reads as a `:cite[...]` or a references term's key is that citation's, not a legacy group.
   const extensionSpans = [...citationExtensionSpans(model), ...definitionSpans(model)]
     .sort((a, b) => a.start - b.start)
-  const metadata = linkMetadataSpans(model)
+  const metadata = citationMetadata(model)
   const implicitLabels = new Set(model.sites.flatMap(site => site.implicit && site.key && site.labelStart ? [model.offsetAt(site.labelStart)] : []))
   let spanAt = 0
   let metadataAt = 0
@@ -429,28 +439,6 @@ export function citationTokens(uri: string, model: ReturnType<typeof referenceMo
   }
   scanExtensionCitations(tokens, uri, model)
   return tokens
-}
-
-// A link's destination and title, an image's source and title, an autolink: text the render shows no citation in.
-function linkMetadataSpans(model: ReturnType<typeof referenceModel>): Array<{ start: number; end: number }> {
-  const spans: Array<{ start: number; end: number }> = []
-  if (!model.doc) return spans
-  walkNodes(model.doc, (node) => {
-    if ((node.type !== 'link' && node.type !== 'image' && node.type !== 'autolink')
-      || node.pos?.startOffset === undefined || node.pos.endOffset === undefined) return
-    const start = astOffsetToIndex(model.text, node.pos.startOffset)
-    const end = astOffsetToIndex(model.text, node.pos.endOffset)
-    const children = Array.isArray(node.children) ? node.children as AstNode[] : []
-    const last = children.at(-1)?.pos?.endOffset
-    const alt = typeof node.alt === 'string' ? node.alt : ''
-    // The text ends at the last child, or at the `]` closing an image's alt text; a reference link shows none.
-    const textEnd = node.type === 'autolink' ? start
-      : last !== undefined ? astOffsetToIndex(model.text, last)
-        : node.type === 'image' && model.text[start + 2 + alt.length] === ']' ? start + 2 + alt.length : start + 1
-    if (model.text[textEnd] === ']' && model.text[textEnd + 1] !== '(') return
-    if (textEnd < end) spans.push({ start: textEnd, end })
-  })
-  return spans.sort((a, b) => a.start - b.start)
 }
 
 // Every `:cite[...]`, one inside a references or bibliography directive too: none is read as a legacy group.

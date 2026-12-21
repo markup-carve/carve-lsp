@@ -50,6 +50,11 @@ export class ResolverRecord {
     }
   }
 
+  /** Lookup without advancing the replay used by the snippet probe. */
+  occurrence(path: string, from: string, ordinal: number): Recorded | undefined {
+    return this.answers.get(`${from}\u0000${path}`)?.[ordinal]
+  }
+
   // Answers replay per occurrence, in call order; one the first call never made (a spent budget, a call limit)
   // stays unread.
   readonly replay: IncludeResolver = (path, context) => {

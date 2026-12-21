@@ -2,7 +2,7 @@ import { type Location } from 'vscode-languageserver-types'
 import { type Document, type Position as SourcePosition } from './engine.js'
 import { type AstNode, walkNodes } from './ast-walk.js'
 import { captionTargets, crossrefTargetById, isPanel, type CaptionTarget } from './captions.js'
-import { anchorHeadingId, crossrefScopeNodes, inCrossrefScope, markComplete, reachedCount, rendersNotes, resolvedNode } from './crossref-scope.js'
+import { anchorHeadingId, crossrefScopeNodes, inCrossrefScope, inExpandedBody, markComplete, reachedCount, rendersNotes, resolvedNode } from './crossref-scope.js'
 import { ResolverRecord, SnippetGate, withResolver } from './snippet-gate.js'
 import { resolveIncludes, type IncludeOptions, type IncludeResolution } from './includes.js'
 import { portableIncludePaths } from './include-paths.js'
@@ -66,6 +66,12 @@ export class CrossrefModel {
     this.twins ??= rootTwins(this.merge.tree)
     const key = placeKey(node as AstNode)
     return key === null ? undefined : this.twins.get(key) as T | undefined
+  }
+
+  /** A fallback can supply an anchor to an include without emitting a usage here. */
+  emits(node: AstNode): boolean {
+    const twin = this.twin(node)
+    return twin !== undefined && (this.reachesPos(twin.pos) || inExpandedBody(this.targets, twin))
   }
 
   /** Whether the render anchors anything on this root node. */
@@ -312,6 +318,14 @@ export class CrossrefModel {
   /** Where a host's id is written: a code include's generated code block maps back to its directive. */
   hostPos(pos: SourcePosition): SourcePosition {
     return this.authoredAt(pos)
+  }
+
+  *includedSources(): Iterable<{ uri: string, id: string, source: string }> {
+    if (!this.merge) return
+    const paths = this.merge.includes.paths ?? portableIncludePaths
+    for (const doc of this.merge.resolution.documents) {
+      if (doc.watch !== undefined) yield { uri: paths.toUri(doc.watch), id: doc.id, source: doc.source }
+    }
   }
 
   /** The uris of the included files the merge read, each a real path; the root's own uri is not among them. */
