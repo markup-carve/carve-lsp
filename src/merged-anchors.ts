@@ -28,6 +28,7 @@ export class MergedAnchors {
   readonly #reached = new Set<IndexedToken>()
   readonly #external = new Map<string, IndexedToken>()
   readonly #hosts = new Map<string, IndexedToken | null>()
+  readonly #ownLiteral = new Set<IndexedToken>()
   readonly #implicit = new Set<IndexedToken>()
   readonly #labels = new Map<string, IndexedToken>()
   readonly #localLabels = new Map<string, Set<string>>()
@@ -125,7 +126,10 @@ export class MergedAnchors {
     const text = this.#lines.get(file)?.[start.line]
     if (!text) return undefined
     const label = this.#labels.get(place(file, { line: start.line, character: text.lastIndexOf('[', start.character) + 1 }))
-    return label && this.#implicit.has(label) ? label : undefined
+    if (!label || !this.#implicit.has(label)) return undefined
+    if (!this.#ownLiteral.has(label)) return label
+    this.#unsafe.add(token)
+    return undefined
   }
 
   reached(token: IndexedToken): boolean {
@@ -197,7 +201,7 @@ export class MergedAnchors {
     for (const usage of this.#children) {
       const file = this.file(usage.uri)
       if (usage.kind === 'linkref' || this.#own.has(usage) || usage.locallyHidden) continue
-      const local = this.#local.get(`${file}\0${!!usage.crossref}\0${usage.key}`)
+      const local = this.#local.get(`${file}\0${usage.opaque ? 'heading' : !!usage.crossref}\0${usage.key}`)
       if (local) this.answer(usage, local)
     }
     for (const [usage, answers] of this.#answers) {
@@ -242,6 +246,10 @@ export class MergedAnchors {
     }
     this.#hosts.set(key, previous === undefined ? token : null)
     if (token.generated) this.#generated.set(line, token)
+    if (token.kind === 'heading' && !token.localDrop) {
+      const key = uri + '\0heading\0' + token.key
+      if (!this.#local.has(key)) this.#local.set(key, token)
+    }
     if (token.localXref) this.#local.set(`${uri}\0true\0${token.key}`, token)
     if (token.fragment) this.#local.set(`${uri}\0false\0${token.key}`, token)
   }
@@ -274,7 +282,10 @@ export class MergedAnchors {
     for (const site of model.sites) {
       if (site.kind !== 'heading' || site.declaration) continue
       const usage = this.#usages.get(place(file, site.range.start))
-      if (usage && site.implicit && site.key) this.#implicit.add(usage)
+      if (usage && site.implicit) {
+        if (site.key) this.#implicit.add(usage)
+        else this.#ownLiteral.add(usage)
+      }
       const id = site.node && tree.anchored(site.node) ? site.key : undefined
       if (usage) this.#own.set(usage, this.record(usage, tree, uri, source, id))
     }

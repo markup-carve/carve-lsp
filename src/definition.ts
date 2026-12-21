@@ -55,7 +55,10 @@ export function definitionLookup(
 
   // 1. Citation [@key] - check before link-ref so `[@foo]` doesn't match as link-ref
   const citationTarget = resolveCitationAt(model, line, position)
-  if (citationTarget !== null) return { location: locationAtLine(uri, citationTarget), final: true }
+  if (citationTarget !== null && !(crossref?.implicit && crossref.key && crossref.labelStart &&
+    model.text.lastIndexOf('[', model.offsetAt(position)) + 1 === model.offsetAt(crossref.labelStart))) {
+    return { location: locationAtLine(uri, citationTarget), final: true, citation: true }
+  }
 
   // 2. Cross-reference </#id>, fragment link [text](#id), or a collapsed
   //    [Heading][] with no matching definition
@@ -79,6 +82,7 @@ export function definitionLookup(
 export interface DefinitionLookup {
   location: Location | null
   final: boolean
+  citation?: boolean
   verbatim?: boolean
   usage?: { key: string, xref: boolean, start?: Position }
 }
@@ -181,7 +185,7 @@ function resolveCitationAt(model: ReferenceModel, line: string, position: Positi
     // Extract the key that the cursor is on
     const inner = m[1]!
     // Keys: @key tokens separated by ; optionally prefixed with +/-
-    const keyRe = /-?@([\p{L}\p{N}_.:+-]+)/gu
+    const keyRe = /[+-]?@([\p{L}\p{N}_.:+-]+)/gu
     for (const km of inner.matchAll(keyRe)) {
       // offset of key label relative to full match
       const keyAbsStart = start + 1 + km.index! + 1 // skip '[' then '-?' then '@'

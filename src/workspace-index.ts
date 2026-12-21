@@ -60,6 +60,7 @@ export interface IndexedToken {
   numberable?: boolean
   hostLine?: number
   hostShape?: string
+  labelStart?: Position
   standaloneLabel?: boolean
   nestedSpan?: Range
   usageEnd?: Position
@@ -346,7 +347,7 @@ function scanTokens(uri: string, source: string, model = referenceModel(source),
   const tokens: IndexedToken[] = []
   for (const site of model.sites) {
     if (site.implicit) {
-      tokens.push({ kind: 'heading', key: site.key, uri, declaration: false, range: site.range, opaque: true, usageStart: site.range.start })
+      tokens.push({ kind: 'heading', key: site.key, uri, declaration: false, range: site.range, opaque: true, usageStart: site.range.start, labelStart: site.labelStart })
       continue
     }
     const range = site.keyRange ?? (site.generated ? site.range : null)

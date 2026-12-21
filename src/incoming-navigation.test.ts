@@ -382,3 +382,62 @@ test('prepare refuses external targets and inconsistent parent resolution', () =
     assert.equal(prepareRenameRequest(index, child, contents, pos, undefined, { includesFor }), null)
   }
 })
+
+test('a stale disk child does not veto a successful root definition', () => {
+  const source = '{{ child.crv }}\n\n[Title][]'
+  const { index, includesFor } = workspace(source)
+  index.update(child, '# Old', 'disk:2')
+  const config = { ...includesFor(root), resolver: () => ({ ok: true as const, id: '/book/child.crv',
+    watch: '/book/child.crv', source: '# Title', bytes: 7 }) }
+  assert.equal(definitionRequest(index, root, source, { line: 2, character: 2 }, config, undefined, undefined, () => config)?.uri, child)
+})
+
+test('a child citation that a parent renders as a heading refuses a partial rename', () => {
+  const { index } = workspace('# see:@doe\n\n{{ child.crv }}')
+  const text = '{{ c.crv }}\n\n[see:@doe][]\n\n[@doe]: /u'
+  index.update(child, text, 2)
+  index.update('file:///book/c.crv', '# Other', 1)
+  const includesFor = (file: string): IncludeOptions => ({
+    sourcePath: new URL(file).pathname, includeRoot: '/book',
+    resolver: name => {
+      const id = '/book/' + name
+      const source = name === 'child.crv' ? text : '# Other'
+      return { ok: true, id, watch: id, source, bytes: source.length }
+    },
+  })
+  assert.equal(renameRequest(index, child, text, { line: 4, character: 2 }, 'smith', includesFor(child), includesFor), null)
+})
+
+test('opaque child links cannot give an unrelated paragraph ownership', () => {
+  const { index } = workspace('{{ child.crv }}')
+  const text = '{#X}\nparagraph\n\n{#X}\n# Title\n\n[Title][]'
+  index.update(child, text, 2)
+  const id = '/book/child.crv'
+  const config: IncludeOptions = { sourcePath: '/book/root.crv', includeRoot: '/book',
+    resolver: () => ({ ok: true, id, watch: id, source: text, bytes: text.length }) }
+  assert.ok(renameRequest(index, child, text, { line: 0, character: 2 }, 'Y', undefined, () => config))
+})
+
+test('a dropped implicit link in an included footnote has no graph target', () => {
+  const { index } = workspace('{{ child.crv }}')
+  const text = '# X\n\n[^n]: [X][]'
+  index.update(child, text, 2)
+  const id = '/book/child.crv'
+  const config: IncludeOptions = { sourcePath: '/book/root.crv', includeRoot: '/book',
+    resolver: () => ({ ok: true, id, watch: id, source: text, bytes: text.length }) }
+  assert.equal(workspaceGraph(index, { includesFor: () => config }).edges.find(edge => edge.kind === 'reference')?.to, null)
+})
+
+test('signed markers in a nested legacy citation belong to its own declaration', () => {
+  for (const sign of ['-', '+']) {
+    const { index } = workspace('# Title\n\n{{ child.crv }}')
+    const text = '[go [' + sign + '@doe]][Title]\n\n[@doe]: /u'
+    index.update(child, text, 2)
+    const id = '/book/child.crv'
+    const config: IncludeOptions = { sourcePath: '/book/root.crv', includeRoot: '/book',
+      resolver: () => ({ ok: true, id, watch: id, source: text, bytes: text.length }) }
+    for (const character of [5, 6, 7]) {
+      assert.equal(definitionRequest(index, child, text, { line: 0, character }, undefined, undefined, undefined, () => config)?.uri, child)
+    }
+  }
+})
