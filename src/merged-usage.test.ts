@@ -678,3 +678,46 @@ test('nested legacy citation markers keep the local citation definition', () => 
     assert.equal(found?.range.start.line, 2)
   }
 })
+
+test('nested image text keeps the local image definition and reference group', () => {
+  const contents = '[![pic][img]][X]\n\n[img]: pic.png'
+  const { index, includes } = book('# X', contents)
+  const includesFor = () => includes
+  const pos = { line: 0, character: 4 }
+  assert.equal(definitionRequest(index, child, contents, pos, undefined, undefined, undefined, includesFor)?.uri, child)
+  const refs = referencesRequest(index, child, contents, pos, { includeDeclaration: true }, undefined, { includesFor })
+  assert.deepEqual(refs?.map(ref => ref.uri), [child, child])
+})
+
+test('references on a root heading link read only its own merge', () => {
+  const { index, includes, source } = book('[go][First]', '# First')
+  for (let i = 0; i < 100; i++) index.update('file:///book/' + i + '.crv', '{{ other.crv }}', 1)
+  let calls = 0
+  const config: IncludeOptions = { ...includes, resolver: (name, context) => {
+    calls++
+    return includes.resolver!(name, context)
+  } }
+  const refs = referencesRequest(index, root, source, { line: 2, character: 5 }, { includeDeclaration: true }, config, { includesFor: () => config })
+  assert.ok(refs?.some(ref => ref.uri === child))
+  assert.equal(calls, 1)
+})
+
+test('a shadowed standalone heading link follows the merged owner without becoming editable', () => {
+  const { index, includes, source } = book('# X\n\n[go][X]', '# X')
+  const includesFor = () => includes
+  const edge = workspaceGraph(index, { includesFor }).edges.find(item => item.kind === 'reference')
+  assert.equal(edge?.to, child)
+  const refs = referencesRequest(index, child, '# X', { line: 0, character: 2 }, { includeDeclaration: false }, undefined, { includesFor })
+  assert.deepEqual(refs?.map(ref => ref.uri), [root])
+  assert.equal(prepareRenameRequest(index, root, source, { line: 4, character: 5 }, includes, { includesFor }), null)
+})
+
+test('declarations sharing an ambiguously owned child cannot prepare a rename', () => {
+  const { index, includes, source } = book('# X', 'See </#X>.')
+  const other = 'file:///book/other.crv'
+  index.update(other, source, 1)
+  const includesFor = (file: string) => ({ ...includes, sourcePath: new URL(file).pathname })
+  for (const uri of [root, other]) {
+    assert.equal(prepareRenameRequest(index, uri, source, { line: 2, character: 2 }, includesFor(uri), { includesFor }), null)
+  }
+})

@@ -130,8 +130,11 @@ export function prepareRenameRequest(
   if (incoming?.includesFor && index.mayInclude) {
     const candidate = incomingCandidate(index, uri, position)
     if (candidate) {
-      const merged = new MergedAnchors(index, incoming.includesFor, incoming.canonical, false, incoming.openUris, undefined, uri)
+      const merged = new MergedAnchors(index, incoming.includesFor, incoming.canonical, false, incoming.openUris, undefined,
+        uri, candidate.declaration)
       if (merged.implicitUsage(candidate)) return null
+      if (candidate.declaration && (candidate.kind === 'heading' || candidate.kind === 'caption') &&
+        (!merged.active(candidate) || merged.unsafe(candidate))) return null
       if (!candidate.declaration && candidate.kind === 'heading') {
         const owner = merged.target(candidate)
         if (owner === null || merged.unsafe(candidate) || owner && (owner.unsafeRename || merged.unsafe(owner))) return null

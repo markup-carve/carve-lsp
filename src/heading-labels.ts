@@ -13,9 +13,10 @@ export function headingLabels(model: ReferenceModel): (token: IndexedToken) => b
 /** Link text and label share an incoming target, except where an inner token owns the cursor. */
 export function labelAt(index: WorkspaceIndex, uri: string, position: Position): IndexedToken | undefined {
   const tokens = index.tokens(uri)
-  const footnote = tokens.find(({ footnoteSpan: span }) => span && span.start.line === position.line &&
-    span.start.character <= position.character && position.character < span.end.character)
-  return footnote ?? tokens.find(item => {
+  const nested = tokens.find(({ nestedSpan: span }) => span &&
+    (span.start.line < position.line || span.start.line === position.line && span.start.character <= position.character) &&
+    (span.end.line > position.line || span.end.line === position.line && span.end.character > position.character))
+  return nested ?? tokens.find(item => {
     const start = item.usageStart
     const end = item.usageEnd
     return start && end && (start.line < position.line || start.line === position.line && start.character <= position.character) &&

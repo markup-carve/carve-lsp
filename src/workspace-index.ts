@@ -60,7 +60,7 @@ export interface IndexedToken {
   numberable?: boolean
   hostLine?: number
   hostShape?: string
-  footnoteSpan?: Range
+  nestedSpan?: Range
   usageEnd?: Position
   usageStart?: Position
   locallyHidden?: boolean
@@ -161,8 +161,8 @@ export class WorkspaceIndex {
     for (const listener of listeners) listener()
   }
 
-  tokens(uri?: string): IndexedToken[] {
-    return this.#tokens(uri).filter((token) => !token.opaque)
+  tokens(uri?: string, includeOpaque = false): IndexedToken[] {
+    return this.#tokens(uri).filter((token) => includeOpaque || !token.opaque)
   }
 
   #tokens(uri?: string): IndexedToken[] {
@@ -243,6 +243,7 @@ export class WorkspaceIndex {
    */
   references(kind: IndexedKind, key: string, includeDeclaration = false, from?: string, origin?: ReferenceOrigin, merged?: MergedAnchors): Location[] {
     const tokens = this.tokens()
+    if (merged && anchorKind(kind)) tokens.push(...merged.navigationSites())
     // A shadowed or dropped declaration can still be the target of a partial include.
     // Without that parent's merge the only available evidence is the authored spelling.
     const needsParent = origin?.declaration && !origin.xref && !origin.fragment && !(from && merged?.included(from))
@@ -344,13 +345,13 @@ function scanTokens(uri: string, source: string, model = referenceModel(source),
   const tokens: IndexedToken[] = []
   for (const site of model.sites) {
     if (site.implicit) {
-      tokens.push({ kind: 'heading', key: site.key, uri, declaration: false, range: site.range, opaque: true })
+      tokens.push({ kind: 'heading', key: site.key, uri, declaration: false, range: site.range, opaque: true, usageStart: site.range.start })
       continue
     }
     const range = site.keyRange ?? (site.generated ? site.range : null)
     if (!range || (position && !contains(range, position))) continue
     const token: IndexedToken = { kind: site.kind, key: site.key, uri, declaration: site.declaration, range }
-    if (site.kind === 'footnote' && !site.declaration) token.footnoteSpan = site.range
+    if (!site.declaration && (site.kind === 'footnote' || site.kind === 'linkref' && site.node?.type === 'image')) token.nestedSpan = site.range
     if (site.kind === 'linkref' && !site.declaration && site.node?.type === 'link' && site.node.refForm !== 'shortcut') {
       token.usageStart = site.range.start
       token.usageEnd = site.range.end

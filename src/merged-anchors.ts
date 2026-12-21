@@ -31,6 +31,7 @@ export class MergedAnchors {
   readonly #implicit = new Set<IndexedToken>()
   readonly #labels = new Map<string, IndexedToken>()
   readonly #localLabels = new Map<string, Set<string>>()
+  readonly #navigation = new Map<string, IndexedToken[]>()
   readonly #loaded = new Set<string>()
   readonly #bound = new Set<string>()
   readonly #lines = new Map<string, string[]>()
@@ -52,7 +53,7 @@ export class MergedAnchors {
     private readonly includesFor: (uri: string) => IncludeOptions | undefined,
     private readonly canonical: (uri: string) => string = uri => uri, private readonly editing = false,
     private readonly openUris?: readonly string[], private readonly buffer?: (file: string) => { uri: string } | undefined,
-    private readonly focus?: string) {}
+    private readonly focus?: string, private readonly sharedChildren = false) {}
 
   active(token: IndexedToken): boolean {
     if (!this.#built) this.build()
@@ -161,7 +162,7 @@ export class MergedAnchors {
       if (!configs.has(uri)) configs.set(uri, this.includesFor(uri))
       return configs.get(uri)
     }
-    const candidates = this.focus && incomingFiles(this.index, this.#active, this.focus, uri => this.file(uri), options)
+    const candidates = this.focus && incomingFiles(this.index, this.#active, this.focus, uri => this.file(uri), options, this.sharedChildren)
     if (candidates && !candidates.size) return
     for (const [file, { uri, source, disk }] of chosen) {
       if (!source.includes('{{') || (candidates && !candidates.has(file))) continue
@@ -204,16 +205,26 @@ export class MergedAnchors {
     }
   }
 
+  navigationSites(uri?: string): IndexedToken[] {
+    if (!this.#built) this.build()
+    return uri ? this.#navigation.get(uri) ?? [] : [...this.#navigation.values()].flat()
+  }
+
   private load(file: string): void {
     const doc = this.#active!.chosen.get(file)
     if (!doc || this.#loaded.has(file)) return
     this.#loaded.add(file)
-    for (const token of this.index.tokens(doc.uri)) this.add(token)
+    for (const token of this.index.tokens(doc.uri, true)) this.add(token)
   }
 
   private add(token: IndexedToken): void {
     const uri = this.file(token.uri)
     if (token.kind === 'linkref' && token.declaration) this.#bound.add(uri + '\0' + token.key)
+    if (token.opaque) {
+      const sites = this.#navigation.get(token.uri) ?? []
+      sites.push(token)
+      this.#navigation.set(token.uri, sites)
+    }
     if (token.usageStart) this.#usages.set(place(uri, token.usageStart), token)
     if (token.kind === 'linkref' && token.usageStart) {
       this.#labels.set(place(uri, token.range.start), token)

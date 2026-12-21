@@ -61,6 +61,7 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
     const file = (selected || resolved.size) && canonical ? canonical(document.uri) : document.uri
     if (selected && selected.get(file)?.uri !== document.uri) continue
     const usages = document.tokens.filter((item) => !item.declaration)
+    if (merged) usages.push(...merged.navigationSites(document.uri))
     // A crossref or fragment link resolves in its own document first, as go to definition does.
     const hasBraces = document.source.includes('{{')
     const lookups = usages.some((token) => token.kind === 'heading' || (token.kind === 'linkref' && hasBraces))

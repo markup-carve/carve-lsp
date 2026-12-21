@@ -48,7 +48,7 @@ export function directives(index: WorkspaceIndex, source: string): Directive[] {
 
 /** Only candidate parents need a full merge for a single definition request. */
 export function incomingFiles(index: WorkspaceIndex, active: ActiveFiles, focus: string, canonical: (uri: string) => string,
-  options: (uri: string) => IncludeOptions | undefined): Set<string> {
+  options: (uri: string) => IncludeOptions | undefined, sharedChildren = false): Set<string> {
   const uncertain = new Set<string>()
   const parents = new Map<string, Set<string>>()
   for (const [file, doc] of active.chosen) {
@@ -60,6 +60,8 @@ export function incomingFiles(index: WorkspaceIndex, active: ActiveFiles, focus:
         if (!edge.to) continue
         const child = canonical(edge.to)
         if (!active.chosen.has(child)) uncertain.add(file)
+        // Declaration safety also depends on other roots sharing a descendant usage.
+        if (sharedChildren) parents.set(file, (parents.get(file) ?? new Set()).add(child))
         parents.set(child, (parents.get(child) ?? new Set()).add(file))
       }
     }

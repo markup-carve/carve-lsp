@@ -27,7 +27,9 @@ export function referencesRequest(
   const merged = new MergedAnchors(index, incoming?.includesFor ?? sameResolver(includes), incoming?.canonical, false, undefined, incoming?.buffer)
   const cursor = index.tokenAt(uri, position)
   const candidate = incoming && incomingCandidate(index, uri, position, cursor)
-  const implicit = candidate && merged.implicitUsage(candidate)
+  const ownLabel = candidate && includes?.resolver && source.includes('{{') &&
+    (candidate.kind === 'linkref' || candidate.kind === 'citation') && crossrefUsageAt(built(), position)?.implicit
+  const implicit = candidate && !ownLabel && merged.implicitUsage(candidate)
   if (implicit && !merged.own(implicit) && !usageToken(index, uri, built(), position)) {
     if (inVerbatim(built(), built().offsetAt(position))) return []
     const nested = citationKeyAt(built(), position)
