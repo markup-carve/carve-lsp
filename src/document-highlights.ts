@@ -1,13 +1,23 @@
 import type { DocumentHighlight, Position } from 'vscode-languageserver-types'
 import { documentHighlights as highlights } from './local-highlights.js'
+import { ActiveFiles } from './active-files.js'
+import { directives } from './incoming-files.js'
 import { MergedAnchors } from './merged-anchors.js'
 import type { GraphOptions } from './workspace-graph.js'
 import type { WorkspaceIndex } from './workspace-index.js'
 
 /** Only the server has workspace resolvers. Browser callers use the local implementation directly. */
 export function documentHighlights(uri: string, source: string, position: Position, index?: WorkspaceIndex, options?: GraphOptions): DocumentHighlight[] {
-  const merged = index?.mayInclude && options?.includesFor
-    ? new MergedAnchors(index, options.includesFor, options.canonical, false, options.openUris, undefined, uri)
+  const includesFor = options?.includesFor
+  const merged = index?.mayInclude && includesFor && index.sources().some(doc =>
+    directives(index, doc.source).some(item => !item.dependencyOnly && !item.code) && includesFor(doc.uri)?.resolver)
+    ? new MergedAnchors(index, includesFor, options?.canonical, false, options?.openUris, undefined, uri)
     : undefined
-  return highlights(uri, source, position, index, merged)
+  let active: ActiveFiles | undefined
+  return highlights(uri, source, position, index, merged, token => {
+    if (merged) return merged.active(token)
+    if (!index || !options?.canonical) return true
+    active ??= new ActiveFiles(index, options.canonical, options.openUris)
+    return active.active(token)
+  })
 }

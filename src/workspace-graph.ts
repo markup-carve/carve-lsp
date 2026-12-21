@@ -88,14 +88,16 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
   }
 
   for (const edge of nested) {
-    const from = indexedUri(edge.from)
+    const from = selected?.get(canonical?.(edge.from) ?? edge.from)?.uri ?? indexedUri(edge.from)
     const to = edge.to && indexedUri(edge.to)
     if (known.has(from)) edges.push({ ...edge, from, to: to && known.has(to) ? to : null })
   }
+  const successes = new Set(edges.filter(edge => edge.kind === 'include' && edge.to).map(edge => edge.from + '\0' + edge.key))
+  const unique = dedupeEdges(edges.filter(edge => edge.kind !== 'include' || edge.to || !successes.has(edge.from + '\0' + edge.key)))
   return {
     documents: [...known].sort(),
-    edges: dedupeEdges(edges),
-    unresolved: dedupeEdges(edges.filter((edge) => edge.to === null)),
+    edges: unique,
+    unresolved: unique.filter(edge => edge.to === null),
   }
 }
 

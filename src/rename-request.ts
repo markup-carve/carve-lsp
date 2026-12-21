@@ -156,7 +156,14 @@ export function prepareRenameRequest(
   if (!token || token.unsafeRename) return null
   if (token.kind === 'citation') {
     const active = new ActiveFiles(index, incoming?.canonical ?? (file => file), incoming?.openUris)
-    if (!active.active(token) || !index.canRename(uri, position, item => active.active(item))) return null
+    if (!active.active(token)) return null
+    const group = index.tokens().filter(item => item.kind === 'citation' && item.key === token.key && active.active(item))
+    const owners = index.mayInclude && incoming?.includesFor && new MergedAnchors(index, incoming.includesFor,
+      incoming.canonical, false, incoming.openUris, undefined, new Set(group.map(item => item.uri)))
+    for (const item of group) {
+      if (owners && owners.headingLabel(item)) continue
+      if (item.unsafeRename || owners && owners.unsafe(item)) return null
+    }
   }
   return { range: token.range, placeholder: token.key }
 }

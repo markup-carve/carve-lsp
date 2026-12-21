@@ -1,0 +1,73 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { WorkspaceIndex } from './workspace-index.js'
+import { documentHighlights } from './document-highlights.js'
+import { prepareRenameRequest } from './rename-request.js'
+import { workspaceGraph } from './workspace-graph.js'
+import type { IncludeOptions } from './includes.js'
+
+const a = 'file:///book/a.crv'
+const b = 'file:///book/b.crv'
+const c = 'file:///book/c.crv'
+const alias = 'file:///link/b.crv'
+const canonical = (file: string) => file === alias ? b : file
+
+function project(first: string, second: string) {
+  const index = new WorkspaceIndex()
+  index.update(a, first, 1)
+  index.update(b, second, 1)
+  index.update(c, '# C', 1)
+  const includesFor = (file: string): IncludeOptions => ({
+    sourcePath: new URL(canonical(file)).pathname, includeRoot: '/book',
+    resolver: name => {
+      const id = '/book/' + name
+      const source = name === 'b.crv' ? second : '# C'
+      return { ok: true, id, watch: id, source, bytes: source.length }
+    },
+  })
+  return { index, includesFor }
+}
+
+test('nested edges name only the active alias as source', () => {
+  const { index, includesFor } = project('{{ b.crv }}', '{{ c.crv }}')
+  index.update(b, 'Old', 'disk:2')
+  index.update(alias, '{{ c.crv }}', 2)
+  const graph = workspaceGraph(index, { includesFor, canonical, openUris: [alias] })
+  assert.deepEqual(graph.edges.filter(edge => edge.to === c).map(edge => edge.from), [alias])
+})
+
+test('a depth-limited nested miss cannot invalidate a resolved direct dependency', () => {
+  const { index, includesFor } = project('{{ b.crv }}', '{{ c.crv }}')
+  const graph = workspaceGraph(index, { includesFor: file => ({ ...includesFor(file), maxDepth: 1 }) })
+  assert.deepEqual(graph.unresolved, [])
+  assert.equal(graph.edges.filter(edge => edge.from === b).length, 1)
+})
+
+test('partial inclusion and fallback share a highlight group', () => {
+  const text = '</#X>\n\n</#X>'
+  const { index, includesFor } = project('# X\n\n{{ b.crv @lines:1-1 }}', text)
+  for (const line of [0, 2]) assert.equal(documentHighlights(b, text, { line, character: 3 }, index, { includesFor }).length, 2)
+})
+
+test('prepare checks citation ownership across all active occurrences', () => {
+  const text = '[see:@doe][]\n\n[@doe]: /u'
+  const { index, includesFor } = project('# see:@doe\n\n{{ b.crv }}', text)
+  index.update(c, '{{ b.crv }}', 2)
+  assert.equal(prepareRenameRequest(index, b, text, { line: 2, character: 2 }, undefined, { includesFor }), null)
+})
+
+test('unrelated snippet braces do not trigger realpath calls for local highlights', () => {
+  const text = '# X\n\n</#X>'
+  const { index, includesFor } = project(text, '{{ $snippet }}')
+  let calls = 0
+  documentHighlights(a, text, { line: 0, character: 2 }, index, { includesFor, canonical: file => { calls++; return file } })
+  assert.equal(calls, 0)
+})
+
+test('a stale disk alias cannot split normalized standalone highlights', () => {
+  const text = '</#Café> </#Cafe\u0301>'
+  const { index } = project(text, '# Old')
+  index.update(b, '{id="Cafe\u0301"}\n# Old', 'disk:2')
+  index.update(alias, '# Café', 2)
+  assert.equal(documentHighlights(a, text, { line: 0, character: 3 }, index, { canonical, openUris: [alias] }).length, 2)
+})
