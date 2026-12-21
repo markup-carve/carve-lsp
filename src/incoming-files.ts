@@ -42,7 +42,7 @@ function inventory(index: WorkspaceIndex, source: string): Inventory {
 
 /** Exclude attribute, comment and caption prefixes within an include block. */
 export function directiveInBlock(block: string): RegExpExecArray | null {
-  return /^[^{%^\n]*(\{\{.*\}\})/m.exec(block)
+  return /(?:^|\n)[^{%^\n]*(\{\{[^\n]*\}\})/.exec(block)
 }
 
 function escapedOpener(source: string, at: number): boolean {

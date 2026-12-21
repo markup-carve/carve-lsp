@@ -61,6 +61,10 @@ export class MergedAnchors {
     return this.#active.active(token)
   }
 
+  linkBase(uri: string): string {
+    return this.#active?.linkBase(this.file(uri)) ?? uri
+  }
+
   /** Resolver coordinates omit a leading BOM and only apply to the snapshot read. */
   indexedRange(uri: string, range: Range, stale: ReadonlySet<string> = this.#stale): Range | undefined {
     const child = this.file(uri)

@@ -212,3 +212,34 @@ test('partial includes expose child links, images and captioned directives at th
   index.update(other, '```\n[^a]: {{ a.crv @code }}\n  ^ caption\n```', 2)
   assert.deepEqual(backlinks(index, to, options).map(edge => edge.range), [span(1, 6, 23)])
 })
+
+test('nested links and images resolve relative to the open alias only (#796)', () => {
+  const index = new WorkspaceIndex()
+  const alias = 'file:///alias/ch.crv'
+  const child = 'file:///ws/ch.crv'
+  const target = 'file:///alias/a.crv'
+  const source = '[link](a.crv) ![img](a.crv)'
+  index.update(from, '{{ ch.crv }}', 1)
+  index.update(alias, source, 1)
+  index.update(target, '= A', 1)
+  const options = {
+    openUris: [alias, from],
+    canonical: (uri: string) => uri === alias ? child : uri,
+    includesFor: () => ({
+      sourcePath: '/ws/source.crv', includeRoot: '/ws',
+      resolver: () => ({ ok: true as const, id: '/ws/ch.crv', watch: '/ws/ch.crv', source, bytes: source.length }),
+    }),
+  }
+  assert.deepEqual(workspaceGraph(index, options).unresolved, [])
+  index.update(to, '= Different', 1)
+  assert.deepEqual(backlinks(index, to, options), [])
+  assert.deepEqual(backlinks(index, target, options).map(edge => edge.from), [alias, alias])
+})
+
+test('Unicode separators stay inside comments and quoted include paths (#796)', () => {
+  for (const separator of ['\u2028', '\u2029']) {
+    const directive = '{{ "a' + separator + 'b.crv" @code }}'
+    const source = '{#fig}\n%% note ' + separator + '{{ a.crv }}\n' + directive + '\n^ Caption'
+    assert.deepEqual(workspaceGraph(graphIndex(source)).edges.map(edge => edge.range), [span(2, 0, directive.length)])
+  }
+})

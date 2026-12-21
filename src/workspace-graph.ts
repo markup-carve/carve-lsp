@@ -84,7 +84,7 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
         key: token.crossref && local.usage ? local.usage.key : token.key,
       })
     }
-    for (const dependency of dependencies(index, document, bases.get(file), known, indexedUri, selected?.get(file)?.disk ? file : document.uri)) {
+    for (const dependency of dependencies(index, document, bases.get(file), known, indexedUri, files?.linkBase(file) ?? document.uri)) {
       const target = dependency.to && indexedUri(dependency.to)
       edges.push({ ...dependency, to: target && known.has(target) ? target : null })
     }
@@ -307,7 +307,7 @@ function nestedEdge(tree: CrossrefModel, node: AstNode, merged: MergedAnchors,
   if (node.type !== 'include') {
     const target = directTarget(node)
     const range = merged.indexedRange(site.uri, site.range, stale)
-    const base = fileDirectory(site.uri)
+    const base = fileDirectory(merged.linkBase(site.uri))
     if (!target || !range || !base) return
     return fileEdge(site.uri, node.type === 'image' ? 'asset' : 'document-link', { path: target, range }, base)
   }
