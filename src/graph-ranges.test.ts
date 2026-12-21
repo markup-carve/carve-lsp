@@ -329,3 +329,12 @@ test('only directive lines claim ranges and compact selectors work in continuati
     assert.deepEqual(backlinks(index, to).map(edge => edge.range), [span(1, 0, line.length)])
   }
 })
+
+test('caption prose and invalid quote prefixes cannot create include edges (#796)', () => {
+  for (const example of ['![p](x.svg)\n^ {{ a.crv#Intro }}', '>{{ a.crv#Intro }}', 'Text\n>> {{ a.crv }}']) {
+    assert.deepEqual(backlinks(graphIndex(example), to), [])
+    const index = graphIndex(example + '\n\n{{ a.crv }}')
+    assert.deepEqual(backlinks(index, to).map(edge => edge.range), [span(example.split('\n').length + 1, 0, 11)])
+  }
+  assert.deepEqual(backlinks(graphIndex('> > Text\n> > {{ a.crv }}'), to).map(edge => edge.range), [span(1, 4, 15)])
+})

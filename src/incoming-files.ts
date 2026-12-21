@@ -1,6 +1,6 @@
 import { TextDocument } from 'vscode-languageserver-textdocument'
 import type { Range } from 'vscode-languageserver-types'
-import { astOffsetToIndex } from './position.js'
+import { astColumnToCharacter, astOffsetToIndex } from './position.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { parse } from './engine.js'
 import { resolveIncludes, type IncludeOptions } from './includes.js'
@@ -50,13 +50,12 @@ export function directiveInBlock(block: string): RegExpExecArray | null {
 }
 
 function continuation(line: string): { start: number, end: number, path: string } | undefined {
-  const match = /^[\t >]*(\{\{[^\n]*\}\})[\t ]*$/.exec(line)
-  if (!match) return
-  const raw = match[1]!
-  const node = parse(raw).children[0]
-  if (node?.type !== 'include') return
-  const start = line.indexOf('{{')
-  return { start, end: start + raw.length, path: node.path }
+  if (!line.includes('{{')) return
+  let node = parse(line).children[0]
+  while (node?.type === 'block_quote') node = node.children[0]
+  if (node?.type !== 'include' || !node.pos) return
+  return { start: astColumnToCharacter(line, node.pos.startColumn),
+    end: astColumnToCharacter(line, node.pos.endColumn), path: node.path }
 }
 
 function collectDependencies(source: string, result: Inventory): void {
@@ -70,7 +69,7 @@ function collectDependencies(source: string, result: Inventory): void {
   let root: ReturnType<typeof parse>
   try { root = parse(normalized) } catch { return }
   const proseStarts = new Set<number>()
-  walkNodes(root, node => {
+  walkNodes(root, (node, ancestors) => {
     const pos = node.pos
     if (pos?.startOffset === undefined || pos.endOffset === undefined) return
     const start = astOffsetToIndex(normalized, pos.startOffset)
@@ -91,12 +90,15 @@ function collectDependencies(source: string, result: Inventory): void {
         group.push({ path: target, range: rangeAt(start, end) })
       }
     } else if (node.type === 'paragraph') {
-      // Quotes can split a directive across several inline nodes. Scan the paragraph once,
-      // then accept only openers in prose, outside comments and verbatim spans.
-      const paragraph = normalized.slice(start, end)
-      if (!paragraph.includes('{{')) return
-      let lineStart = start
-      for (const line of paragraph.split('\n')) {
+      // Only subsequent body lines can be continuations. A caption has
+      // paragraph children of its own and may also extend the host span.
+      if (ancestors.some(parent => parent.type === 'caption')) return
+      const caption = (node.caption as AstNode | undefined)?.pos?.startOffset
+      const paragraph = normalized.slice(start, caption === undefined ? end : astOffsetToIndex(normalized, caption))
+      const firstBreak = paragraph.indexOf('\n')
+      if (firstBreak < 0 || !paragraph.includes('{{')) return
+      let lineStart = start + firstBreak + 1
+      for (const line of paragraph.slice(firstBreak + 1).split('\n')) {
         const item = continuation(line)
         if (item) {
           result.includes.push({ path: item.path, range: rangeAt(lineStart + item.start, lineStart + item.end),
