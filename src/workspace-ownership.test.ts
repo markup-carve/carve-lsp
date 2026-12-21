@@ -168,3 +168,48 @@ test('implicit highlight inventory uses the resolved id for multiword labels', (
     assert.equal(documentHighlights(b, text, { line, character }, index, { includesFor }).length, 2)
   }
 })
+
+function connectedProject(texts: string[]) {
+  const index = new WorkspaceIndex()
+  texts.forEach((text, i) => index.update('file:///book/' + i + '.crv', text, 1))
+  const includesFor = (file: string): IncludeOptions => ({
+    sourcePath: new URL(file).pathname, includeRoot: '/book',
+    resolver: name => {
+      const id = '/book/' + name
+      const source = index.source('file://' + id)!
+      return { ok: true, id, watch: id, source, bytes: source.length }
+    },
+  })
+  return { index, includesFor }
+}
+
+test('shifted heading rename cannot capture an unrelated parent usage', () => {
+  const text = '# X\n\n{{ 0.crv }}\n\n</#X-2>'
+  const { index, includesFor } = connectedProject(['# X', text, '# X\n\n{{ 3.crv }}', '</#X>'])
+  const file = 'file:///book/1.crv'
+  const edit = renameRequest(index, file, text, { line: 4, character: 3 }, 'Z', includesFor(file), includesFor)
+  assert.deepEqual(Object.keys(edit?.changes ?? {}).sort(), ['file:///book/0.crv', file])
+})
+
+test('same-file fallback preparation checks shared descendants', () => {
+  const text = '# X\n\n</#X>'
+  const { index, includesFor } = connectedProject([text, '{{ 0.crv @lines:1-1 }}\n\n{{ 3.crv }}', '# X\n\n{{ 3.crv }}', '</#X>'])
+  assert.equal(prepareRenameRequest(index, 'file:///book/0.crv', text, { line: 2, character: 3 }, undefined, { includesFor }), null)
+})
+
+test('standalone implicit sites participate in workspace references', () => {
+  const text = '</#Cafe\u0301>'
+  const { index } = project('# Café\n\n[go][Café]', text)
+  const refs = referencesRequest(index, b, text, { line: 0, character: 3 }, { includeDeclaration: false })
+  assert.ok(refs?.some(ref => ref.uri === a && ref.range.start.line === 2))
+})
+
+test('local heading references skip unrelated include roots', () => {
+  const text = '# X\n\n</#X>'
+  const { index, includesFor } = project(text, '# Y')
+  for (let i = 0; i < 100; i++) index.update('file:///book/' + i + '.crv', '{{ b.crv }}', 1)
+  let calls = 0
+  referencesRequest(index, a, text, { line: 0, character: 2 }, { includeDeclaration: false }, undefined,
+    { includesFor: file => { calls++; return includesFor(file) } })
+  assert.equal(calls, 0)
+})

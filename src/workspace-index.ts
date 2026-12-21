@@ -242,13 +242,10 @@ export class WorkspaceIndex {
    * declaration, crossref usages count when it is one they reach; otherwise when any declaration is.
    */
   references(kind: IndexedKind, key: string, includeDeclaration = false, from?: string, origin?: ReferenceOrigin, merged?: MergedAnchors): Location[] {
-    const tokens = this.tokens()
     // A shadowed or dropped declaration can still be the target of a partial include.
     // Without that parent's merge the only available evidence is the authored spelling.
     const needsParent = origin?.declaration && !origin.xref && !origin.fragment && !(from && merged?.included(from))
-    if (merged && anchorKind(kind) && !needsParent) {
-      for (const site of merged.navigationSites()) tokens.push(site)
-    }
+    const tokens = this.tokens(undefined, !!merged && anchorKind(kind) && !needsParent)
     const matches = (anchorKind(kind) && origin && !needsParent && from !== undefined
       ? new AnchorIdentity(tokens, key, merged).matches(tokens, from, key, origin)
       : tokens.filter(token => sameIdentity(token, kind, key, from))).filter(token => !token.localDrop || merged?.reached(token))

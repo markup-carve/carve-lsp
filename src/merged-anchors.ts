@@ -33,7 +33,6 @@ export class MergedAnchors {
   readonly #labels = new Map<string, IndexedToken>()
   readonly #possibleLabels = new Map<string, Set<string>>()
   readonly #localLabels = new Map<string, Set<string>>()
-  readonly #navigation = new Map<string, IndexedToken[]>()
   readonly #loaded = new Set<string>()
   readonly #bound = new Set<string>()
   readonly #usages = new Map<string, IndexedToken>()
@@ -229,11 +228,6 @@ export class MergedAnchors {
     }
   }
 
-  navigationSites(uri?: string): IndexedToken[] {
-    if (!this.#built) this.build()
-    return uri ? this.#navigation.get(uri) ?? [] : [...this.#navigation.values()].flat()
-  }
-
   private load(file: string): void {
     const doc = this.#active!.chosen.get(file)
     if (!doc || this.#loaded.has(file)) return
@@ -244,11 +238,6 @@ export class MergedAnchors {
   private add(token: IndexedToken): void {
     const uri = this.file(token.uri)
     if (token.kind === 'linkref' && token.declaration) this.#bound.add(uri + '\0' + token.key)
-    if (token.opaque) {
-      const sites = this.#navigation.get(token.uri) ?? []
-      sites.push(token)
-      this.#navigation.set(token.uri, sites)
-    }
     if (token.usageStart) this.#usages.set(place(uri, token.usageStart), token)
     if (token.kind === 'linkref' && token.usageStart) {
       this.#labels.set(place(uri, token.range.start), token)
@@ -360,4 +349,15 @@ export class MergedAnchors {
     answers.add(target)
     return target
   }
+}
+
+export function anchorFiles(index: WorkspaceIndex, cursor: IndexedToken, name: string): Set<string> {
+  const keys = new Set([cursor.key.normalize(), name.normalize(), cursor.key.normalize().replace(/-\d+$/, '')])
+  const files = new Set([cursor.uri])
+  for (const token of index.tokens()) {
+    if (token.kind !== 'heading' && token.kind !== 'caption') continue
+    const key = token.key.normalize()
+    if (keys.has(key) || keys.has(key.replace(/-\d+$/, ''))) files.add(token.uri)
+  }
+  return files
 }

@@ -1,5 +1,5 @@
 import { headingLabels, incomingCandidate } from './heading-labels.js'
-import { MergedAnchors } from './merged-anchors.js'
+import { anchorFiles, MergedAnchors } from './merged-anchors.js'
 import { type Location, type Position, type Range, type ReferenceContext } from 'vscode-languageserver-types'
 import { activeCitationInUsage, citationKeyAt, documentReferences, referencesFromIncluder, referencesIn, type DeclaredHost } from './references.js'
 import { collapsedReferenceAt, crossrefUsageAt, inVerbatim, referenceModel, type ReferenceModel } from './reference-sites.js'
@@ -24,8 +24,11 @@ export function referencesRequest(
   // One model serves the lookup and the document's own answer.
   let model: ReferenceModel | undefined
   const built = (): ReferenceModel => model ??= referenceModel(source, includes)
-  const merged = new MergedAnchors(index, incoming?.includesFor ?? sameResolver(includes), incoming?.canonical, false, undefined, incoming?.buffer)
   const cursor = index.tokenAt(uri, position)
+  const focus = index.mayInclude && (cursor?.kind === 'heading' || cursor?.kind === 'caption')
+    ? anchorFiles(index, cursor, cursor.key) : undefined
+  const merged = new MergedAnchors(index, incoming?.includesFor ?? sameResolver(includes), incoming?.canonical,
+    false, undefined, incoming?.buffer, focus, !!focus)
   const candidate = incoming && incomingCandidate(index, uri, position, cursor)
   const labels = candidate?.kind === 'linkref' && incoming
     ? new MergedAnchors(index, incoming.includesFor, incoming.canonical, false, undefined, incoming.buffer, uri) : merged

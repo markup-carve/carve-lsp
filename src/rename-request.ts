@@ -1,7 +1,7 @@
 import { AnchorIdentity } from './anchor-identity.js'
 import { ActiveFiles } from './active-files.js'
 import { headingLabels, incomingCandidate } from './heading-labels.js'
-import { MergedAnchors } from './merged-anchors.js'
+import { anchorFiles, MergedAnchors } from './merged-anchors.js'
 import { type Position, type Range, type WorkspaceEdit } from 'vscode-languageserver-types'
 import { prepareRename, renameEdits } from './rename.js'
 import { contains, referenceModel, siteAt, type ReferenceModel, type ReferenceSite } from './reference-sites.js'
@@ -145,6 +145,7 @@ export function prepareRenameRequest(
         const owner = merged.target(candidate)
         if (owner === undefined && !candidate.locallyHidden) {
           const fallback = new AnchorIdentity(index.tokens(), candidate.key, merged).resolve(candidate)
+          if (typeof fallback !== 'string' && (fallback.unsafeRename || merged.unsafe(fallback))) return null
           if (typeof fallback !== 'string' && fallback.uri !== uri) {
             const parents = new MergedAnchors(index, incoming.includesFor, incoming.canonical, false, incoming.openUris,
               undefined, fallback.uri, true)
@@ -213,17 +214,10 @@ export function renameRequest(
     const label = incomingCandidate(index, uri, position)
     if (label && merged.implicitUsage(label)) return null
   }
+  if (anchor && !cursor.declaration && index.mayInclude) {
+    const owner = merged.target(cursor)
+    if (owner && owner.key.normalize() !== cursor.key.normalize()) merged.expand()
+  }
   const edit = index.rename(uri, position, newName, editable, merged) ?? (fallback ? renameEdits(uri, source, position, newName, context?.plain) : null)
   return edit && withoutHeadingLabels(context, uri, position, edit)
-}
-
-function anchorFiles(index: WorkspaceIndex, cursor: IndexedToken, name: string): Set<string> {
-  const keys = new Set([cursor.key.normalize(), name.normalize()])
-  const files = new Set([cursor.uri])
-  for (const token of index.tokens()) {
-    if (token.kind !== 'heading' && token.kind !== 'caption') continue
-    const key = token.key.normalize()
-    if (keys.has(key) || keys.has(key.replace(/-\d+$/, ''))) files.add(token.uri)
-  }
-  return files
 }
