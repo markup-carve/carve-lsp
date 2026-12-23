@@ -145,7 +145,7 @@ function relativePath(value: string): boolean {
 
 /** An include names a file, so a leading `#` is part of the name. */
 function relativeInclude(value: string): boolean {
-  return relativePath(value.replace(/^#+/, '')) || /^#+$/.test(value)
+  return value.startsWith('#') ? !value.includes('\\') : relativePath(value)
 }
 
 function splitSuffix(value: string): [string, string] {

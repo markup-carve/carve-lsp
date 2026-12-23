@@ -153,6 +153,7 @@ test('a continuation that parses as a link gets one edit, and a quote can be a f
 
 test('a file name that looks like other syntax stays an include', () => {
   assert.equal(updated('{{ "#new guide.crv" }}\n', 'page.crv', '#new guide.crv', 'foo.crv'), '{{ "foo.crv" }}\n')
+  assert.equal(updated('{{ "#/a.crv" }}\n', 'page.crv', '#/a.crv', 'a.crv'), '{{ "a.crv" }}\n')
   assert.equal(updated('{{ guide.crv }}\n', 'page.crv', 'guide.crv', '$ver'), '{{ "$ver" }}\n')
   assert.equal(updated('{{ "guide\\.crv" }}\n', 'page.crv', 'guide.crv', 'foo.crv'), '{{ "foo.crv" }}\n')
 })
