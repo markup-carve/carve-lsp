@@ -769,6 +769,7 @@ test('an invalid include builds no merge for a heading its own document resolves
   const local = '# Intro\n\n</#Intro>\n\n{{ sample.ts @code }}\n\n' + invalid
   assert.deepEqual(run(local, '# Other', 0), { lines: [0, 2], identities: 0, reads: 0 })
   assert.deepEqual(run(local, '# Other', 2), { lines: [0, 2], identities: 0, reads: 0 })
+  assert.deepEqual(run('![A](a.png)\n^ See #123\n\n' + local, '# Other', 3), { lines: [3, 5], identities: 0, reads: 0 })
   // A reference in an unused footnote does not render, so it is no highlight.
   assert.deepEqual(run('# Intro\n\n[^n]: </#Intro>\n\n' + invalid, '# Other', 0).lines, [0])
   // Neither does a heading in one, or the caption of a code include that fails.

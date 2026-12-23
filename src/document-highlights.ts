@@ -9,12 +9,10 @@ import type { IndexedToken, WorkspaceIndex } from './workspace-index.js'
 
 /**
  * Whether the rendered headings of this document answer every usage of the anchor under the cursor. Only a merge knows
- * implicit links and tokens that do not render. A failed code include also drops its caption, and one that resolves
- * can take a heading's generated ID with its own.
+ * implicit links and tokens that do not render.
  */
-function settledLocally(tokens: IndexedToken[], cursor: IndexedToken, source: string): boolean {
+function settledLocally(tokens: IndexedToken[], cursor: IndexedToken): boolean {
   if (cursor.kind !== 'heading' || tokens.some(token => token.kind === 'linkref')) return false
-  if (/@code\b/.test(source) && /^[ \t>]*\^(?:[ \t]|$)|(?:^|[^/(])#[^\s#]|\bid\s*=/m.test(source)) return false
   const local = new AnchorIdentity(tokens, cursor.key)
   return tokens.every(token => {
     if (!local.related(token)) return true
@@ -33,8 +31,10 @@ export function documentHighlights(uri: string, source: string, position: Positi
     const included = (doc: { uri: string, source: string }, invalid: boolean) => directives(index, doc.source).some(item =>
       !item.dependencyOnly && !item.code && !!item.invalid === invalid) && !!includesFor(doc.uri)?.resolver
     // An invalid include reads no other file, so it only matters for a reference the highlighted document leaves open.
+    // A code include with an ID or a caption matters too: the ID can renumber the headings, a failed one drops its caption.
     if (!index.sources().some(doc => included(doc, false)) &&
-      (settledLocally(tokens, cursor, source) || !index.sources().some(doc => doc.uri === uri && included(doc, true)))) return undefined
+      (!directives(index, source).some(item => item.code && item.labeled) && settledLocally(tokens, cursor) ||
+        !index.sources().some(doc => doc.uri === uri && included(doc, true)))) return undefined
     return merged = new MergedAnchors(index, includesFor, options?.canonical, false, options?.openUris, undefined, uri)
   }
   let active: ActiveFiles | undefined
