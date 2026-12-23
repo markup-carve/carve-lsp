@@ -11,7 +11,11 @@ import type { ActiveFiles } from './active-files.js'
 import type { WorkspaceGraphEdge, WorkspaceEdgeKind } from './workspace-graph.js'
 
 export interface Dependency { path: string, range: Range }
-interface Directive extends Dependency { code: boolean, dependencyOnly?: boolean, partial?: boolean, invalid?: boolean }
+interface Directive extends Dependency {
+  code: boolean, dependencyOnly?: boolean, partial?: boolean, invalid?: boolean
+  /** The block declares an ID or has a caption, which only render when the include resolves. */
+  labeled?: boolean
+}
 interface Inventory { assets: Dependency[], links: Dependency[], includes: Directive[] }
 
 const inventories = new WeakMap<WorkspaceIndex, { generation: number, sources: Map<string, Inventory> }>()
@@ -116,6 +120,7 @@ function collectDependencies(source: string, result: Inventory): void {
       const after = directive ? start + directive.index + directive[0].length : end
       const range = rangeAt(directive ? after - directive[1]!.length : start, after)
       result.includes.push({ path: node.path, range, code: !!options?.code, invalid: invalidInclude(node),
+        labeled: !!(node.attrs as { id?: string } | undefined)?.id || !!node.caption,
         partial: !!node.section || !!options && ('lines' in options || 'region' in options) })
     } else if (node.type === 'image' || node.type === 'link') {
       const target = directTarget(node)
