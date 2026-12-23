@@ -357,7 +357,9 @@ documents.onDidClose((event) => {
   try {
     if (!target) throw new Error('not a file URI')
     if (openDocument(target)) throw new Error('still open under another spelling')
-    workspaceIndex.update(event.document.uri, readFileSync(target, 'utf8'), `disk:${statSync(target).mtimeMs}`)
+    const saved = canonicalFileUri(event.document.uri)
+    if (saved !== event.document.uri) workspaceIndex.remove(event.document.uri)
+    workspaceIndex.update(saved, readFileSync(target, 'utf8'), `disk:${statSync(target).mtimeMs}`)
   } catch {
     workspaceIndex.remove(event.document.uri)
   }

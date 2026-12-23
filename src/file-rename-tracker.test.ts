@@ -125,3 +125,13 @@ test('closing one spelling keeps the buffer open under the other', async (contex
   client.notify('workspace/didRenameFiles', { files: [{ oldUri: uri('a.crv'), newUri: uri('b.crv') }] })
   assert.deepEqual(await renameEdits('c.crv', 'd.crv'), [uri('b.crv')])
 })
+
+test('a file closed under a short URI has one entry, which a deletion removes', async (context) => {
+  const { client, uri, open, renameEdits } = await server(context)
+  const short = uri('a.crv').replace('file:///', 'file:/')
+  open(short, 'a.crv', '[c](c.crv)\n')
+  client.notify('textDocument/didClose', { textDocument: { uri: short } })
+  assert.deepEqual(await renameEdits('c.crv', 'd.crv'), [uri('a.crv')])
+  client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: short, type: 3 }] })
+  assert.deepEqual(await renameEdits('c.crv', 'd.crv'), [])
+})
