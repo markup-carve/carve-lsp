@@ -56,8 +56,6 @@ function key(rename: FileRename): string {
 
 export interface Snapshot { source: string; version: number | string }
 
-/** An editor buffer. `reopened`: closed and opened again around the rename, so already under its new name. */
-export interface Buffer extends Snapshot { uri: string; reopened: boolean }
 
 /**
  * Moves the indexed documents to their new URIs. `open` returns the editor buffer at a path and `disk` the saved text;
@@ -65,7 +63,7 @@ export interface Buffer extends Snapshot { uri: string; reopened: boolean }
  */
 export function reindexRenamed(
   index: WorkspaceIndex, renames: readonly FileRename[],
-  open: (file: string) => Buffer | undefined, disk: (file: string) => Snapshot | undefined,
+  open: (file: string) => (Snapshot & { uri: string }) | undefined, disk: (file: string) => Snapshot | undefined,
 ): void {
   const moves = renames.flatMap((rename) => {
     const from = filePath(rename.oldUri)
@@ -80,8 +78,8 @@ export function reindexRenamed(
     if (!file || !move) return []
     const target = move.to + file.slice(move.from.length)
     const buffer = open(target)
-    // When files swap names, a buffer the client has not reopened yet still belongs to the other file.
-    if (buffer && (buffer.reopened || !moveOf(target))) return [{ from: uri, to: buffer }]
+    // When files swap names in one batch, the buffer at the target counts as the other file, still under its old name.
+    if (buffer && !moveOf(target)) return [{ from: uri, to: buffer }]
     if (!target.endsWith('.crv')) return [{ from: uri }]
     const newUri = uri === move.oldUri || uri.startsWith(move.oldUri + '/')
       ? move.newUri + uri.slice(move.oldUri.length) : pathToFileURL(target).href

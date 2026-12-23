@@ -315,9 +315,6 @@ const diagnostics = new DiagnosticScheduler({
 // latency, so it runs straight away.
 /** Every open URI of a path, in the order they were opened. */
 const openPaths = new Map<string, Set<string>>()
-/** Paths closed, and of those the ones opened again, since the last rename: a client does that to rename a buffer. */
-const closed = new Set<string>()
-const reopened = new Set<string>()
 
 /** The open document at a path, however the client spells its URI. */
 function openDocument(file: string): TextDocument | undefined {
@@ -330,7 +327,6 @@ documents.onDidOpen((event) => {
   const target = fsPath(event.document.uri)
   if (target !== undefined) {
     openPaths.set(target, (openPaths.get(target) ?? new Set()).add(event.document.uri))
-    if (closed.has(target)) reopened.add(target)
   }
   const scanned = target === undefined ? undefined : pathToFileURL(target).href
   if (scanned !== undefined && scanned !== event.document.uri && !documents.get(scanned)) workspaceIndex.remove(scanned)
@@ -355,7 +351,6 @@ documents.onDidClose((event) => {
   // disappear from cross-file navigation.
   const target = fsPath(event.document.uri)
   if (target !== undefined) {
-    closed.add(target)
     const uris = openPaths.get(target)
     if (uris?.delete(event.document.uri) && !uris.size) openPaths.delete(target)
   }
@@ -376,24 +371,17 @@ documents.onDidClose((event) => {
 
 const fileRenames = new FileRenameTracker()
 
-connection.workspace.onWillRenameFiles((params) => {
-  closed.clear()
-  reopened.clear()
-  return fileRenameEdits(workspaceIndex, fileRenames.announce(params.files), false, existsSync)
-})
+connection.workspace.onWillRenameFiles((params) =>
+  fileRenameEdits(workspaceIndex, fileRenames.announce(params.files), false, existsSync))
 connection.workspace.onDidRenameFiles((params) => {
   const { renames, unannounced } = fileRenames.confirm(params.files)
   // Clients report only the renamed folder, not the files in it.
   reindexRenamed(workspaceIndex, renames, (file) => {
     const document = openDocument(file)
-    return document && {
-      uri: document.uri, source: document.getText(), version: document.version, reopened: reopened.has(file),
-    }
+    return document && { uri: document.uri, source: document.getText(), version: document.version }
   }, (file) => {
     try { return { source: readFileSync(file, 'utf8'), version: `disk:${statSync(file).mtimeMs}` } } catch { return undefined }
   })
-  closed.clear()
-  reopened.clear()
   const edit = fileRenameEdits(workspaceIndex, unannounced, true, existsSync)
   if (edit) void connection.workspace.applyEdit({ label: 'Update Carve paths after rename', edit })
 })
