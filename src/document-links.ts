@@ -18,18 +18,33 @@ export function documentLinks(uri: string, source: string): DocumentLink[] {
       add(links, model, uri, node.href, start + 1, end - 1)
     } else if ((node.type === 'link' || node.type === 'image') && node.key === undefined) {
       const destination = node.type === 'link' ? node.href : node.src
-      if (typeof destination === 'string' && destination !== '') locate(links, model, uri, destination, start, end)
+      if (typeof destination === 'string' && destination !== '') {
+        const last = node.type === 'link' && Array.isArray(node.children) ? node.children.at(-1)?.pos?.endOffset : undefined
+        const from = last === undefined ? start : astOffsetToIndex(text, last)
+        locate(links, model, uri, destination, start, end, from, /\]\(/g)
+      }
     } else if (node.type === 'link_reference_definition' && typeof node.href === 'string' && node.href !== '') {
-      locate(links, model, uri, node.href, start, end)
+      locate(links, model, uri, node.href, start, end, start, /\]:[ \t]*/g)
     }
   })
   return links.sort((a, b) => a.range.start.line - b.range.start.line || a.range.start.character - b.range.start.character)
 }
 
-/** Range the destination as written; fall back to the whole construct when it was escaped or encoded. */
-function locate(links: DocumentLink[], model: ReferenceModel, uri: string, destination: string, start: number, end: number): void {
-  const at = model.text.lastIndexOf(destination, end - destination.length)
-  if (at >= start) add(links, model, uri, destination, at, at + destination.length)
+/**
+ * Range the destination as written: `opener`, the destination, then its end. The label and the title may repeat it.
+ * Fall back to the whole construct when it was escaped, or when more than one place fits.
+ */
+function locate(
+  links: DocumentLink[], model: ReferenceModel, uri: string, destination: string,
+  start: number, end: number, from: number, opener: RegExp,
+): void {
+  const construct = model.text.slice(from, end)
+  const found: number[] = []
+  for (const match of construct.matchAll(opener)) {
+    const at = match.index + match[0].length
+    if (construct.startsWith(destination, at) && /^(?:[\s){]|$)/.test(construct.slice(at + destination.length))) found.push(from + at)
+  }
+  if (found.length === 1) add(links, model, uri, destination, found[0]!, found[0]! + destination.length)
   else add(links, model, uri, destination, start, end)
 }
 
