@@ -135,3 +135,10 @@ test('a file closed under a short URI has one entry, which a deletion removes', 
   client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: short, type: 3 }] })
   assert.deepEqual(await renameEdits('c.crv', 'd.crv'), [])
 })
+
+test('edits to a saved file do not count its byte order mark', () => {
+  const index = new WorkspaceIndex()
+  index.update('file:///p/a.crv', '\uFEFF[c](c.crv)\n', 'disk:1')
+  const edit = fileRenameEdits(index, [rename('/p/c.crv', '/p/d.crv')])
+  assert.deepEqual(edit?.changes?.['file:///p/a.crv']?.[0]?.range.start, { line: 0, character: 4 })
+})
