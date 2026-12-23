@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { definitionRequest } from './definition-request.js'
 import type { IncludeOptions } from './includes.js'
+import type { IncludeResolved } from './include-path.js'
 import { referencesRequest } from './references-request.js'
 import { prepareRenameRequest, renameRequest } from './rename-request.js'
 import { rebuildImpact, workspaceGraph } from './workspace-graph.js'
@@ -753,13 +754,14 @@ test('local highlights do not canonicalize or scan unrelated snapshots', () => {
 
 test('an invalid include builds no merge for a heading its own document resolves', () => {
   const invalid = '{{ bad.crv @lines:10-1 }}'
-  const run = (text: string, other: string, line: number) => {
+  const run = (text: string, other: string, line: number,
+    file: IncludeResolved = { ok: false, id: 'x', denial: 'not-found' }) => {
     let identities = 0
     let reads = 0
     const index = new WorkspaceIndex()
     index.update(child, text, 1)
     for (let i = 0; i < 200; i++) index.update('file:///book/' + i + '.crv', other, 1)
-    const includesFor = () => ({ from: '/book/child.crv', resolver: () => { reads++; return { ok: false as const, id: 'x', denial: 'not-found' as const } } })
+    const includesFor = () => ({ from: '/book/child.crv', resolver: () => { reads++; return file } })
     const found = documentHighlights(child, text, { line, character: 5 }, index,
       { includesFor, canonical: file => { identities++; return file } })
     return { lines: found.map(item => item.range.start.line), identities, reads }
@@ -772,6 +774,9 @@ test('an invalid include builds no merge for a heading its own document resolves
   // Neither does a heading in one, or the caption of a code include that fails.
   assert.deepEqual(run(invalid + '\n\n[^n]: {#Intro}\n    # intro\n\n</#Intro>', '# Other', 5).lines, [])
   assert.deepEqual(run('# Intro\n\n{{ m.js @code:js }}\n^ see </#Intro>\n\n' + invalid, '# Other', 0).lines, [0])
+  // A code include that resolves can take the ID of a heading, which renumbers the headings after it.
+  const taken = '# Intro\n\n# Intro\n\n</#Intro-2>\n\n{#Intro}\n{{ m.js @code:js }}\n\n' + invalid
+  assert.deepEqual(run(taken, '# Other', 4, { ok: true, id: 'm', source: 'let a', bytes: 5 }).lines, [0, 4])
   // The two references stay open here, and an open reference does not highlight another one.
   assert.deepEqual(run(invalid + '\n\n</#Intro>\n\n</#Intro>', '# Intro', 2).lines, [])
 })

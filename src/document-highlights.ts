@@ -9,11 +9,12 @@ import type { IndexedToken, WorkspaceIndex } from './workspace-index.js'
 
 /**
  * Whether the rendered headings of this document answer every usage of the anchor under the cursor. Only a merge knows
- * implicit links, tokens that do not render, and captions: a failed code include drops its own.
+ * implicit links and tokens that do not render. A failed code include also drops its caption, and one that resolves
+ * can take a heading's generated ID with its own.
  */
 function settledLocally(tokens: IndexedToken[], cursor: IndexedToken, source: string): boolean {
   if (cursor.kind !== 'heading' || tokens.some(token => token.kind === 'linkref')) return false
-  if (/@code\b/.test(source) && /^[ \t>]*\^(?:[ \t]|$)/m.test(source)) return false
+  if (/@code\b/.test(source) && /^[ \t>]*\^(?:[ \t]|$)|(?:^|[^/(])#[^\s#]|\bid\s*=/m.test(source)) return false
   const local = new AnchorIdentity(tokens, cursor.key)
   return tokens.every(token => {
     if (!local.related(token)) return true
