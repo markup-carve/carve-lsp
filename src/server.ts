@@ -352,9 +352,14 @@ documents.onDidClose((event) => {
   // Closing an editor buffer must not make an on-disk workspace document
   // disappear from cross-file navigation.
   const target = fsPath(event.document.uri)
-  if (target !== undefined && openPaths.get(target) === event.document.uri) openPaths.delete(target)
+  if (target !== undefined && openPaths.get(target) === event.document.uri) {
+    const other = documents.all().find((document) => fsPath(document.uri) === target)
+    if (other) openPaths.set(target, other.uri)
+    else openPaths.delete(target)
+  }
   try {
     if (!target) throw new Error('not a file URI')
+    if (openDocument(target)) throw new Error('still open under another spelling')
     workspaceIndex.update(event.document.uri, readFileSync(target, 'utf8'), `disk:${statSync(target).mtimeMs}`)
   } catch {
     workspaceIndex.remove(event.document.uri)
@@ -379,7 +384,7 @@ connection.workspace.onDidRenameFiles((params) => {
   reindexRenamed(workspaceIndex, renames, (file) => {
     const document = openDocument(file)
     return document && {
-      uri: document.uri, source: document.getText(), version: document.version, reopened: reopened.has(file),
+      uri: document.uri, source: document.getText(), version: document.version, reopened: !unannounced.length && reopened.has(file),
     }
   }, (file) => {
     try { return { source: readFileSync(file, 'utf8'), version: `disk:${statSync(file).mtimeMs}` } } catch { return undefined }
