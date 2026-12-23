@@ -751,6 +751,31 @@ test('local highlights do not canonicalize or scan unrelated snapshots', () => {
   assert.equal(identities, 0)
 })
 
+test('an invalid include builds no merge for a heading its own document resolves', () => {
+  const invalid = '{{ bad.crv @lines:10-1 }}'
+  const run = (text: string, other: string, line: number) => {
+    let identities = 0
+    let reads = 0
+    const index = new WorkspaceIndex()
+    index.update(child, text, 1)
+    for (let i = 0; i < 200; i++) index.update('file:///book/' + i + '.crv', other, 1)
+    const includesFor = () => ({ from: '/book/child.crv', resolver: () => { reads++; return { ok: false as const, id: 'x', denial: 'not-found' as const } } })
+    const found = documentHighlights(child, text, { line, character: 5 }, index,
+      { includesFor, canonical: file => { identities++; return file } })
+    return { lines: found.map(item => item.range.start.line), identities, reads }
+  }
+  const local = '# Intro\n\n</#Intro>\n\n{{ sample.ts @code }}\n\n' + invalid
+  assert.deepEqual(run(local, '# Other', 0), { lines: [0, 2], identities: 0, reads: 0 })
+  assert.deepEqual(run(local, '# Other', 2), { lines: [0, 2], identities: 0, reads: 0 })
+  // A reference in an unused footnote does not render, so it is no highlight.
+  assert.deepEqual(run('# Intro\n\n[^n]: </#Intro>\n\n' + invalid, '# Other', 0).lines, [0])
+  // Neither does a heading in one, or the caption of a code include that fails.
+  assert.deepEqual(run(invalid + '\n\n[^n]: {#Intro}\n    # intro\n\n</#Intro>', '# Other', 5).lines, [])
+  assert.deepEqual(run('# Intro\n\n{{ m.js @code:js }}\n^ see </#Intro>\n\n' + invalid, '# Other', 0).lines, [0])
+  // The two references stay open here, and an open reference does not highlight another one.
+  assert.deepEqual(run(invalid + '\n\n</#Intro>\n\n</#Intro>', '# Intro', 2).lines, [])
+})
+
 test('standalone implicit links contribute graph edges without any include', () => {
   const index = new WorkspaceIndex()
   index.update(child, '# X\n\n[go][X]', 1)

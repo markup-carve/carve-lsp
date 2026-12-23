@@ -4,7 +4,7 @@ import { AnchorIdentity } from './anchor-identity.js'
 import { scanDocument, type IndexedToken, type WorkspaceIndex } from './workspace-index.js'
 import { colonFenceHighlights } from './colon-fences.js'
 
-export function documentHighlights(uri: string, source: string, position: Position, index?: WorkspaceIndex, resolve?: () => MergedAnchors | undefined,
+export function documentHighlights(uri: string, source: string, position: Position, index?: WorkspaceIndex, resolve?: (tokens: IndexedToken[], cursor: IndexedToken) => MergedAnchors | undefined,
   active?: (token: IndexedToken) => boolean): DocumentHighlight[] {
   const fences = colonFenceHighlights(source, position)
   if (fences.length) return fences
@@ -14,7 +14,7 @@ export function documentHighlights(uri: string, source: string, position: Positi
     position.character >= token.range.start.character &&
     position.character <= token.range.end.character)
   if (!cursor) return []
-  const merged = cursor.kind === 'footnote' || cursor.kind === 'snippet' ? undefined : resolve?.()
+  const merged = cursor.kind === 'footnote' || cursor.kind === 'snippet' ? undefined : resolve?.(tokens, cursor)
   const target = merged?.implicitUsage(cursor) ?? cursor
   const anchors = target.kind === 'heading' || target.kind === 'caption' || !!merged?.implicitUsage(target)
   const owner = (anchors && merged?.target(target)) || target

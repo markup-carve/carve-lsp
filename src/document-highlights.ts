@@ -1,20 +1,41 @@
 import type { DocumentHighlight, Position } from 'vscode-languageserver-types'
 import { documentHighlights as highlights } from './local-highlights.js'
 import { ActiveFiles } from './active-files.js'
+import { AnchorIdentity } from './anchor-identity.js'
 import { directives } from './incoming-files.js'
 import { MergedAnchors } from './merged-anchors.js'
 import type { GraphOptions } from './workspace-graph.js'
-import type { WorkspaceIndex } from './workspace-index.js'
+import type { IndexedToken, WorkspaceIndex } from './workspace-index.js'
+
+/**
+ * Whether the rendered headings of this document answer every usage of the anchor under the cursor. Only a merge knows
+ * implicit links, tokens that do not render, and captions: a failed code include drops its own.
+ */
+function settledLocally(tokens: IndexedToken[], cursor: IndexedToken, source: string): boolean {
+  if (cursor.kind !== 'heading' || tokens.some(token => token.kind === 'linkref')) return false
+  if (/@code\b/.test(source) && /^[ \t>]*\^(?:[ \t]|$)/m.test(source)) return false
+  const local = new AnchorIdentity(tokens, cursor.key)
+  return tokens.every(token => {
+    if (!local.related(token)) return true
+    if (token.kind !== 'heading' || token.hiddenUsage || token.locallyHidden || token.localDrop || token.hiddenDeclaration) return false
+    const host = token.declaration ? token : local.resolve(token)
+    return typeof host !== 'string' && !!(host.xref || host.fragment)
+  })
+}
 
 /** Only the server has workspace resolvers. Browser callers use the local implementation directly. */
 export function documentHighlights(uri: string, source: string, position: Position, index?: WorkspaceIndex, options?: GraphOptions): DocumentHighlight[] {
   const includesFor = options?.includesFor
   let merged: MergedAnchors | undefined
-  // An invalid include reads no other file, so it only matters in the highlighted document.
-  const resolve = () => merged = index?.mayInclude && includesFor && index.sources().some(doc =>
-    directives(index, doc.source).some(item => !item.dependencyOnly && !item.code && (!item.invalid || doc.uri === uri)) && includesFor(doc.uri)?.resolver)
-    ? new MergedAnchors(index, includesFor, options?.canonical, false, options?.openUris, undefined, uri)
-    : undefined
+  const resolve = (tokens: IndexedToken[], cursor: IndexedToken) => {
+    if (!index?.mayInclude || !includesFor) return undefined
+    const included = (doc: { uri: string, source: string }, invalid: boolean) => directives(index, doc.source).some(item =>
+      !item.dependencyOnly && !item.code && !!item.invalid === invalid) && !!includesFor(doc.uri)?.resolver
+    // An invalid include reads no other file, so it only matters for a reference the highlighted document leaves open.
+    if (!index.sources().some(doc => included(doc, false)) &&
+      (settledLocally(tokens, cursor, source) || !index.sources().some(doc => doc.uri === uri && included(doc, true)))) return undefined
+    return merged = new MergedAnchors(index, includesFor, options?.canonical, false, options?.openUris, undefined, uri)
+  }
   let active: ActiveFiles | undefined
   return highlights(uri, source, position, index, resolve, token => {
     if (merged) return merged.active(token)
