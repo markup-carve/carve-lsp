@@ -86,6 +86,7 @@ import { inlayHints } from './inlay-hints.js'
 import { bareListMarkerHints, editedLine } from './list-marker-hints.js'
 import { selectionRanges } from './selection.js'
 import { WorkspaceIndex } from './workspace-index.js'
+import { canonicalFileUri, FileRenameTracker, reindexRenamed } from './file-rename-tracker.js'
 import { fileRenameEdits } from './file-rename-links.js'
 import { backlinks, generatedNavigation, rebuildImpact, workspaceGraph, type GraphOptions } from './workspace-graph.js'
 import { indexWorkspace } from './workspace-loader.js'
@@ -347,31 +348,27 @@ documents.onDidClose((event) => {
   revalidateIncludingDocuments(event.document.uri)
 })
 
-let lastWillRename = ''
-connection.workspace.onWillRenameFiles((params) => {
-  lastWillRename = JSON.stringify(params.files)
-  return fileRenameEdits(workspaceIndex, params.files, false, existsSync)
-})
+const fileRenames = new FileRenameTracker()
+connection.workspace.onWillRenameFiles((params) =>
+  fileRenameEdits(workspaceIndex, fileRenames.announce(params.files), false, existsSync))
 connection.workspace.onDidRenameFiles((params) => {
-  const key = JSON.stringify(params.files)
-  if (key !== lastWillRename) {
-    const edit = fileRenameEdits(workspaceIndex, params.files, true, existsSync)
-    if (edit?.changes) {
-      const changes: typeof edit.changes = {}
-      for (const [uri, edits] of Object.entries(edit.changes)) {
-        const renamed = params.files.find((file) => uri === file.oldUri || uri.startsWith(file.oldUri + '/'))
-        const target = renamed ? renamed.newUri + uri.slice(renamed.oldUri.length) : uri
-        changes[target] = edits
-      }
-      void connection.workspace.applyEdit({ label: 'Update Carve paths after rename', edit: { changes } })
-    }
-  }
-  lastWillRename = ''
+  const { renames, unannounced } = fileRenames.confirm(params.files)
+  // Clients report only the renamed folder, not the files in it.
+  reindexRenamed(workspaceIndex, renames, (uri, file, oldUri) => {
+    const open = documents.get(uri)
+    if (open) return { source: open.getText(), version: open.version }
+    // The buffer of a document that is still open under its old name can be ahead of the disk.
+    if (documents.get(oldUri)) return undefined
+    try { return { source: readFileSync(file, 'utf8'), version: `disk:${statSync(file).mtimeMs}` } } catch { return undefined }
+  })
+  const edit = fileRenameEdits(workspaceIndex, unannounced, true, existsSync)
+  if (edit) void connection.workspace.applyEdit({ label: 'Update Carve paths after rename', edit })
 })
 
 connection.onDidChangeWatchedFiles((params) => {
   const affected = new Set<string>()
-  for (const change of params.changes) {
+  for (const { type, uri } of params.changes) {
+    const change = { type, uri: canonicalFileUri(uri) }
     const target = fsPath(change.uri)
     if (target === undefined) continue
     mainCaches.sources.invalidate(target)
