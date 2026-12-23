@@ -6,6 +6,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-23
+
+### Fixed
+
+- Renaming or moving a file changes only paths: snippets, link titles and query-only links stay as written, and a trailing slash is kept (#801).
+- A file rename no longer sends its edits twice in JetBrains IDEs, where the second edit created the old file again. Links inside a moved folder are updated, and documents below a renamed folder are found under their new name (#802).
+- Rename edits land in the right place in files with a byte order mark, and include paths that start with `#`, contain escapes or are named like a snippet are handled (#803).
+- Find References, rename and highlights follow includes as each including file renders them, also with line selections, symlinked files and repeated includes (#765, #766, #771, #775).
+- Cross-references resolve by the id the engine links, including ids that differ only in Unicode normalization, and reach only numbered blocks and headings the render links to (#768, #781, #783).
+- Rename declines an edit it cannot map safely, and it no longer writes into attribute values (#780, #781).
+- Reference labels fold whitespace as the engine does, and `[text][Heading]` without a definition reaches the heading (#762, #764).
+- The id of an `=html` raw block is a fragment target (#763).
+- Highlighting a heading stays fast in a large workspace when the document has an invalid include (#805).
+- Find References gives the same answer anywhere inside a usage or citation, skips cross-references that no render shows, and stays fast on long unclosed citations (#782, #784, #795).
+
+### Improvements
+
+- `carve.workspaceGraph` edges and `carve.backlinks` results carry the source `range` of the first use, so a client can open the exact position (#797, #799).
+
 ## [0.2.4] - 2026-12-20
 
 ### Fixed
