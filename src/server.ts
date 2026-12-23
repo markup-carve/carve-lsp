@@ -86,6 +86,7 @@ import { inlayHints } from './inlay-hints.js'
 import { bareListMarkerHints, editedLine } from './list-marker-hints.js'
 import { selectionRanges } from './selection.js'
 import { WorkspaceIndex } from './workspace-index.js'
+import { canonicalFileUri, FileRenameTracker, reindexRenamed } from './file-rename-tracker.js'
 import { fileRenameEdits } from './file-rename-links.js'
 import { backlinks, generatedNavigation, rebuildImpact, workspaceGraph, type GraphOptions } from './workspace-graph.js'
 import { indexWorkspace } from './workspace-loader.js'
@@ -312,7 +313,23 @@ const diagnostics = new DiagnosticScheduler({
 
 // Open is not a burst, and waiting out a window nobody is typing in is pure
 // latency, so it runs straight away.
+/** Every open URI of a path, in the order they were opened. */
+const openPaths = new Map<string, Set<string>>()
+
+/** The open document at a path, however the client spells its URI. */
+function openDocument(file: string): TextDocument | undefined {
+  const uri = [...openPaths.get(file) ?? []].at(-1)
+  return uri === undefined ? undefined : documents.get(uri)
+}
+
 documents.onDidOpen((event) => {
+  // The workspace scan or a watcher may have indexed the file under another spelling of its URI.
+  const target = fsPath(event.document.uri)
+  if (target !== undefined) {
+    openPaths.set(target, (openPaths.get(target) ?? new Set()).add(event.document.uri))
+  }
+  const scanned = target === undefined ? undefined : pathToFileURL(target).href
+  if (scanned !== undefined && scanned !== event.document.uri && !documents.get(scanned)) workspaceIndex.remove(scanned)
   latestAnalysisEdits.delete(event.document.uri)
   workspaceIndex.update(event.document.uri, event.document.getText(), event.document.version)
   invalidateIncludedParse(event.document.uri)
@@ -333,9 +350,16 @@ documents.onDidClose((event) => {
   // Closing an editor buffer must not make an on-disk workspace document
   // disappear from cross-file navigation.
   const target = fsPath(event.document.uri)
+  if (target !== undefined) {
+    const uris = openPaths.get(target)
+    if (uris?.delete(event.document.uri) && !uris.size) openPaths.delete(target)
+  }
   try {
     if (!target) throw new Error('not a file URI')
-    workspaceIndex.update(event.document.uri, readFileSync(target, 'utf8'), `disk:${statSync(target).mtimeMs}`)
+    if (openDocument(target)) throw new Error('still open under another spelling')
+    const saved = canonicalFileUri(event.document.uri)
+    if (saved !== event.document.uri) workspaceIndex.remove(event.document.uri)
+    workspaceIndex.update(saved, readFileSync(target, 'utf8'), `disk:${statSync(target).mtimeMs}`)
   } catch {
     workspaceIndex.remove(event.document.uri)
   }
@@ -347,33 +371,29 @@ documents.onDidClose((event) => {
   revalidateIncludingDocuments(event.document.uri)
 })
 
-let lastWillRename = ''
-connection.workspace.onWillRenameFiles((params) => {
-  lastWillRename = JSON.stringify(params.files)
-  return fileRenameEdits(workspaceIndex, params.files, false, existsSync)
-})
+const fileRenames = new FileRenameTracker()
+
+connection.workspace.onWillRenameFiles((params) =>
+  fileRenameEdits(workspaceIndex, fileRenames.announce(params.files), false, existsSync))
 connection.workspace.onDidRenameFiles((params) => {
-  const key = JSON.stringify(params.files)
-  if (key !== lastWillRename) {
-    const edit = fileRenameEdits(workspaceIndex, params.files, true, existsSync)
-    if (edit?.changes) {
-      const changes: typeof edit.changes = {}
-      for (const [uri, edits] of Object.entries(edit.changes)) {
-        const renamed = params.files.find((file) => uri === file.oldUri || uri.startsWith(file.oldUri + '/'))
-        const target = renamed ? renamed.newUri + uri.slice(renamed.oldUri.length) : uri
-        changes[target] = edits
-      }
-      void connection.workspace.applyEdit({ label: 'Update Carve paths after rename', edit: { changes } })
-    }
-  }
-  lastWillRename = ''
+  const { renames, unannounced } = fileRenames.confirm(params.files)
+  // Clients report only the renamed folder, not the files in it.
+  reindexRenamed(workspaceIndex, renames, (file) => {
+    const document = openDocument(file)
+    return document && { uri: document.uri, source: document.getText(), version: document.version }
+  }, (file) => {
+    try { return { source: readFileSync(file, 'utf8'), version: `disk:${statSync(file).mtimeMs}` } } catch { return undefined }
+  })
+  const edit = fileRenameEdits(workspaceIndex, unannounced, true, existsSync)
+  if (edit) void connection.workspace.applyEdit({ label: 'Update Carve paths after rename', edit })
 })
 
 connection.onDidChangeWatchedFiles((params) => {
   const affected = new Set<string>()
-  for (const change of params.changes) {
-    const target = fsPath(change.uri)
+  for (const { type, uri } of params.changes) {
+    const target = fsPath(uri)
     if (target === undefined) continue
+    const change = { type, uri: openDocument(target)?.uri ?? canonicalFileUri(uri) }
     mainCaches.sources.invalidate(target)
     mainCaches.parses.invalidate(target)
     analysisRunner.invalidate(target)
