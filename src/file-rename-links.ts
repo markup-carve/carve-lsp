@@ -56,6 +56,8 @@ export function fileRenameEdits(
       if (replacement !== undefined) edits.push({ range: link.range, newText: encodePath(replacement, pathname, suffix) })
     }
 
+    const linkEdits = new Map<number, Range[]>()
+    for (const { range } of edits) linkEdits.set(range.start.line, [...linkEdits.get(range.start.line) ?? [], range])
     for (const directive of directives(index, source)) {
       if (directive.invalid || !relativePath(directive.path)) continue
       const written = includePath(document.getText(directive.range), directive.path)
@@ -64,7 +66,8 @@ export function fileRenameEdits(
       const quoted = `"${replacement.replace(/(["\\])/g, '\\$1')}"`
       const start = document.offsetAt(directive.range.start) + written.start
       // In a paragraph continuation the same characters can also parse as a link, which has its edit already.
-      if (edits.some((edit) => document.offsetAt(edit.range.start) < start + written.length && document.offsetAt(edit.range.end) > start)) continue
+      if (linkEdits.get(directive.range.start.line)?.some((range) =>
+        document.offsetAt(range.start) < start + written.length && document.offsetAt(range.end) > start)) continue
       edits.push({
         range: { start: document.positionAt(start), end: document.positionAt(start + written.length) },
         newText: !written.quoted && /^[^#@}\s"“]+$/.test(replacement) ? replacement : quoted,
