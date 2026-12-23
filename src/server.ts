@@ -89,7 +89,7 @@ import { WorkspaceIndex } from './workspace-index.js'
 import { fileRenameEdits } from './file-rename-links.js'
 import { backlinks, generatedNavigation, rebuildImpact, workspaceGraph, type GraphOptions } from './workspace-graph.js'
 import { indexWorkspace } from './workspace-loader.js'
-import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { VersionedCache } from './versioned-cache.js'
 import { includeCompletions } from './include-completion.js'
@@ -350,12 +350,12 @@ documents.onDidClose((event) => {
 let lastWillRename = ''
 connection.workspace.onWillRenameFiles((params) => {
   lastWillRename = JSON.stringify(params.files)
-  return fileRenameEdits(workspaceIndex, params.files)
+  return fileRenameEdits(workspaceIndex, params.files, false, existsSync)
 })
 connection.workspace.onDidRenameFiles((params) => {
   const key = JSON.stringify(params.files)
   if (key !== lastWillRename) {
-    const edit = fileRenameEdits(workspaceIndex, params.files, true)
+    const edit = fileRenameEdits(workspaceIndex, params.files, true, existsSync)
     if (edit?.changes) {
       const changes: typeof edit.changes = {}
       for (const [uri, edits] of Object.entries(edit.changes)) {
