@@ -57,7 +57,11 @@ export function fileRenameEdits(
     }
 
     const linkEdits = new Map<number, Range[]>()
-    for (const { range } of edits) linkEdits.set(range.start.line, [...linkEdits.get(range.start.line) ?? [], range])
+    for (const { range } of edits) {
+      const line = linkEdits.get(range.start.line)
+      if (line) line.push(range)
+      else linkEdits.set(range.start.line, [range])
+    }
     for (const directive of directives(index, source)) {
       if (directive.invalid || !relativePath(directive.path)) continue
       const written = includePath(document.getText(directive.range), directive.path)
