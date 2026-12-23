@@ -314,6 +314,10 @@ const diagnostics = new DiagnosticScheduler({
 // Open is not a burst, and waiting out a window nobody is typing in is pure
 // latency, so it runs straight away.
 documents.onDidOpen((event) => {
+  // The workspace scan or a watcher may have indexed the file under another spelling of its URI.
+  const target = fsPath(event.document.uri)
+  const scanned = target === undefined ? undefined : pathToFileURL(target).href
+  if (scanned !== undefined && scanned !== event.document.uri && !documents.get(scanned)) workspaceIndex.remove(scanned)
   latestAnalysisEdits.delete(event.document.uri)
   workspaceIndex.update(event.document.uri, event.document.getText(), event.document.version)
   invalidateIncludedParse(event.document.uri)
@@ -349,16 +353,21 @@ documents.onDidClose((event) => {
 })
 
 const fileRenames = new FileRenameTracker()
+
+/** The open document at a path, however the client spells its URI. */
+function openDocument(file: string): TextDocument | undefined {
+  return documents.get(pathToFileURL(file).href) ?? documents.all().find((document) => fsPath(document.uri) === file)
+}
+
 connection.workspace.onWillRenameFiles((params) =>
   fileRenameEdits(workspaceIndex, fileRenames.announce(params.files), false, existsSync))
 connection.workspace.onDidRenameFiles((params) => {
   const { renames, unannounced } = fileRenames.confirm(params.files)
   // Clients report only the renamed folder, not the files in it.
-  reindexRenamed(workspaceIndex, renames, (uri, file, oldUri) => {
-    const open = documents.get(uri)
-    if (open) return { source: open.getText(), version: open.version }
-    // The buffer of a document that is still open under its old name can be ahead of the disk.
-    if (documents.get(oldUri)) return undefined
+  reindexRenamed(workspaceIndex, renames, (file) => {
+    const document = openDocument(file)
+    return document && { source: document.getText(), version: document.version }
+  }, (file) => {
     try { return { source: readFileSync(file, 'utf8'), version: `disk:${statSync(file).mtimeMs}` } } catch { return undefined }
   })
   const edit = fileRenameEdits(workspaceIndex, unannounced, true, existsSync)
@@ -368,9 +377,9 @@ connection.workspace.onDidRenameFiles((params) => {
 connection.onDidChangeWatchedFiles((params) => {
   const affected = new Set<string>()
   for (const { type, uri } of params.changes) {
-    const change = { type, uri: canonicalFileUri(uri) }
-    const target = fsPath(change.uri)
+    const target = fsPath(uri)
     if (target === undefined) continue
+    const change = { type, uri: openDocument(target)?.uri ?? canonicalFileUri(uri) }
     mainCaches.sources.invalidate(target)
     mainCaches.parses.invalidate(target)
     analysisRunner.invalidate(target)

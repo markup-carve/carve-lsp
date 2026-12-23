@@ -18,24 +18,35 @@ function filePath(uri: string): string | undefined {
   try { return fileURLToPath(uri) } catch { return undefined }
 }
 
+const ANNOUNCEMENT_MS = 5 * 60_000
+
 /**
  * Pairs the two rename messages. A client may announce several files in one request and confirm them one by one, with
  * the URIs spelled differently, so they pair up by path.
  */
 export class FileRenameTracker {
-  readonly #announced = new Set<string>()
+  readonly #announced = new Map<string, number>()
+
+  constructor(private readonly now: () => number = Date.now) {}
 
   /** The renames of a `willRenameFiles` request, whose edits the client applies itself. */
   announce(files: readonly FileRename[]): FileRename[] {
     const renames = canonicalRenames(files)
-    for (const rename of renames) this.#announced.add(key(rename))
+    this.#expire()
+    for (const rename of renames) this.#announced.set(key(rename), this.now())
     return renames
   }
 
   /** The renames of a `didRenameFiles` notification, and those of them whose links nobody updated yet. */
   confirm(files: readonly FileRename[]): { renames: FileRename[]; unannounced: FileRename[] } {
     const renames = canonicalRenames(files)
+    this.#expire()
     return { renames, unannounced: renames.filter((rename) => !this.#announced.delete(key(rename))) }
+  }
+
+  /** A canceled rename is never confirmed. */
+  #expire(): void {
+    for (const [name, since] of this.#announced) if (this.now() - since > ANNOUNCEMENT_MS) this.#announced.delete(name)
   }
 }
 
@@ -43,26 +54,37 @@ function key(rename: FileRename): string {
   return JSON.stringify([filePath(rename.oldUri) ?? rename.oldUri, filePath(rename.newUri) ?? rename.newUri])
 }
 
-/** Moves the indexed documents to their new URIs. `read` returns the text now at a path, or undefined to keep the indexed one. */
+export interface Snapshot { source: string; version: number | string }
+
+/**
+ * Moves the indexed documents to their new URIs. `open` returns the editor buffer at a path and `disk` the saved text;
+ * without either, the indexed text moves along.
+ */
 export function reindexRenamed(
   index: WorkspaceIndex, renames: readonly FileRename[],
-  read: (uri: string, file: string, oldUri: string) => { source: string; version: number | string } | undefined,
+  open: (file: string) => Snapshot | undefined, disk: (file: string) => Snapshot | undefined,
 ): void {
   const moves = renames.flatMap((rename) => {
     const from = filePath(rename.oldUri)
     const to = filePath(rename.newUri)
     return from && to ? [{ ...rename, from, to }] : []
   }).sort((a, b) => b.from.length - a.from.length)
+  const moveOf = (file: string) => moves.find(({ from }) => file === from || file.startsWith(from + path.sep))
   // Read everything first: two files can swap names.
   const moved = index.sources().flatMap(({ uri, source }) => {
     const file = filePath(uri)
-    const move = file && moves.find(({ from }) => file === from || file.startsWith(from + path.sep))
+    const move = file && moveOf(file)
     if (!file || !move) return []
     const target = move.to + file.slice(move.from.length)
     const newUri = uri === move.oldUri || uri.startsWith(move.oldUri + '/')
       ? move.newUri + uri.slice(move.oldUri.length) : pathToFileURL(target).href
-    return [{ uri, newUri, ...read(newUri, target, uri) ?? { source, version: `renamed:${uri}` } }]
+    // A buffer at a path that is itself renamed away still belongs to the other file.
+    const buffer = moveOf(target) ? undefined : open(target)
+    const kept = { source, version: `renamed:${uri}` }
+    // The old buffer can be ahead of the disk while the client reopens it under the new name.
+    const snapshot = buffer ?? (open(file) ? kept : disk(target) ?? kept)
+    return [{ uri, newUri, indexed: buffer !== undefined || target.endsWith('.crv'), ...snapshot }]
   })
   for (const { uri } of moved) index.remove(uri)
-  for (const { newUri, source, version } of moved) index.update(newUri, source, version)
+  for (const { newUri, source, version, indexed } of moved) if (indexed) index.update(newUri, source, version)
 }
