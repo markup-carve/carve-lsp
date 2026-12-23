@@ -63,6 +63,8 @@ export function fileRenameEdits(
       if (!written || !replacement) continue
       const quoted = `"${replacement.replace(/(["\\])/g, '\\$1')}"`
       const start = document.offsetAt(directive.range.start) + written.start
+      // In a paragraph continuation the same characters can also parse as a link, which has its edit already.
+      if (edits.some((edit) => document.offsetAt(edit.range.start) < start + written.length && document.offsetAt(edit.range.end) > start)) continue
       edits.push({
         range: { start: document.positionAt(start), end: document.positionAt(start + written.length) },
         newText: !written.quoted && /^[^#@}\s"“]+$/.test(replacement) ? replacement : quoted,
@@ -79,9 +81,9 @@ type Moves = readonly { oldPath: string; newPath: string }[]
 function includePath(directive: string, path: string): { start: number, length: number, quoted: boolean } | undefined {
   const start = /^\{\{\s+/.exec(directive)?.[0].length
   if (start === undefined) return undefined
-  if (directive.startsWith(path, start)) return { start, length: path.length, quoted: false }
   const quoted = /^(?:"(?:\\.|[^"\\])*"|“[^”]*”)/.exec(directive.slice(start))?.[0]
-  return quoted ? { start, length: quoted.length, quoted: true } : undefined
+  if (quoted) return { start, length: quoted.length, quoted: true }
+  return directive.startsWith(path, start) ? { start, length: path.length, quoted: false } : undefined
 }
 
 /** A cheap test that skips parsing documents that cannot name a moved path. */
@@ -91,18 +93,24 @@ function mentions(moves: Moves): (source: string) => boolean {
   return (source) => escaped || source.includes('%') || names.some((name) => source.includes(name))
 }
 
-/** Percent-encode what would end or change a link destination; non-ASCII follows the authored spelling. Parentheses must balance across path and suffix. */
+/** Percent-encode what would end or change a link destination; non-ASCII follows the authored spelling. An inline destination needs balanced parentheses. */
 function encodePath(replacement: string, authored: string, suffix: string): string {
   const encoded = /%[89a-f]/i.test(authored)
     ? encodeURI(replacement).replace(/[#?]/g, encodeURIComponent)
     : replacement.replace(/[\u0000-\u0020%#?"<>\\^`{|}[\]]/g, encodeURIComponent)
-  const destination = encoded + suffix
+  // A reference definition may hold unbalanced parentheses, so an unbalanced authored destination stays one.
+  if (balanced(encoded + suffix) || !balanced(authored + suffix)) return encoded + suffix
+  const escape = (value: string): string => value.replace(/\(/g, '%28').replace(/\)/g, '%29')
+  return escape(encoded) + (balanced(suffix) ? suffix : escape(suffix))
+}
+
+function balanced(destination: string): boolean {
   let depth = 0
   for (const char of destination) {
     if (char === '(') depth += 1
-    if (char === ')' && --depth < 0) break
+    if (char === ')' && --depth < 0) return false
   }
-  return depth === 0 ? destination : destination.replace(/\(/g, '%28').replace(/\)/g, '%29')
+  return depth === 0
 }
 
 function unmoved(file: string, moves: Moves): string {

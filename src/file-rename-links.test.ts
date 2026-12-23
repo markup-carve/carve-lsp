@@ -140,3 +140,13 @@ test('parentheses may balance across the path and its fragment', () => {
   assert.equal(updated('[x](old(.crv#section))\n', 'page.crv', 'old(.crv', 'sub/old(.crv'), '[x](sub/old(.crv#section))\n')
   assert.equal(updated('[x](old(.crv#section))\n', 'page.crv', 'old(.crv', 'new.crv'), '[x](new.crv#section%29)\n')
 })
+
+test('a suffix keeps its spelling unless the link would end early', () => {
+  assert.equal(updated('[id]: old.crv?q=a)\n', ...rename), '[id]: new.crv?q=a)\n')
+  assert.equal(updated('[x](old.crv?q=(a))\n', 'page.crv', 'old.crv', 'new(.crv'), '[x](new%28.crv?q=(a))\n')
+})
+
+test('a continuation that parses as a link gets one edit, and a quote can be a file name', () => {
+  assert.equal(updated('text\n{{ old/[file](old/a) }}\n', 'page.crv', 'old', 'new'), 'text\n{{ old/[file](new/a) }}\n')
+  assert.equal(updated('{{ ““” }}\n', 'page.crv', '“', 'new.crv'), '{{ "new.crv" }}\n')
+})
