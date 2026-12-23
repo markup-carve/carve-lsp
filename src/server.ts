@@ -313,13 +313,15 @@ const diagnostics = new DiagnosticScheduler({
 
 // Open is not a burst, and waiting out a window nobody is typing in is pure
 // latency, so it runs straight away.
-const openPaths = new Map<string, string>()
-/** Paths opened since the last announced rename. */
+/** Every open URI of a path, in the order they were opened. */
+const openPaths = new Map<string, Set<string>>()
+/** Paths closed, and of those the ones opened again, since the last rename: a client does that to rename a buffer. */
+const closed = new Set<string>()
 const reopened = new Set<string>()
 
 /** The open document at a path, however the client spells its URI. */
 function openDocument(file: string): TextDocument | undefined {
-  const uri = openPaths.get(file)
+  const uri = [...openPaths.get(file) ?? []].at(-1)
   return uri === undefined ? undefined : documents.get(uri)
 }
 
@@ -327,8 +329,8 @@ documents.onDidOpen((event) => {
   // The workspace scan or a watcher may have indexed the file under another spelling of its URI.
   const target = fsPath(event.document.uri)
   if (target !== undefined) {
-    openPaths.set(target, event.document.uri)
-    reopened.add(target)
+    openPaths.set(target, (openPaths.get(target) ?? new Set()).add(event.document.uri))
+    if (closed.has(target)) reopened.add(target)
   }
   const scanned = target === undefined ? undefined : pathToFileURL(target).href
   if (scanned !== undefined && scanned !== event.document.uri && !documents.get(scanned)) workspaceIndex.remove(scanned)
@@ -352,10 +354,10 @@ documents.onDidClose((event) => {
   // Closing an editor buffer must not make an on-disk workspace document
   // disappear from cross-file navigation.
   const target = fsPath(event.document.uri)
-  if (target !== undefined && openPaths.get(target) === event.document.uri) {
-    const other = documents.all().find((document) => fsPath(document.uri) === target)
-    if (other) openPaths.set(target, other.uri)
-    else openPaths.delete(target)
+  if (target !== undefined) {
+    closed.add(target)
+    const uris = openPaths.get(target)
+    if (uris?.delete(event.document.uri) && !uris.size) openPaths.delete(target)
   }
   try {
     if (!target) throw new Error('not a file URI')
@@ -375,6 +377,7 @@ documents.onDidClose((event) => {
 const fileRenames = new FileRenameTracker()
 
 connection.workspace.onWillRenameFiles((params) => {
+  closed.clear()
   reopened.clear()
   return fileRenameEdits(workspaceIndex, fileRenames.announce(params.files), false, existsSync)
 })
@@ -384,11 +387,13 @@ connection.workspace.onDidRenameFiles((params) => {
   reindexRenamed(workspaceIndex, renames, (file) => {
     const document = openDocument(file)
     return document && {
-      uri: document.uri, source: document.getText(), version: document.version, reopened: !unannounced.length && reopened.has(file),
+      uri: document.uri, source: document.getText(), version: document.version, reopened: reopened.has(file),
     }
   }, (file) => {
     try { return { source: readFileSync(file, 'utf8'), version: `disk:${statSync(file).mtimeMs}` } } catch { return undefined }
   })
+  closed.clear()
+  reopened.clear()
   const edit = fileRenameEdits(workspaceIndex, unannounced, true, existsSync)
   if (edit) void connection.workspace.applyEdit({ label: 'Update Carve paths after rename', edit })
 })

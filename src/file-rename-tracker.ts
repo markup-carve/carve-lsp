@@ -56,7 +56,7 @@ function key(rename: FileRename): string {
 
 export interface Snapshot { source: string; version: number | string }
 
-/** An editor buffer. `reopened`: opened since the last `willRenameFiles`, so already under its new name. */
+/** An editor buffer. `reopened`: closed and opened again around the rename, so already under its new name. */
 export interface Buffer extends Snapshot { uri: string; reopened: boolean }
 
 /**

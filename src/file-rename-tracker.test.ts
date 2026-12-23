@@ -95,7 +95,7 @@ test('a watched file has one entry whichever way the client spells its URI', asy
 })
 
 test('open documents that swap names keep their own text, reopened or not', async (context) => {
-  for (const [announce, reopen] of [[true, false], [true, true], [false, false]]) {
+  for (const [announce, reopen] of [[true, false], [true, true], [false, false], [false, true]]) {
     const { client, uri, open, renameEdits } = await server(context)
     open(uri('a.crv'), 'a.crv', '[c](c.crv)\n')
     open(uri('b.crv'), 'b.crv', 'plain\n')
