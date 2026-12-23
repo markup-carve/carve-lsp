@@ -94,11 +94,30 @@ test('a watched file has one entry whichever way the client spells its URI', asy
   assert.deepEqual(await renameEdits('c.crv', 'd.crv'), [short])
 })
 
-test('open documents that swap names keep their own text', async (context) => {
+test('open documents that swap names keep their own text, reopened or not', async (context) => {
+  for (const reopen of [false, true]) {
+    const { client, uri, open, renameEdits } = await server(context)
+    open(uri('a.crv'), 'a.crv', '[c](c.crv)\n')
+    open(uri('b.crv'), 'b.crv', 'plain\n')
+    const files = [{ oldUri: uri('a.crv'), newUri: uri('b.crv') }, { oldUri: uri('b.crv'), newUri: uri('a.crv') }]
+    await client.request('workspace/willRenameFiles', { files })
+    if (reopen) {
+      for (const name of ['a.crv', 'b.crv']) client.notify('textDocument/didClose', { textDocument: { uri: uri(name) } })
+      open(uri('a.crv'), 'a.crv', 'plain\n')
+      open(uri('b.crv'), 'b.crv', '[c](c.crv)\n')
+    }
+    client.notify('workspace/didRenameFiles', { files })
+    assert.deepEqual(await renameEdits('c.crv', 'd.crv'), [uri('b.crv')])
+  }
+})
+
+test('a document reopened under a short URI before the confirmation keeps one entry', async (context) => {
   const { client, uri, open, renameEdits } = await server(context)
   open(uri('a.crv'), 'a.crv', '[c](c.crv)\n')
-  open(uri('b.crv'), 'b.crv', 'plain\n')
-  const files = [{ oldUri: uri('a.crv'), newUri: uri('b.crv') }, { oldUri: uri('b.crv'), newUri: uri('a.crv') }]
+  const files = [{ oldUri: uri('a.crv'), newUri: uri('b.crv') }]
+  await client.request('workspace/willRenameFiles', { files })
+  const short = uri('b.crv').replace('file:///', 'file:/')
+  open(short, 'b.crv', '[c](c.crv)\n')
   client.notify('workspace/didRenameFiles', { files })
-  assert.deepEqual(await renameEdits('c.crv', 'd.crv'), [uri('b.crv')])
+  assert.deepEqual(await renameEdits('c.crv', 'd.crv'), [short])
 })

@@ -56,13 +56,16 @@ function key(rename: FileRename): string {
 
 export interface Snapshot { source: string; version: number | string }
 
+/** An editor buffer. `reopened`: opened since the last `willRenameFiles`, so already under its new name. */
+export interface Buffer extends Snapshot { uri: string; reopened: boolean }
+
 /**
  * Moves the indexed documents to their new URIs. `open` returns the editor buffer at a path and `disk` the saved text;
  * without either, the indexed text moves along.
  */
 export function reindexRenamed(
   index: WorkspaceIndex, renames: readonly FileRename[],
-  open: (file: string) => Snapshot | undefined, disk: (file: string) => Snapshot | undefined,
+  open: (file: string) => Buffer | undefined, disk: (file: string) => Snapshot | undefined,
 ): void {
   const moves = renames.flatMap((rename) => {
     const from = filePath(rename.oldUri)
@@ -71,20 +74,21 @@ export function reindexRenamed(
   }).sort((a, b) => b.from.length - a.from.length)
   const moveOf = (file: string) => moves.find(({ from }) => file === from || file.startsWith(from + path.sep))
   // Read everything first: two files can swap names.
-  const moved = index.sources().flatMap(({ uri, source }) => {
+  const moved = index.sources().flatMap(({ uri, source }): { from: string; to?: Snapshot & { uri: string } }[] => {
     const file = filePath(uri)
     const move = file && moveOf(file)
     if (!file || !move) return []
     const target = move.to + file.slice(move.from.length)
+    const buffer = open(target)
+    // When files swap names, a buffer the client has not reopened yet still belongs to the other file.
+    if (buffer && (buffer.reopened || !moveOf(target))) return [{ from: uri, to: buffer }]
+    if (!target.endsWith('.crv')) return [{ from: uri }]
     const newUri = uri === move.oldUri || uri.startsWith(move.oldUri + '/')
       ? move.newUri + uri.slice(move.oldUri.length) : pathToFileURL(target).href
-    // A buffer at a path that is itself renamed away still belongs to the other file.
-    const buffer = moveOf(target) ? undefined : open(target)
-    const kept = { source, version: `renamed:${uri}` }
     // The old buffer can be ahead of the disk while the client reopens it under the new name.
-    const snapshot = buffer ?? (open(file) ? kept : disk(target) ?? kept)
-    return [{ uri, newUri, indexed: buffer !== undefined || target.endsWith('.crv'), ...snapshot }]
+    const snapshot = (open(file) ? undefined : disk(target)) ?? { source, version: `renamed:${uri}` }
+    return [{ from: uri, to: { ...snapshot, uri: newUri } }]
   })
-  for (const { uri } of moved) index.remove(uri)
-  for (const { newUri, source, version, indexed } of moved) if (indexed) index.update(newUri, source, version)
+  for (const { from } of moved) index.remove(from)
+  for (const { to } of moved) if (to) index.update(to.uri, to.source, to.version)
 }

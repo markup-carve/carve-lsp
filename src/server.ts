@@ -313,9 +313,23 @@ const diagnostics = new DiagnosticScheduler({
 
 // Open is not a burst, and waiting out a window nobody is typing in is pure
 // latency, so it runs straight away.
+const openPaths = new Map<string, string>()
+/** Paths opened since the last announced rename. */
+const reopened = new Set<string>()
+
+/** The open document at a path, however the client spells its URI. */
+function openDocument(file: string): TextDocument | undefined {
+  const uri = openPaths.get(file)
+  return uri === undefined ? undefined : documents.get(uri)
+}
+
 documents.onDidOpen((event) => {
   // The workspace scan or a watcher may have indexed the file under another spelling of its URI.
   const target = fsPath(event.document.uri)
+  if (target !== undefined) {
+    openPaths.set(target, event.document.uri)
+    reopened.add(target)
+  }
   const scanned = target === undefined ? undefined : pathToFileURL(target).href
   if (scanned !== undefined && scanned !== event.document.uri && !documents.get(scanned)) workspaceIndex.remove(scanned)
   latestAnalysisEdits.delete(event.document.uri)
@@ -338,6 +352,7 @@ documents.onDidClose((event) => {
   // Closing an editor buffer must not make an on-disk workspace document
   // disappear from cross-file navigation.
   const target = fsPath(event.document.uri)
+  if (target !== undefined && openPaths.get(target) === event.document.uri) openPaths.delete(target)
   try {
     if (!target) throw new Error('not a file URI')
     workspaceIndex.update(event.document.uri, readFileSync(target, 'utf8'), `disk:${statSync(target).mtimeMs}`)
@@ -354,19 +369,18 @@ documents.onDidClose((event) => {
 
 const fileRenames = new FileRenameTracker()
 
-/** The open document at a path, however the client spells its URI. */
-function openDocument(file: string): TextDocument | undefined {
-  return documents.get(pathToFileURL(file).href) ?? documents.all().find((document) => fsPath(document.uri) === file)
-}
-
-connection.workspace.onWillRenameFiles((params) =>
-  fileRenameEdits(workspaceIndex, fileRenames.announce(params.files), false, existsSync))
+connection.workspace.onWillRenameFiles((params) => {
+  reopened.clear()
+  return fileRenameEdits(workspaceIndex, fileRenames.announce(params.files), false, existsSync)
+})
 connection.workspace.onDidRenameFiles((params) => {
   const { renames, unannounced } = fileRenames.confirm(params.files)
   // Clients report only the renamed folder, not the files in it.
   reindexRenamed(workspaceIndex, renames, (file) => {
     const document = openDocument(file)
-    return document && { source: document.getText(), version: document.version }
+    return document && {
+      uri: document.uri, source: document.getText(), version: document.version, reopened: reopened.has(file),
+    }
   }, (file) => {
     try { return { source: readFileSync(file, 'utf8'), version: `disk:${statSync(file).mtimeMs}` } } catch { return undefined }
   })
