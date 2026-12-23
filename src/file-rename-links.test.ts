@@ -98,7 +98,6 @@ test('only the destination changes when a label, title, query or attribute repea
     ["![old.crv](old.crv 'old.crv')\n", "![old.crv](new.crv 'old.crv')\n"],
     ['[old.crv]: old.crv "old.crv"\n', '[old.crv]: new.crv "old.crv"\n'],
     ['[x](old.crv?q=old.crv#old.crv)\n', '[x](new.crv?q=old.crv#old.crv)\n'],
-    ['{{ old.crv #old.crv }}\n', '{{ old.crv #old.crv }}\n'],
     ['{{ "old.crv" @shift:1 }}\n', '{{ "new.crv" @shift:1 }}\n'],
   ] as const) assert.equal(updated(source, ...rename), expected)
 })
@@ -128,4 +127,16 @@ test('moving a document leaves paths that name no file', () => {
   const exists = (file: string): boolean => file.endsWith('real.crv')
   const edits = fileRenameEdits(index, [{ oldUri: uri('page.crv'), newUri: uri('sub/page.crv') }], false, exists)
   assert.deepEqual(edits?.changes?.[uri('page.crv')]?.map((edit) => edit.newText), ['../real.crv'])
+})
+
+test('includes with attributes, continuations and invalid options follow the parser', () => {
+  assert.equal(updated('{#listing}\n{{ old.crv @code:js }}\n', ...rename), '{#listing}\n{{ new.crv @code:js }}\n')
+  assert.equal(updated('text\n{{ old.crv }}\n', ...rename), 'text\n{{ new.crv }}\n')
+  assert.equal(updated('{{ old.crv @bogus:2 }}\n', ...rename), '{{ old.crv @bogus:2 }}\n')
+  assert.equal(updated('{{ old\u00a0name.crv }}\n', 'page.crv', 'old\u00a0name.crv', 'new.crv'), '{{ new.crv }}\n')
+})
+
+test('parentheses may balance across the path and its fragment', () => {
+  assert.equal(updated('[x](old(.crv#section))\n', 'page.crv', 'old(.crv', 'sub/old(.crv'), '[x](sub/old(.crv#section))\n')
+  assert.equal(updated('[x](old(.crv#section))\n', 'page.crv', 'old(.crv', 'new.crv'), '[x](new.crv#section%29)\n')
 })

@@ -2,10 +2,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { WorkspaceEdit, TextEdit, Range } from 'vscode-languageserver-types'
 import { TextDocument } from 'vscode-languageserver-textdocument'
-import { walkNodes } from './ast-walk.js'
 import { documentLinks } from './document-links.js'
-import { astOffsetToIndex } from './position.js'
-import { referenceModel } from './reference-sites.js'
+import { directives } from './incoming-files.js'
 import type { WorkspaceIndex } from './workspace-index.js'
 
 export interface FileRename { oldUri: string; newUri: string }
@@ -55,21 +53,19 @@ export function fileRenameEdits(
       let decoded: string
       try { decoded = decodeURIComponent(pathname) } catch { continue }
       const replacement = rebased(decoded)
-      if (replacement !== undefined) edits.push({ range: link.range, newText: encodePath(replacement, pathname) + suffix })
+      if (replacement !== undefined) edits.push({ range: link.range, newText: encodePath(replacement, pathname, suffix) })
     }
 
-    const model = referenceModel(source)
-    if (model.doc) {
-      walkNodes(model.doc, (node) => {
-        if (node.type !== 'include' || node.pos?.startOffset === undefined || typeof node.path !== 'string' || !relativePath(node.path)) return
-        const start = astOffsetToIndex(model.text, node.pos.startOffset)
-        const token = /^\{\{\s+(?:"((?:\\.|[^"\\])*)"|“([^”]*)”|([^#@}\s"“]+))/.exec(model.text.slice(start))
-        const replacement = token && rebased(node.path)
-        if (!token || replacement === undefined || replacement === null) return
-        const quoted = `"${replacement.replace(/(["\\])/g, '\\$1')}"`
-        const written = token[3] !== undefined && /^[^#@}\s"“]+$/.test(replacement) ? replacement : quoted
-        const opener = /^\{\{\s+/.exec(token[0])![0].length
-        edits.push({ range: { start: model.positionAt(start + opener), end: model.positionAt(start + token[0].length) }, newText: written })
+    for (const directive of directives(index, source)) {
+      if (directive.invalid || !relativePath(directive.path)) continue
+      const written = includePath(document.getText(directive.range), directive.path)
+      const replacement = written && rebased(directive.path)
+      if (!written || !replacement) continue
+      const quoted = `"${replacement.replace(/(["\\])/g, '\\$1')}"`
+      const start = document.offsetAt(directive.range.start) + written.start
+      edits.push({
+        range: { start: document.positionAt(start), end: document.positionAt(start + written.length) },
+        newText: !written.quoted && /^[^#@}\s"“]+$/.test(replacement) ? replacement : quoted,
       })
     }
     if (edits.length) changes[uri] = edits.sort((a, b) => document.offsetAt(b.range.start) - document.offsetAt(a.range.start))
@@ -79,6 +75,15 @@ export function fileRenameEdits(
 
 type Moves = readonly { oldPath: string; newPath: string }[]
 
+/** Where a directive spells `path`, quotes included; undefined when the spelling is not recognized. */
+function includePath(directive: string, path: string): { start: number, length: number, quoted: boolean } | undefined {
+  const start = /^\{\{\s+/.exec(directive)?.[0].length
+  if (start === undefined) return undefined
+  if (directive.startsWith(path, start)) return { start, length: path.length, quoted: false }
+  const quoted = /^(?:"(?:\\.|[^"\\])*"|“[^”]*”)/.exec(directive.slice(start))?.[0]
+  return quoted ? { start, length: quoted.length, quoted: true } : undefined
+}
+
 /** A cheap test that skips parsing documents that cannot name a moved path. */
 function mentions(moves: Moves): (source: string) => boolean {
   const names = moves.map((move) => path.basename(move.oldPath))
@@ -86,17 +91,18 @@ function mentions(moves: Moves): (source: string) => boolean {
   return (source) => escaped || source.includes('%') || names.some((name) => source.includes(name))
 }
 
-/** Percent-encode what would end or change a link destination; non-ASCII follows the authored spelling. */
-function encodePath(replacement: string, authored: string): string {
+/** Percent-encode what would end or change a link destination; non-ASCII follows the authored spelling. Parentheses must balance across path and suffix. */
+function encodePath(replacement: string, authored: string, suffix: string): string {
   const encoded = /%[89a-f]/i.test(authored)
     ? encodeURI(replacement).replace(/[#?]/g, encodeURIComponent)
     : replacement.replace(/[\u0000-\u0020%#?"<>\\^`{|}[\]]/g, encodeURIComponent)
+  const destination = encoded + suffix
   let depth = 0
-  for (const char of encoded) {
+  for (const char of destination) {
     if (char === '(') depth += 1
     if (char === ')' && --depth < 0) break
   }
-  return depth === 0 ? encoded : encoded.replace(/\(/g, '%28').replace(/\)/g, '%29')
+  return depth === 0 ? destination : destination.replace(/\(/g, '%28').replace(/\)/g, '%29')
 }
 
 function unmoved(file: string, moves: Moves): string {
