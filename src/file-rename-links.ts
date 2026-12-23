@@ -22,7 +22,9 @@ export function fileRenameEdits(
   if (!moves.length) return null
   const mentionsMove = mentions(moves)
   const changes: Record<string, TextEdit[]> = {}
-  for (const { uri, source } of index.sources()) {
+  for (const { uri, source: indexed, disk } of index.sources()) {
+    // Editors drop the byte order mark of a file they open, so edits to a saved file must not count it.
+    const source = disk ? indexed.replace(/^\uFEFF/, '') : indexed
     let sourcePath: string
     try { sourcePath = fileURLToPath(uri) } catch { continue }
     const oldSource = afterRename ? unmoved(sourcePath, moves) : sourcePath
@@ -63,7 +65,7 @@ export function fileRenameEdits(
       else linkEdits.set(range.start.line, [range])
     }
     for (const directive of directives(index, source)) {
-      if (directive.invalid || !relativePath(directive.path)) continue
+      if (directive.invalid || !relativeInclude(directive.path)) continue
       const written = includePath(document.getText(directive.range), directive.path)
       const replacement = written && rebased(directive.path)
       if (!written || !replacement) continue
@@ -74,7 +76,7 @@ export function fileRenameEdits(
         document.offsetAt(range.start) < start + written.length && document.offsetAt(range.end) > start)) continue
       edits.push({
         range: { start: document.positionAt(start), end: document.positionAt(start + written.length) },
-        newText: !written.quoted && /^[^#@}\s"“]+$/.test(replacement) ? replacement : quoted,
+        newText: !written.quoted && /^[^$#@}\s"“][^#@}\s"“]*$/.test(replacement) ? replacement : quoted,
       })
     }
     if (edits.length) changes[uri] = edits.sort((a, b) => document.offsetAt(b.range.start) - document.offsetAt(a.range.start))
@@ -97,7 +99,7 @@ function includePath(directive: string, path: string): { start: number, length: 
 function mentions(moves: Moves): (source: string) => boolean {
   const names = moves.map((move) => path.basename(move.oldPath))
   const escaped = names.some((name) => /["\\]/.test(name))
-  return (source) => escaped || source.includes('%') || names.some((name) => source.includes(name))
+  return (source) => escaped || source.includes('%') || (source.includes('{{') && source.includes('\\')) || names.some((name) => source.includes(name))
 }
 
 /** Percent-encode what would end or change a link destination; non-ASCII follows the authored spelling. An inline destination needs balanced parentheses. */
@@ -139,6 +141,11 @@ function moved(file: string, moves: Moves): string {
 function relativePath(value: string): boolean {
   return value !== '' && !value.startsWith('/') && !value.startsWith('#') && !value.startsWith('//')
     && !/^[a-z][a-z\d+.-]*:/i.test(value) && !value.includes('\\')
+}
+
+/** An include names a file, so a leading `#` is part of the name. */
+function relativeInclude(value: string): boolean {
+  return relativePath(value.replace(/^#+/, '')) || /^#+$/.test(value)
 }
 
 function splitSuffix(value: string): [string, string] {
