@@ -392,7 +392,7 @@ function nestedEdge(tree: CrossrefModel, node: AstNode, merged: MergedAnchors, d
     return fileEdge(site.uri, node.type === 'image' ? 'asset' : 'document-link', { path: target, range }, base)
   }
   const file = tree.fileOf(node.pos as SourcePosition)
-  if (!file || typeof node.path !== 'string' || invalidInclude(node)) return
+  if (!file || typeof node.path !== 'string' || node.path.startsWith('//') || invalidInclude(node)) return
   const range = merged.indexedRange(site.uri, nestedDirectiveRange(file.lines, site.range), stale)
   if (!range) return
   const to = typeof node.file === 'string' ? tree.includedUri(node.file) ?? null : null

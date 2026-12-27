@@ -94,6 +94,6 @@ test('an included reference takes its destination from the file that defines it'
 
 test('a network path is no file of the workspace', () => {
   const index = new WorkspaceIndex()
-  index.update('file:///ws/a.crv', '![plot][cdn] [x](//example.org/a.crv)\n\n[cdn]: //cdn.example.org/plot.svg\n', 1)
+  index.update('file:///ws/a.crv', '{{ //example.org/a.crv }}\n\n![plot][cdn] [x](//example.org/a.crv)\n\n[cdn]: //cdn.example.org/plot.svg\n', 1)
   assert.deepEqual(workspaceGraph(index).edges.filter(({ kind }) => kind !== 'reference'), [])
 })

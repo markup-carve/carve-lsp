@@ -211,7 +211,7 @@ export function fileTarget(node: AstNode): string | undefined {
 
 export function fileEdge(uri: string, kind: WorkspaceEdgeKind, { path: target, range }: Dependency,
   base: string): WorkspaceGraphEdge | undefined {
-  if (/^[a-z][a-z\d+.-]*:/i.test(target) || kind !== 'include' && target.startsWith('//')) return
+  if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(target)) return
   const clean = kind === 'include' ? target : decodedPath(target)
   if (!clean) return
   const to = pathToFileURL(path.resolve(base, clean)).toString()
