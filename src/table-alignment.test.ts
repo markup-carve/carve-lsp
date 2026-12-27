@@ -134,6 +134,7 @@ test('keeps attribute values and row comments while it pads', () => {
     ['|a|x|\n  |long|b|\n', '| a    | x |\n| long | b |\n'],
     ['|a|x|{title="a %% b"}\n|long|b|\n', '| a    | x |{title="a %% b"}\n| long | b |\n'],
     ['|a|x|{title="a|b"} %% note\n|long|b|\n', '| a    | x |{title="a|b"} %% note\n| long | b |\n'],
+    ['|a|x|{only="a|b"} %% note\n|long|b|{only="long|c"}\n', '| a    | x |{only="a|b"} %% note\n| long | b |{only="long|c"}\n'],
     ['|a|x|{.k} %% note\n|long|b|\n', '| a    | x |{.k} %% note\n| long | b |\n'],
     ['|a|x| %% note\n|long|b|\n', '| a    | x | %% note\n| long | b |\n'],
   ] as const) {
