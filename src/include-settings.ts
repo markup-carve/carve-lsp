@@ -30,10 +30,10 @@ export interface IncludeSettings {
    */
   includeRoot?: string
   /**
-   * A relative `includeRoot`, for each workspace folder where it named a usable
-   * directory when the settings arrived. See {@link usableIncludeRoot}.
+   * A relative `includeRoot` and the directory it named when the settings
+   * arrived, for each workspace folder where it is usable. See {@link usableIncludeRoot}.
    */
-  folderRoots?: Map<string, string>
+  folderRoots?: Map<string, { value: string; root: string }>
   /** Allow absolute include paths, still subject to root containment. */
   allowAbsolute?: boolean
   /** Hosts a remote include may name. Empty means none; this server never fetches. */
@@ -64,7 +64,7 @@ export function readIncludeSettings(raw: unknown, log?: (message: string) => voi
     for (const folder of workspaceRoots.length > 0 ? new Set(workspaceRoots) : [undefined]) {
       const { root, ignored } = usableIncludeRoot(configuredRoot, folder)
       if (root === configuredRoot) settings.includeRoot = root
-      else if (root !== undefined && folder !== undefined) (settings.folderRoots ??= new Map()).set(folder, configuredRoot)
+      else if (root !== undefined && folder !== undefined) (settings.folderRoots ??= new Map()).set(folder, { value: configuredRoot, root })
       if (ignored) log?.(ignoredIncludeRootMessage(configuredRoot, ignored, folder))
       if (ignored === 'blank') break
     }
@@ -199,11 +199,10 @@ export function includeOptionsFor(input: IncludeGateInput): IncludeOptions | und
 
   const folder = workspaceRootFor(documentPath, input.workspaceRoots)
   const relative = folder === undefined ? undefined : input.settings.folderRoots?.get(folder)
-  const relativeRoot = relative === undefined ? undefined : usableIncludeRoot(relative, folder).root
-  // It was usable when the settings arrived: off, not the wider workspace.
-  if (relative !== undefined && relativeRoot === undefined) return undefined
+  // Gone or leading elsewhere since the settings arrived: off, not a wider root.
+  if (relative && usableIncludeRoot(relative.value, folder).root !== relative.root) return undefined
   // An unusable root counts as absent, so it takes the fallback of an omitted key.
-  const declared = usableIncludeRoot(input.settings.includeRoot ?? '').root ?? relativeRoot ?? folder
+  const declared = usableIncludeRoot(input.settings.includeRoot ?? '').root ?? relative?.root ?? folder
   const configured = declared ?? dirname(documentPath)
 
   // Canonicalize the root here as well as inside the resolver, so that the

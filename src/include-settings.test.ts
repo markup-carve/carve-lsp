@@ -369,6 +369,9 @@ test('a relative includeRoot resolves against the workspace folder of the docume
   assert.equal(includeOptionsFor(chapters), undefined)
   assert.equal(previewIncludeOptionsFor(chapters), undefined)
   rmSync(path.join(dir, 'chapters'))
+  symlinkSync(dir, path.join(dir, 'chapters'))
+  assert.equal(includeOptionsFor(chapters), undefined)
+  rmSync(path.join(dir, 'chapters'))
   writeFileSync(path.join(dir, 'chapters'), 'A file.\n')
   assert.equal(includeOptionsFor(chapters), undefined)
   // The value may name a link inside the folder, which counts as long as it exists.
