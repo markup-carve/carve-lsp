@@ -14,6 +14,8 @@ export function lintCodeActions(uri: string, source: string, diagnostics: Diagno
   const original = () => (rendered ??= render(lines.join('\n')))
   let keys: Map<string, string> | undefined
   const unresolved = (diagnostic: Diagnostic, what: 'link' | 'footnote') => (keys ??= referenceKeys(source)).get(siteKey(what, diagnostic.range.start))
+  let end: ReturnType<typeof sourceEnd> | undefined
+  const append = (block: string): TextEdit => ({ range: (end ??= sourceEnd(source)).range, newText: end.breaks + block })
   const nearMissBudget = { lints: MAX_NEAR_MISS_LINTS }
   for (const diagnostic of diagnostics) {
     const code = String(diagnostic.code ?? '')
@@ -48,13 +50,15 @@ export function lintCodeActions(uri: string, source: string, diagnostics: Diagno
     } else if (code === 'unresolved-footnote') {
       const key = unresolved(diagnostic, 'footnote')
       if (key && defines(`[^${key}]: x`, 'footnote', key)) {
-        edit = appendBlock(source, `[^${key}]: `)
+        edit = append(`[^${key}]: `)
         title = `Create footnote definition “${key}”`
       }
     } else if (code === 'unresolved-reference-link') {
       const key = unresolved(diagnostic, 'link')
-      if (key && defines(`[${key}]: x`, 'link_reference_definition', key)) {
-        edit = appendBlock(source, `[${key}]: `)
+      // A label that opens with `^` needs a space, or it names a footnote.
+      const label = key?.startsWith('^') ? ` ${key}` : key
+      if (key && defines(`[${label}]: x`, 'link_reference_definition', key)) {
+        edit = append(`[${label}]: `)
         title = `Create link definition “${key}”`
       }
     } else if (code === 'colon-fence-length-mismatch') {
@@ -222,13 +226,15 @@ function nearMissCandidates(lines: string[], diagnostic: Diagnostic, wrong: stri
   return hits
 }
 
-/** Appends a block at the end, after a blank line so it cannot join a trailing paragraph. */
-function appendBlock(source: string, block: string): TextEdit {
+/** Where a block appended to the source goes, and the breaks before it, so it cannot join a trailing paragraph. */
+function sourceEnd(source: string): { range: TextEdit['range']; breaks: string } {
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
-  const line = Math.max(0, lines.length - 1)
-  const eol = source.includes('\r\n') ? '\r\n' : '\n'
-  const blanks = lines.length > 1 && (lines.at(-1) ?? '') === '' ? (lines.length > 2 && lines.at(-2)!.trim() === '' ? 0 : 1) : 2
-  return { range: point(line, lines[line]?.length ?? 0), newText: eol.repeat(source === '' ? 0 : blanks) + block }
+  const line = lines.length - 1
+  // The last break's spelling: a line feed after a lone carriage return would only complete it.
+  const at = Math.max(source.lastIndexOf('\n'), source.lastIndexOf('\r'))
+  const eol = at < 0 ? '\n' : source[at] === '\n' && source[at - 1] === '\r' ? '\r\n' : source[at]!
+  const blanks = lines.length > 1 && lines.at(-1) === '' ? (lines.length > 2 && lines.at(-2)!.trim() === '' ? 0 : 1) : 2
+  return { range: point(line, lines[line]!.length), breaks: eol.repeat(source === '' ? 0 : blanks) }
 }
 
 /**

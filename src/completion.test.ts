@@ -49,6 +49,10 @@ test('offers a heading only when its collapsed reference reaches it', () => {
   assert.deepEqual(labels('# Done :a: now\n\n[Do', 2, 3), ['Done now'])
   assert.deepEqual(labels('# Done @bob #tag\n\n[Do', 2, 3), ['Done @bob #tag'])
   assert.deepEqual(labels('# :tada:\n\n[t', 2, 2), [])
+  assert.deepEqual(labels('# Hello\\ world\n\n[He', 2, 3), [])
+  assert.deepEqual(labels('{$s}: v\n\n# Uses {{ $s }} here\n\n[Us', 4, 3), [])
+  assert.deepEqual(labels('# A ![It\'s](x)\n\n[A ', 2, 3), [])
+  assert.deepEqual(labels('- # In *list*\n\n[In', 2, 3), ['In list'])
 })
 
 test('does not offer footnote definitions as link references', () => {

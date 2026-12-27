@@ -7,7 +7,7 @@ import {
 } from 'vscode-languageserver-types'
 import { parse, type Document } from './engine.js'
 import { normalizeLabel } from './reference-sites.js'
-import { sourceLines } from './position.js'
+import { astOffsetToIndex } from './position.js'
 import { captionTargets, type CaptionTarget } from './captions.js'
 import { walkNodes } from './ast-walk.js'
 import { anchorHeadingId, crossrefScopeNodes } from './crossref-scope.js'
@@ -232,7 +232,7 @@ function insideCodeBlock(source: string, line: number): boolean {
 /** Nodes the engine leaves out of the text a heading is referenced by. */
 const SILENT_NODES = new Set(['comment', 'symbol', 'footnote_ref', 'inline_footnote', 'xref', 'raw_inline'])
 
-/** The text as the source spells it; an unknown node without text leaves a newline no title can hold. */
+/** The text as the source spells it; a node of unknown text leaves a line feed, which no title holds. */
 function plainText(nodes: unknown): string {
   return Array.isArray(nodes)
     ? nodes.map((node: { value?: unknown; source?: unknown; children?: unknown; type?: string; alt?: unknown; href?: unknown; text?: unknown; name?: unknown; target?: unknown; kind?: unknown }) => {
@@ -246,27 +246,28 @@ function plainText(nodes: unknown): string {
     : ''
 }
 
-/** Whether `[title][]` reads back as the title: its label is inline content (C2-I-084), so a literal `*` could be markup. */
-function spellsTitle(title: string, line: string): boolean {
+/** Whether `[title][]` below the heading is a link to it: its label is inline content (C2-I-084), so a literal `*` could be markup. */
+function reaches(heading: string, title: string): boolean {
   // A heading written exactly as its text holds no markup and no escape.
-  if (!/[[\]]/.test(title) && line.replace(/^#+[ \t]+/, '').trim() === title) return true
-  const [paragraph] = parse(`[${title}][]`).children as Array<{ children?: Array<{ type?: string; children?: unknown }> }>
-  const [link, ...rest] = paragraph?.children ?? []
-  return link?.type === 'link' && rest.length === 0 && normalizeLabel(plainText(link.children)) === title
+  if (!/[[\]]/.test(title) && heading.replace(/^#+[ \t]+/, '').trim() === title) return true
+  const last = parse(`${heading}\n\n[${title}][]`).children.at(-1) as { children?: Array<{ type?: string; href?: string }> } | undefined
+  const [link, ...rest] = last?.children ?? []
+  return link?.type === 'link' && link.href !== undefined && rest.length === 0
 }
 
 /** Heading texts that a collapsed reference `[Text][]` can spell. */
 function headingTitles(source: string): string[] {
   const titles: string[] = []
-  const lines = sourceLines(source)
   try {
     // The implicit `[Heading][]` index declines headings under a block quote (PART 9R R1).
     walkNodes(resolvedDocument(source), (node) => {
       if (node.type === 'block_quote') return false
       if (node.type !== 'heading') return
-      const title = normalizeLabel(plainText(node.children))
-      const line = (node.pos as { startLine?: number } | undefined)?.startLine
-      if (title && spellsTitle(title, lines[(line ?? 0) - 1] ?? '')) titles.push(title)
+      const text = plainText(node.children)
+      if (text.includes('\n')) return
+      const title = normalizeLabel(text)
+      const pos = node.pos as { startOffset: number; endOffset: number } | undefined
+      if (title && pos && reaches(source.slice(astOffsetToIndex(source, pos.startOffset), astOffsetToIndex(source, pos.endOffset)), title)) titles.push(title)
     })
   } catch {
     return []

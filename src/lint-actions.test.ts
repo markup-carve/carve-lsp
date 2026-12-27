@@ -63,6 +63,8 @@ test('a created definition is separated from a trailing paragraph', () => {
   assert.equal(newText('Some text[^x]\n\n', 'unresolved-footnote'), '[^x]: ')
   assert.equal(newText('See [x][r]', 'unresolved-reference-link'), '\n\n[r]: ')
   assert.equal(newText('Some text[^x]\r\n', 'unresolved-footnote'), '\r\n[^x]: ')
+  assert.equal(newText('one\rSee [x][abc].\r', 'unresolved-reference-link'), '\r[abc]: ')
+  assert.equal(newText('See [x][ ^fn].\n', 'unresolved-reference-link'), '\n[ ^fn]: ')
 })
 
 // C2-W-156: the `deprecated-*` migration rules fire only in lint upgrade mode.
