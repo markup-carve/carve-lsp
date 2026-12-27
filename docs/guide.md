@@ -145,7 +145,7 @@ it only with `editor.formatOnType` on.
 | `: ` (marker only, in a description list) | the marker is removed and the list ends |
 | `> quote`, `\| cell` | the matching prefix |
 | `> ` (quote prefix only) | one quote level is dropped: `> ` becomes an empty line, `> > ` becomes `>` with `> ` on the next line |
-| `::: note`, ```` ```js ````, `~~~` | the matching closer below the cursor, unless the block is already closed |
+| `::: note`, ```` ```js ```` | the matching closer below the cursor, unless the block is already closed |
 
 The new marker keeps the indent and, where the marker's width allows, the
 content column of the previous item (`9.  item` continues as `10. `). Lists
@@ -170,13 +170,15 @@ exported `BARE_CONTINUATION_MARKER`.
 | Typed | Offered |
 |---|---|
 | `::: ` | admonition kinds, `figure`, the placement markers (`toc`, `footnotes`, `references`, `bibliography`, `glossary`, `index`), the extension containers (`details`, `spoiler`, `tabs`, `tab`, `list-table`, `code-group`), and the symbol forms `>`, `\|`, `\` before a word is started |
-| ```` ``` ````, `~~~` | common code languages, `math`, `mermaid`, `svg`, and the raw formats `=html`, `=latex` (not inside a code block) |
+| ```` ``` ```` | common code languages, `math`, `mermaid`, `svg`, and the raw formats `=html`, `=latex` (not inside a code block) |
 | `[` and at least one character | headings whose text starts with it, inserted as a collapsed reference `[Heading][]` |
 | `{{ ` | include paths, sections and options (with file inclusion on); never attributes |
 | `{{ $` | snippet names defined in the document and, with file inclusion on, in its included files; the value is the detail |
 
 The heading list stays empty until the text after `[` matches a heading, so
-ordinary link text and bracketed prose get no popup. `![`, `[[`, `\[`, `[^`
+ordinary link text and bracketed prose get no popup. A heading is left out
+when `[Heading][]` would not reach it: a link definition uses the same label,
+its text would read as markup, or it holds a symbol such as `:tada:`. `![`, `[[`, `\[`, `[^`
 and `[@` are left to their own completions.
 
 ## Snippets

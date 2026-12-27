@@ -44,6 +44,18 @@ const lexicalRules: HoverRule[] = [
   },
 ]
 
+/** Braced markup guesses for a document that does not parse, tried before attribute blocks. */
+const bracedRules: HoverRule[] = [
+  {
+    pattern: /\{_[^_\n]+_\}/g,
+    contents: '**Underline**\n\nCarve underline uses the braced form `{_underlined_}`. A bare underscore is literal text.',
+  },
+  {
+    pattern: /\{~[^~\n]+~\}/g,
+    contents: '**Strikethrough**\n\nCarve strikethrough uses the braced form `{~removed~}`. A bare tilde is literal text.',
+  },
+]
+
 /** Markup guesses, used only when the document does not parse. */
 const markupRules: HoverRule[] = [
   {
@@ -57,14 +69,6 @@ const markupRules: HoverRule[] = [
   {
     pattern: /\/[^/\n]+\//g,
     contents: '**Italic**\n\nCarve uses slashes for italic text: `/italic/`.',
-  },
-  {
-    pattern: /_[^_\n]+_/g,
-    contents: '**Underline**\n\nCarve uses underscores for underline: `_underlined_`.',
-  },
-  {
-    pattern: /~[^~\n]+~/g,
-    contents: '**Strikethrough**\n\nCarve uses tildes for strikethrough: `~removed~`.',
   },
   {
     pattern: /\[[^\]\n]+\]\([^\s)]+(?:\s+"[^"]*")?\)/g,
@@ -96,7 +100,7 @@ export function hoverAt(source: string, position: Position, includes?: IncludeOp
     if (hover) return hover
   } catch {
     // Guess at markup only for documents that do not parse.
-    rules = [...lexicalRules, ...markupRules]
+    rules = [...bracedRules, ...lexicalRules, ...markupRules]
   }
 
   const line = lines[position.line]
@@ -182,7 +186,7 @@ function blockContents(node: BlockNode): string | null {
     case 'heading':
       return '**Heading**\n\n`#` through `######` create section headings.'
     case 'code_block':
-      return '**Code Block**\n\nTriple backtick or tilde fences create verbatim code blocks.'
+      return '**Code Block**\n\nTriple backtick fences create verbatim code blocks.'
     case 'raw_block':
       return '**Raw Block**\n\nRaw passthrough blocks render only for matching output formats.'
     case 'block_quote':
@@ -213,15 +217,15 @@ function inlineContents(node: InlineNode, resolveRef: RefResolver): string | nul
     case 'emphasis':
       return '**Italic**\n\nCarve uses slashes for italic text: `/italic/`.'
     case 'underline':
-      return '**Underline**\n\nCarve uses underscores for underline: `_underlined_`.'
+      return '**Underline**\n\nCarve underline uses the braced form `{_underlined_}`. A bare underscore is literal text.'
     case 'strike':
-      return '**Strikethrough**\n\nCarve uses tildes for strikethrough: `~removed~`.'
+      return '**Strikethrough**\n\nCarve strikethrough uses the braced form `{~removed~}`. A bare tilde is literal text.'
     case 'subscript':
       return '**Subscript**\n\nCarve subscript uses the braced form `{,text,}`, e.g. `H{,2,}O`. A bare comma is literal text.'
     case 'superscript':
       return '**Superscript**\n\nCarve superscript uses the braced form `{^text^}`, e.g. `E=mc{^2^}`. A bare caret is literal text.'
     case 'highlight':
-      return '**Highlight**\n\nCarve highlight is a single equals: `=marked=` (use the forced form `{=marked=}` intraword).'
+      return '**Highlight**\n\nCarve highlight uses the braced form `{=marked=}`. A bare equals sign is literal text.'
     case 'code':
       return '**Inline Code**\n\nBackticks mark inline code spans.'
     case 'literal_inline':

@@ -3,6 +3,7 @@ import test from 'node:test'
 import { DiagnosticSeverity } from 'vscode-languageserver-types'
 import { analyzeCarve, parseErrorRange, tolerantHeadingSymbols } from './analyze.js'
 import { hoverAt } from './hover.js'
+import { render } from './engine.js'
 import { migrationCodeActions, migrationFixes } from './migration-actions.js'
 import { semanticTokens } from './semantic.js'
 import { CarveOptionError, lint, type LintOptions } from './engine.js'
@@ -177,6 +178,18 @@ test('offers a quick fix for + bullets (was missing from the old span map)', () 
     range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
     newText: '-',
   })
+})
+
+test('hover help spells markup the engine renders', () => {
+  const samples = { '{_u_}': 'underline', '{~s~}': 'strikethrough', '{=m=}': 'highlight', '{,s,}': 'subscript', '{^s^}': 'superscript', '*b*': 'bold', '/i/': 'italic' }
+  for (const [source, name] of Object.entries(samples)) {
+    const { value } = hoverAt(source, { line: 0, character: 2 })!.contents as { value: string }
+    assert.match(value.toLowerCase(), new RegExp(name))
+    const example = /`([^`]+)`/.exec(value)![1]!
+    assert.notEqual(render(example).trim(), `<p>${example}</p>`)
+  }
+  const code = hoverAt('```\nx\n```', { line: 1, character: 0 })!.contents as { value: string }
+  assert.doesNotMatch(code.value, /tilde/)
 })
 
 test('returns hover help for inline markup', () => {

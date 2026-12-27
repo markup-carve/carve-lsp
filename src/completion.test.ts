@@ -27,14 +27,20 @@ test('suggests link reference labels', () => {
   assert.deepEqual(labels(source, 2, 11), ['site'])
 })
 
-test('suggests bare empty link reference labels', () => {
-  const source = '[r]:\n\nsee [x]['
-  assert.deepEqual(labels(source, 2, 8), ['r'])
+test('offers only the link definitions a reference can resolve to', () => {
+  // C2-B-083: a definition needs a destination.
+  assert.deepEqual(labels('[r]:\n\nsee [x][', 2, 8), [])
+  assert.deepEqual(labels('[r]:\t\n[@k]:\n[^fn]:\n\nsee [x][', 4, 8), [])
+  const fenced = '[Real One]: /good\n\n```txt\n[fake]: /example\n```\n\n[go]['
+  assert.deepEqual(labels(fenced, 6, 5), ['Real One'])
 })
 
-test('trims trailing tabs and excludes reserved bare labels', () => {
-  const source = '[r]:\t\n[@k]:\n[^fn]:\n\nsee [x]['
-  assert.deepEqual(labels(source, 4, 8), ['r'])
+test('offers a heading only when its collapsed reference reaches it', () => {
+  assert.deepEqual(labels('# Title\n\n[Title]: /elsewhere\n\n[Ti', 4, 3), [])
+  assert.deepEqual(labels('# Install `*all*`\n\n[In', 2, 3), [])
+  assert.deepEqual(labels('# Title (draft), v1.2\n\n[Ti', 2, 3), ['Title (draft), v1.2'])
+  assert.deepEqual(labels('# It\'s "new" -- now...\n\n[It', 2, 3), ['It\'s "new" -- now...'])
+  assert.deepEqual(labels('# Done :tada:\n\n[Do', 2, 3), [])
 })
 
 test('does not offer footnote definitions as link references', () => {
@@ -83,7 +89,7 @@ test('a colon fence offers placement markers and extension containers', () => {
 })
 
 test('a code fence opener offers languages and raw formats', () => {
-  for (const prefix of ['```', '``` ', '~~~', '````', '> ```', '  ```']) {
+  for (const prefix of ['```', '``` ', '````', '> ```', '  ```']) {
     const items = labels(prefix, 0, prefix.length)
     for (const language of ['javascript', 'python', 'mermaid', '=html']) assert.ok(items.includes(language), `${prefix} ${language}`)
   }
@@ -94,6 +100,8 @@ test('a code fence opener offers languages and raw formats', () => {
   assert.deepEqual(labels('```\nx\n```', 2, 3), [])
   assert.deepEqual(labels('```js\nx\n```p', 2, 4), [])
   assert.deepEqual(labels('a ```', 0, 5), [])
+  // A tilde run opens no code block (C2-B-108).
+  assert.deepEqual(labels('~~~', 0, 3), [])
 })
 
 test('link text offers heading titles as a collapsed reference', () => {

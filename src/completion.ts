@@ -5,7 +5,9 @@ import {
   type CompletionItem,
   type Position,
 } from 'vscode-languageserver-types'
-import { type Document } from './engine.js'
+import { parse, type Document } from './engine.js'
+import { normalizeLabel } from './reference-sites.js'
+import { sourceLines } from './position.js'
 import { captionTargets, type CaptionTarget } from './captions.js'
 import { walkNodes } from './ast-walk.js'
 import { anchorHeadingId, crossrefScopeNodes } from './crossref-scope.js'
@@ -87,7 +89,7 @@ export function completionAt(source: string, position: Position, context: Comple
         : []),
     ]
   }
-  if ((match = /^(?:[ \t]*>)*[ \t]*(?:`{3,}|~{3,})[ \t]?(=?[\w+#.-]*)$/.exec(prefix)) && !insideCodeBlock(source, position.line)) {
+  if ((match = /^(?:[ \t]*>)*[ \t]*`{3,}[ \t]?(=?[\w+#.-]*)$/.exec(prefix)) && !insideCodeBlock(source, position.line)) {
     const partial = match[1]!
     if (partial.startsWith('=')) return RAW_FORMATS.map((format) => completion(format, CompletionItemKind.Value, partial, position, 'Raw format'))
     return [
@@ -149,8 +151,9 @@ export function completionAt(source: string, position: Position, context: Comple
     const close = /^[^\][]*\]/.exec(after)
     if (close && (close[0] !== ']' || /^[([{]/.test(after.slice(1)))) return []
     const closing = after.startsWith(']') ? 1 : 0
+    const defined = new Set(linkReferenceLabels(source))
     return headingTitles(source)
-      .filter((title) => title.toLowerCase().startsWith(partial.toLowerCase()))
+      .filter((title) => title.toLowerCase().startsWith(partial.toLowerCase()) && !defined.has(normalizeLabel(title)))
       .map((title) => {
         const item = completion(title, CompletionItemKind.Reference, partial, position, 'Heading link')
         item.textEdit = { range: { start: { line: position.line, character: position.character - partial.length }, end: { line: position.line, character: position.character + closing } }, newText: `${title}][]` }
@@ -226,17 +229,39 @@ function insideCodeBlock(source: string, line: number): boolean {
   return found
 }
 
-/** Heading texts as a collapsed reference `[Text][]` must spell them. */
+/** The text as the source spells it; a node without text of its own, such as a symbol, leaves a newline no title can hold. */
+function plainText(nodes: unknown): string {
+  return Array.isArray(nodes)
+    ? nodes.map((node: { value?: unknown; source?: unknown; children?: unknown; type?: string }) => {
+      if (node.type === 'soft_break') return ' '
+      if (node.type === 'comment') return ''
+      const text = node.value ?? node.source
+      return typeof text === 'string' ? text : Array.isArray(node.children) ? plainText(node.children) : '\n'
+    }).join('')
+    : ''
+}
+
+/** Whether `[title][]` reads back as the title: its label is inline content (C2-I-084), so a literal `*` could be markup. */
+function spellsTitle(title: string, line: string): boolean {
+  // A heading written exactly as its text holds no markup and no escape.
+  if (!/[[\]]/.test(title) && line.replace(/^#+[ \t]+/, '').trim() === title) return true
+  const [paragraph] = parse(`[${title}][]`).children as Array<{ children?: Array<{ type?: string; children?: unknown }> }>
+  const [link, ...rest] = paragraph?.children ?? []
+  return link?.type === 'link' && rest.length === 0 && plainText(link.children) === title
+}
+
+/** Heading texts that a collapsed reference `[Text][]` can spell. */
 function headingTitles(source: string): string[] {
   const titles: string[] = []
-  const text = (nodes: unknown): string => Array.isArray(nodes)
-    ? nodes.map((node: { value?: unknown; children?: unknown; type?: string }) => node.type === 'soft_break' ? ' ' : typeof node.value === 'string' ? node.value : text(node.children)).join('')
-    : ''
+  const lines = sourceLines(source)
   try {
     // The implicit `[Heading][]` index declines headings under a block quote (PART 9R R1).
     walkNodes(resolvedDocument(source), (node) => {
       if (node.type === 'block_quote') return false
-      if (node.type === 'heading') titles.push(text(node.children).trim())
+      if (node.type !== 'heading') return
+      const title = plainText(node.children).replace(/^ +| +$/g, '')
+      const line = (node.pos as { startLine?: number } | undefined)?.startLine
+      if (spellsTitle(title, lines[(line ?? 0) - 1] ?? '')) titles.push(title)
     })
   } catch {
     return []
@@ -332,13 +357,16 @@ function footnoteLabels(source: string): string[] {
   }
 }
 
-/** Scrape reference definitions, including bare `[label]:` lines. */
+/** The keys of the link definitions a reference can name: one that opens with `@` is no reference label (C2-I-078). */
 function linkReferenceLabels(source: string): string[] {
   const labels = new Set<string>()
-  for (const line of source.split(/\r?\n/)) {
-    const match = /^[ \t]{0,3}\[([^\]]+)\]:(?: [ \t]*(\S)|[ \t]*$)/.exec(line)
-    // `[^label]:` is a footnote definition, not a link reference definition.
-    if (match && !match[1]!.startsWith('^') && (match[2] || !match[1]!.startsWith('@'))) labels.add(match[1]!)
+  if (!source.includes(']:')) return []
+  try {
+    walkNodes(resolvedDocument(source), (node) => {
+      if (node.type === 'link_reference_definition' && typeof node.key === 'string' && !node.key.startsWith('@')) labels.add(node.key)
+    })
+  } catch {
+    // Parsing may fail mid-edit; offer no labels rather than throwing.
   }
   return [...labels]
 }
