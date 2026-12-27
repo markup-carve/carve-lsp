@@ -971,7 +971,8 @@ function openDocumentsByPath(): OpenDocument[] {
 // One include gate serves every file a graph request merges, built only once a document can include. Real paths are
 // memoized for the one request only: a symlink can be retargeted without any indexed source changing.
 function isFile(uri: string): boolean {
-  return statSync(fsPath(uri) ?? '', { throwIfNoEntry: false })?.isFile() === true
+  // An overlong name or a link loop throws too, and is no file either.
+  try { return statSync(fsPath(uri) ?? '').isFile() } catch { return false }
 }
 
 function graphOptions(): GraphOptions {
