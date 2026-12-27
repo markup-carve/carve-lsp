@@ -232,16 +232,16 @@ function insideCodeBlock(source: string, line: number): boolean {
 /** Nodes the engine leaves out of the text a heading is referenced by. */
 const SILENT_NODES = new Set(['comment', 'symbol', 'footnote_ref', 'inline_footnote', 'xref', 'raw_inline'])
 
-/** The text as the source spells it; a node of unknown text leaves a line feed, which no title holds. */
+/** The text as the source spells it; a node of unknown text leaves a NUL, which no source text holds. */
 function plainText(nodes: unknown): string {
   return Array.isArray(nodes)
     ? nodes.map((node: { value?: unknown; source?: unknown; children?: unknown; type?: string; alt?: unknown; href?: unknown; text?: unknown; name?: unknown; target?: unknown; kind?: unknown }) => {
-      if (node.type === 'soft_break') return ' '
+      if (node.type === 'soft_break' || node.type === 'hard_break') return ' '
       if (SILENT_NODES.has(String(node.type))) return ''
       if (node.type === 'mention' && node.kind === 'user') return `@${String(node.target)}`
       if (node.type === 'tag') return `#${String(node.name)}`
       const text = node.type === 'image' ? node.alt : node.type === 'autolink' ? node.text ?? node.href : node.value ?? node.source
-      return typeof text === 'string' ? text : Array.isArray(node.children) ? plainText(node.children) : '\n'
+      return typeof text === 'string' ? text : Array.isArray(node.children) ? plainText(node.children) : '\0'
     }).join('')
     : ''
 }
@@ -264,7 +264,7 @@ function headingTitles(source: string): string[] {
       if (node.type === 'block_quote') return false
       if (node.type !== 'heading') return
       const text = plainText(node.children)
-      if (text.includes('\n')) return
+      if (text.includes('\0')) return
       const title = normalizeLabel(text)
       const pos = node.pos as { startOffset: number; endOffset: number } | undefined
       if (title && pos && reaches(source.slice(astOffsetToIndex(source, pos.startOffset), astOffsetToIndex(source, pos.endOffset)), title)) titles.push(title)
