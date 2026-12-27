@@ -39,9 +39,16 @@ test('Enter after a list item writes the next marker', () => {
     ['- [?] item', '- [ ] '],
     ['- [_] item', '- [ ] '],
     ['- [X] item', '- [ ] '],
-    // Ordered items have no task box, so `[x]` there is text.
-    ['1. [x] item', '2. '],
-    ['. [x] item', '. '],
+    ['1. [x] item', '2. [ ] '],
+    ['9. [x] item', '10. [ ] '],
+    ['1) [/] item', '2) [ ] '],
+    ['a. [x] item', 'b. [ ] '],
+    ['A.  [x] item', 'B.  [ ] '],
+    ['1.{.c} [x] item', '2. [ ] '],
+    ['. [x] item', '. [ ] '],
+    // With a wider gap the box is text.
+    ['1.  [x] item', '2.  '],
+    ['.  [x] item', '.  '],
   ] as const) assert.equal(inserted(before), next, before)
 })
 
@@ -83,7 +90,7 @@ test('the marker keeps its indent and replaces the host indent', () => {
 })
 
 test('Enter on a content-less marker removes it and ends the list', () => {
-  for (const bare of ['- ', '* ', '2. ', 'b) ', 'iv.  ', '. ', '- [ ] ', '*  [ ]  ']) {
+  for (const bare of ['- ', '* ', '2. ', 'b) ', 'iv.  ', '. ', '- [ ] ', '*  [ ]  ', '2. [ ] ', 'b. [ ] ', '. [ ] ']) {
     const before = `- one\n${bare}`
     const edits = enter(before)
     assert.deepEqual(edits, [{
@@ -112,7 +119,7 @@ test('lines that are not list items are not continued', () => {
   assert.equal(enter('- one\n  ::: note\n  - '), null)
   assert.equal(enter('- one\n  > - '), null)
   // Checkbox-shaped text that is not an empty task marker is content.
-  for (const text of ['- [x]', '- [x] ', '- [ ]', '1. [ ] ']) assert.notDeepEqual(enter(`- one\n${text}`)?.[0]?.newText, '', text)
+  for (const text of ['- [x]', '- [x] ', '- [ ]', '1. [x] ']) assert.notDeepEqual(enter(`- one\n${text}`)?.[0]?.newText, '', text)
   // `-<tab>` and mixed-case roman are text the parser folds into the item, not markers.
   for (const text of ['-\t', '*\t', '2.\t', '- [ ]\t', 'iV. ', 'Xi) ']) assert.notDeepEqual(enter(`- one\n${text}`)?.[0]?.newText, '', JSON.stringify(text))
 })
@@ -318,7 +325,7 @@ test('quote lines with content, or a bare `>`, are not ended', () => {
 })
 
 test('the bare continuation marker covers list and definition markers', () => {
-  for (const bare of ['- ', '* ', '- [ ] ', '2. ', 'b) ', '. ', ': ', ':   ']) assert.ok(BARE_CONTINUATION_MARKER.test(bare), JSON.stringify(bare))
+  for (const bare of ['- ', '* ', '- [ ] ', '2. ', '2. [ ] ', '. [ ] ', 'b) ', '. ', ': ', ':   ']) assert.ok(BARE_CONTINUATION_MARKER.test(bare), JSON.stringify(bare))
   for (const text of ['-', ':', ':\t', ': x', '- x', '-\t', '::: ']) assert.ok(!BARE_CONTINUATION_MARKER.test(text), JSON.stringify(text))
 })
 

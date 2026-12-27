@@ -136,9 +136,9 @@ it only with `editor.formatOnType` on.
 |---|---|
 | `- item`, `* item` | next line starts with the same bullet |
 | `1. item`, `a) item`, `ii. item`, `. item` | next marker in the same style: `2. `, `b) `, `iii. `, `. ` |
-| `- [x] item` | `- [ ] ` |
+| `- [x] item`, `1. [x] item` | `- [ ] `, `2. [ ] ` |
 | `-{.c} item`, `1.{.c} item` | a plain next marker: `- `, `2. ` (attributes are not copied) |
-| `- `, `2. `, `- [ ] ` (marker only) | the marker is removed and the list ends |
+| `- `, `2. `, `- [ ] `, `2. [ ] ` (marker only) | the marker is removed and the list ends |
 | `> - item`, `[^a]: - item`, `: - item` | the next marker after the container prefix: `> - `, `  - `, `  - ` |
 | `> - ` (marker only, in a quote) | the line becomes `>` and the next line starts with `> ` |
 | `:: term`, `: definition` | the next definition: `: `, keeping the separator width (`:   def` continues as `:   `) |
@@ -253,6 +253,8 @@ it the Carve way, for a host to bind to Tab and Shift+Tab:
 - A bullet keeps its character. An ordered item that starts a child list
   restarts at the style's first ordinal (`1.`, `a.`, `i.`); joining an existing
   child list, or outdenting into an ordered parent list, takes the next ordinal.
+- Siblings below an outdented item become its children. They move to its content
+  column, and ordered ones count from the start again.
 - It works on a content-less marker (`- ` right after Enter) and inside quotes,
   divs, footnote bodies and descriptions. Each edit is checked against the
   parser: the item must reparse at the intended depth.

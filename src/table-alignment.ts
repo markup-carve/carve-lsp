@@ -102,13 +102,22 @@ function findTableAlignmentEdits(source: string, firstLine: number, lastLine: nu
     const prefixLength = node.pos.startColumn - 1
     const prefixes = original.map(line => line.text.slice(0, prefixLength))
     if (original.length === 0 || original.some(line => line.text.length < prefixLength)) return false
-    const bare = original.map(line => line.text.slice(prefixLength)).join('\n') + '\n'
+    const rows = original.map(line => line.text.slice(prefixLength))
+    const written = rows.join('\n') + '\n'
+    // The writer moves a comment behind a row to its own line, so it stays out until the cells are padded.
+    const comments = rows.map(row => /(?:^|[ \t])%%(?!%).*$/.exec(splitRow(row)?.attrs ?? '')?.[0] ?? '')
+    const bare = rows.map((row, index) => row.slice(0, row.length - comments[index]!.length)).join('\n') + '\n'
     // Alignment pads cells; it does not rewrite a GFM separator row into `|=` cells (CARVE-P11-066).
     const canonical = format(bare)
     const formatted = render(bare) === render(canonical) ? alignCanonicalTable(canonical) : bare
     const renderedLines = formatted.replace(/\n$/, '').split('\n')
     if (renderedLines.length !== original.length) return false
-    const replaced = renderedLines.map((line, index) => prefixes[index] + line +
+    // Only rows are padded. An attribute line keeps values the writer drops as unused.
+    const padded = renderedLines.map((line, index) => splitRow(rows[index]!) ? line + comments[index] : rows[index]!)
+    const keeps = render(padded.join('\n') + '\n') === render(written)
+    // The writer moved a line, so its own result stands, unless that lost a comment.
+    if (!keeps && comments.some(Boolean)) return false
+    const replaced = (keeps ? padded : renderedLines).map((line, index) => prefixes[index] + line +
       (index < renderedLines.length - 1 ? (original[index]?.eol ?? original[0]!.eol) || '\n' : '')).join('')
     const startOffset = original[0]!.start
     const endOffset = original.at(-1)!.start + original.at(-1)!.text.length

@@ -29,14 +29,17 @@ function normalize(source: string): string {
 
 const FIXABLE_ON = Object.fromEntries(fixableRules.map((id) => [id, 'on'])) as LintOptions['rules']
 
-function locatedFixes(source: string): LocatedFix[] {
+/** `wanted` skips a finding before its fix is computed, which verifies the whole source each time. */
+function locatedFixes(source: string, wanted?: (rule: string, at: Range['start']) => boolean): LocatedFix[] {
   const norm = normalize(source)
-  const at = (byte: number) => positionAt(norm, astOffsetToIndex(norm, byte))
+  const position = positions(norm)
+  const at = (byte: number) => position(astOffsetToIndex(norm, byte))
   const bytes = new TextEncoder().encode(norm)
   const decoder = new TextDecoder()
   const fixes: LocatedFix[] = []
   for (const finding of lint(norm, { rules: FIXABLE_ON })) {
     if (finding.channel !== 'lint' || finding.file !== undefined || finding.range === undefined) continue
+    if (wanted && !wanted(finding.code, at(finding.range.startOffset))) continue
     const edits = fixEdits(norm, finding)
     if (edits === null || edits.length === 0) continue
     const range = finding.range
@@ -69,8 +72,14 @@ export function migrationCodeActions(
   source: string,
   diagnostics: Diagnostic[],
   options?: Omit<LintOptions, 'includes'>,
+  only?: string[],
 ): CodeAction[] {
-  const fixes = locatedFixes(source)
+  const asked = (kind: string) => !only || only.some((entry) => entry === '' || kind === entry || kind.startsWith(`${entry}.`))
+  const key = (rule: unknown, at: Range['start']) => `${at.line}:${at.character}:${rule}`
+  const reported = new Set(diagnostics.map((diagnostic) => key(diagnostic.code, diagnostic.range.start)))
+  const fixes = asked(CodeActionKind.QuickFix) && diagnostics.some(({ code }) => typeof code === 'string' && Object.hasOwn(FIXABLE_ON!, code))
+    ? locatedFixes(source, (rule, at) => reported.has(key(rule, at)))
+    : []
   const actions: CodeAction[] = []
 
   for (const diagnostic of diagnostics) {
@@ -96,7 +105,7 @@ export function migrationCodeActions(
     })
   }
 
-  const fixAll = migrationFixAllAction(uri, source, options)
+  const fixAll = asked(CodeActionKind.SourceFixAll) ? migrationFixAllAction(uri, source, options) : null
   if (fixAll) actions.push(fixAll)
 
   return actions
@@ -119,12 +128,9 @@ export function migrationFixAllAction(
 
   // The whole-document range. Computed on the normalized text, whose
   // per-line character offsets match the live document (line endings differ
-  // only at line breaks, which positionAt never indexes into).
+  // only at line breaks, which the positions never index into).
   const norm = normalize(source)
-  const fullRange = Range.create(
-    positionAt(norm, 0),
-    positionAt(norm, norm.length),
-  )
+  const fullRange = Range.create({ line: 0, character: 0 }, positions(norm)(norm.length))
   const n = Object.values(applied).reduce((sum, count) => sum + count, 0)
   return {
     title: `Fix all Carve migration collisions (${n})`,
@@ -137,12 +143,18 @@ export function migrationFixAllAction(
   }
 }
 
-function positionAt(source: string, offset: number) {
-  const before = source.slice(0, offset)
-  const line = before.split('\n').length - 1
-  const lastNewline = before.lastIndexOf('\n')
-  return {
-    line,
-    character: offset - lastNewline - 1,
+/** Maps offsets of one text to positions, over line starts read once. */
+function positions(source: string): (offset: number) => Range['start'] {
+  const starts = [0]
+  for (let at = source.indexOf('\n'); at >= 0; at = source.indexOf('\n', at + 1)) starts.push(at + 1)
+  return (offset) => {
+    let low = 0
+    let high = starts.length - 1
+    while (low < high) {
+      const middle = (low + high + 1) >> 1
+      if (starts[middle]! <= offset) low = middle
+      else high = middle - 1
+    }
+    return { line: low, character: offset - starts[low]! }
   }
 }
