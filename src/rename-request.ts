@@ -198,6 +198,7 @@ export function renameRequest(
   const contexts = new Map([[uri, context]])
   const editable = (token: IndexedToken): boolean => {
     if (includesFor && token.kind === 'linkref' && merged.implicitUsage(token)) return false
+    if (token.kind === 'snippet') return merged.active(token)
     if (token.kind !== 'citation') return true
     if (!merged.active(token) || merged.headingLabel(token)) return false
     if (!contexts.has(token.uri) && includesFor) {
