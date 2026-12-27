@@ -26,8 +26,9 @@ export function formatDocument(source: string): string {
 }
 
 export function formatRange(source: string, startLine: number, endLine: number): string {
-  // The capture keeps each line's own ending between the lines, at the odd places.
-  return source.split(/(\r\n|\r|\n)/).slice(startLine * 2, endLine * 2 + 1).join('')
+  // The capture keeps the endings between the lines, at the odd places; a file with CRLF gets no lone line feed.
+  const text = source.split(/(\r\n|\r|\n)/).slice(startLine * 2, endLine * 2 + 1).join('')
+  return source.includes('\r\n') ? text.replace(/(?<!\r)\n/g, '\r\n') : text
 }
 
 /**
