@@ -89,6 +89,7 @@ import { WorkspaceIndex } from './workspace-index.js'
 import { canonicalFileUri, FileRenameTracker, reindexRenamed } from './file-rename-tracker.js'
 import { fileRenameEdits } from './file-rename-links.js'
 import { backlinks, generatedNavigation, rebuildImpact, workspaceGraph, type GraphOptions } from './workspace-graph.js'
+import { MergedAnchors } from './merged-anchors.js'
 import { indexWorkspace } from './workspace-loader.js'
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
@@ -290,6 +291,7 @@ connection.onDidChangeConfiguration((change) => {
     connection.languages.semanticTokens.refresh()
   }
   analysisCache.clear()
+  workspaceIndex.touch()
   // Coalesced: a settings change can arrive alongside others, and revalidating
   // every open document synchronously is the same cost this ticket is removing.
   for (const document of documents.all()) diagnostics.schedule(document.uri, document.version)
@@ -416,6 +418,7 @@ connection.onDidChangeWatchedFiles((params) => {
     }
     for (const uri of dependencyIndex.documentsFor(target)) affected.add(uri)
   }
+  if (affected.size) workspaceIndex.touch()
   for (const uri of affected) {
     const document = documents.get(uri)
     if (document) {
@@ -512,6 +515,9 @@ connection.languages.diagnostics.onWorkspace(async (params, token) => {
   reportedIds = new Map()
   const current = workspaceIndex.uris()
   const indexed = new Set(current)
+  const labels = workspaceIndex.mayInclude ? workspaceIndex.unboundLabelFiles() : new Set<string>()
+  const options = labels.size ? graphOptions() : undefined
+  const merged = options && new MergedAnchors(workspaceIndex, options.includesFor!, options.canonical, false, options.openUris, undefined, labels)
   // An empty report is what clears a deleted file's old entries in the client.
   const removed = [...known.keys()].filter((uri) => !indexed.has(uri))
     .map((uri): WorkspaceDocumentDiagnosticReport => {
@@ -522,7 +528,7 @@ connection.languages.diagnostics.onWorkspace(async (params, token) => {
     })
   return {
     items: [...removed, ...current.map((uri): WorkspaceDocumentDiagnosticReport => {
-      const items = workspaceIndex.diagnostics(uri)
+      const items = workspaceIndex.diagnostics(uri, merged)
       const resultId = reportId(items)
       reportedIds.set(uri, resultId)
       return known.get(uri) === resultId

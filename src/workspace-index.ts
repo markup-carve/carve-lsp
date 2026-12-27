@@ -112,6 +112,8 @@ export class WorkspaceIndex {
   readonly #braces = new Set<string>()
   #generation = 0
   #reads = 0
+  /** The declarations of the current generation by kind, file and key, so a lookup reads no other token. */
+  #declared?: Map<string, IndexedToken[]>
 
   constructor(scan: (uri: string, source: string) => IndexedToken[] = scanTokens) {
     this.#scan = scan
@@ -154,8 +156,14 @@ export class WorkspaceIndex {
     this.#changed()
   }
 
+  /** Counts as a change where something outside the indexed text, such as a setting, can change a report. */
+  touch(): void {
+    this.#changed()
+  }
+
   #changed(): void {
     this.#generation += 1
+    this.#declared = undefined
     const listeners = [...this.#listeners]
     this.#listeners.clear()
     for (const listener of listeners) listener()
@@ -237,7 +245,30 @@ export class WorkspaceIndex {
 
   /** `from` scopes the file-local namespaces (footnotes, link references) to one document. */
   definitions(kind: IndexedKind, key: string, from?: string): IndexedToken[] {
-    return this.tokens().filter((token) => token.declaration && sameIdentity(token, kind, key, from))
+    return [...this.#declarations(kind, key, from)]
+  }
+
+  #declarations(kind: IndexedKind, key: string, from?: string): readonly IndexedToken[] {
+    if (!this.#declared) {
+      const declared = this.#declared = new Map<string, IndexedToken[]>()
+      const add = (name: string, token: IndexedToken): void => {
+        const group = declared.get(name)
+        if (group) group.push(token)
+        else declared.set(name, [token])
+      }
+      for (const token of this.tokens()) {
+        if (!token.declaration) continue
+        add(declarationName(token.kind, token.key), token)
+        if (fileLocal(token.kind)) add(declarationName(token.kind, token.key, token.uri), token)
+        if (anchorKind(token.kind)) add(formName(token.key), token)
+      }
+    }
+    return this.#declared.get(declarationName(kind, key, fileLocal(kind) ? from : undefined)) ?? []
+  }
+
+  /** Whether a crossref reaches a declaration of another file by its Unicode form. */
+  #crossrefFallback(uri: string, key: string): boolean {
+    return new AnchorIdentity(this.#declared?.get(formName(key)) ?? [], key).fallback(uri, key) !== undefined
   }
 
   /**
@@ -274,14 +305,21 @@ export class WorkspaceIndex {
       }))
   }
 
-  diagnostics(uri: string): Diagnostic[] {
+  /** The files with a link label no definition of their own binds: only an include can still resolve it to a heading. */
+  unboundLabelFiles(): Set<string> {
+    return new Set(this.tokens().filter((token) => token.kind === 'linkref' && token.usageStart &&
+      !this.#declarations('linkref', token.key, token.uri).length).map((token) => token.uri))
+  }
+
+  /** `merged` knows the labels an include resolves to a heading; without it they are reported. */
+  diagnostics(uri: string, merged?: MergedAnchors): Diagnostic[] {
     const diagnostics: Diagnostic[] = []
     const tokens = this.tokens(uri)
     for (const token of tokens) {
       // The engine reports snippet findings over the expanded tree (C2-N-090, C2-N-093).
       if (token.kind === 'snippet') continue
-      if (!token.declaration && this.definitions(token.kind, token.key, uri).length === 0 &&
-        !(token.crossref && new AnchorIdentity(this.tokens(), token.key).fallback(uri, token.key))) {
+      if (!token.declaration && this.#declarations(token.kind, token.key, uri).length === 0 &&
+        !(token.crossref && this.#crossrefFallback(uri, token.key)) && !merged?.implicitUsage(token)) {
         diagnostics.push({
           range: token.range,
           severity: DiagnosticSeverity.Warning,
@@ -292,7 +330,7 @@ export class WorkspaceIndex {
       }
       // A generated id is disambiguated by the parser and never reported as a collision.
       if (token.declaration && !token.generated) {
-        const declarations = this.definitions(token.kind, token.key, uri).filter((declaration) => !declaration.generated)
+        const declarations = this.#declarations(token.kind, token.key, uri).filter((declaration) => !declaration.generated)
         const first = declarations[0]
         if (declarations.length > 1 && first && (first.uri !== token.uri || first.range.start.line !== token.range.start.line)) {
           diagnostics.push({
@@ -339,9 +377,9 @@ export class WorkspaceIndex {
   }
 }
 
-/** The document's tokens, without the opaque ones only the index's rename reads. */
-export function scanDocument(uri: string, source: string): IndexedToken[] {
-  return scanTokens(uri, source).filter((token) => !token.opaque)
+/** The document's tokens, by default without the opaque ones: usages whose id is not written out. */
+export function scanDocument(uri: string, source: string, includeOpaque = false): IndexedToken[] {
+  return scanTokens(uri, source).filter((token) => includeOpaque || !token.opaque)
 }
 
 function scanTokens(uri: string, source: string, model = referenceModel(source), position?: Position): IndexedToken[] {
@@ -758,12 +796,20 @@ function sameIdentity(token: IndexedToken, kind: IndexedKind, key: string, from?
   return from === undefined || !fileLocal(kind) || token.uri === from
 }
 
+function declarationName(kind: IndexedKind, key: string, file = ''): string {
+  return `${anchorKind(kind) ? 'anchor' : kind}\0${file}\0${key}`
+}
+
+function formName(key: string): string {
+  return `form\0\0${key.normalize()}`
+}
+
 /** Footnote labels and link-reference labels resolve inside the document that writes them. */
 function fileLocal(kind: IndexedKind): boolean {
   return kind === 'footnote' || kind === 'linkref'
 }
 
-function anchorKind(kind: IndexedKind): boolean {
+export function anchorKind(kind: IndexedKind): boolean {
   return kind === 'heading' || kind === 'caption'
 }
 
