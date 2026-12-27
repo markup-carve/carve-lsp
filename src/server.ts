@@ -192,7 +192,6 @@ connection.onInitialize((params) => {
   semanticTokensRefreshSupported = params.capabilities.workspace?.semanticTokens?.refreshSupport === true
   pullDiagnostics = params.capabilities.textDocument?.diagnostic !== undefined
     && params.capabilities.workspace?.diagnostics?.refreshSupport === true
-  includeSettings = readIncludeSettings(params.initializationOptions, logIncludeSettings)
   workspaceTrusted = readWorkspaceTrusted(params.initializationOptions)
   exportClient = exportSupport(params.capabilities)
   codeActionDisabledSupport = params.capabilities.textDocument?.codeAction?.disabledSupport === true
@@ -205,6 +204,7 @@ connection.onInitialize((params) => {
   const folders = (params.workspaceFolders ?? []).map((folder) => fsPath(folder.uri))
   const legacyRoot = params.rootUri != null ? fsPath(params.rootUri) : undefined
   workspaceRoots = [...folders, legacyRoot].filter((root): root is string => root !== undefined)
+  includeSettings = readIncludeSettings(params.initializationOptions, logIncludeSettings, workspaceRoots)
   clientCarveSection = carveSection(params.initializationOptions)
   pdfOptions = readPdfOptions(clientCarveSection)
   pdfExportCommand = clientCarveSection?.pdfExportCommand === true
@@ -282,7 +282,7 @@ connection.onDidChangeConfiguration((change) => {
   // carries nothing, so it keeps what the client sent before; an object
   // without a `carve` section clears it.
   if (change.settings != null) {
-    includeSettings = readIncludeSettings(change.settings, logIncludeSettings)
+    includeSettings = readIncludeSettings(change.settings, logIncludeSettings, workspaceRoots)
     clientCarveSection = carveSection(change.settings)
     pdfOptions = readPdfOptions(clientCarveSection)
   }

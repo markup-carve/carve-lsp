@@ -9,6 +9,7 @@ import {
   readIncludeSettings,
   readWorkspaceTrusted,
   type IncludeSettings,
+  previewIncludeOptionsFor,
 } from './include-settings.js'
 
 function workspace(): string {
@@ -286,11 +287,12 @@ test('a whitespace-only includeRoot is read as absent too', () => {
   assert.equal(settings.includeRoot, undefined)
 })
 
-test('a relative includeRoot is read as absent, since it has no base but the cwd', () => {
+test('a relative includeRoot is kept, to be resolved per workspace folder', () => {
   const settings = readIncludeSettings({
     carve: { includes: { enabled: 'on', includeRoot: 'docs' } },
-  })
-  assert.equal(settings.includeRoot, undefined)
+  }, undefined, ['/ws'])
+  assert.equal(settings.includeRoot, 'docs')
+  assert.equal(readIncludeSettings({ carve: { includes: { includeRoot: 'docs' } } }).includeRoot, undefined)
 })
 
 test('dropping a blank includeRoot does not disable includes', () => {
@@ -313,7 +315,7 @@ test('a dropped includeRoot is logged once, naming the reason', () => {
   ])
 })
 
-test('a dropped relative includeRoot names the value it dropped', () => {
+test('a relative includeRoot without a workspace folder is logged with its value', () => {
   const logged: string[] = []
   readIncludeSettings({ carve: { includes: { includeRoot: 'docs' } } }, (m) => logged.push(m))
   assert.match(logged[0] ?? '', /relative \("docs"\)/)
@@ -338,13 +340,26 @@ test('a blank includeRoot reaching includeOptionsFor directly falls back as well
   assert.equal(options?.includeRoot, dir)
 })
 
-test('a relative includeRoot reaching includeOptionsFor directly falls back as well', () => {
+test('a relative includeRoot resolves against the workspace folder of the document', () => {
   const dir = workspace()
-  const options = includeOptionsFor({
-    uri: pathToFileURL(path.join(dir, 'docs/main.crv')).href,
-    settings: { enabled: 'on', includeRoot: 'docs' },
+  const other = workspace()
+  const input = (base: string, includeRoot: string, workspaceRoots = [dir, other]) => ({
+    uri: pathToFileURL(path.join(base, 'docs/main.crv')).href,
+    settings: { enabled: 'on' as const, includeRoot },
     workspaceTrusted: true,
-    workspaceRoots: [dir],
+    workspaceRoots,
   })
-  assert.equal(options?.includeRoot, dir)
+  for (const base of [dir, other]) {
+    assert.equal(includeOptionsFor(input(base, 'docs'))?.includeRoot, path.join(base, 'docs'))
+    assert.equal(previewIncludeOptionsFor(input(base, 'docs'))?.includeRoot, path.join(base, 'docs'))
+  }
+  // A folder reached through a link counts by where it lies.
+  symlinkSync(other, path.join(dir, 'linked'))
+  for (const value of ['..', 'linked', 'missing', 'docs/main.crv']) {
+    assert.equal(includeOptionsFor(input(dir, value))?.includeRoot, dir, value)
+    assert.equal(previewIncludeOptionsFor(input(dir, value)), undefined, value)
+  }
+  // No workspace folder: the document's own directory, as without the setting.
+  assert.equal(includeOptionsFor(input(dir, 'docs', []))?.includeRoot, path.join(dir, 'docs'))
+  assert.equal(previewIncludeOptionsFor(input(dir, '.', [])), undefined)
 })
