@@ -12,21 +12,23 @@ type Row = { cells?: Cell[]; footer?: boolean }
 type Table = AstNode & { rows?: Row[] }
 export interface ConversionEdit { startOffset: number; endOffset: number; textEdit: TextEdit; newText: string }
 
-function cells(source: string): string[][][] {
-  const result: string[][][] = []
+/** What a rewrite must keep: the text of every cell, and the comments, which no render shows. */
+function contents(source: string): string {
+  const cells: string[][][] = []
+  const comments: string[] = []
   walkNodes(parse(source), node => {
+    if (node.type === 'comment') comments.push(String(node.value ?? ''))
     if (node.type === 'table') {
-      result.push((rowsOf(node)).map(row => (row.cells ?? []).map(cell =>
+      cells.push((rowsOf(node)).map(row => (row.cells ?? []).map(cell =>
         (cell.children ?? []).filter(child => child.type === 'text' || child.type === 'escaped_text').map(child => String(child.value ?? '')).join(''))))
-      return false
     }
   })
-  return result
+  return JSON.stringify({ cells, comments })
 }
 
 export function isLosslessRewrite(oldSource: string, newSource: string): boolean {
   try {
-    return render(oldSource) === render(newSource) && JSON.stringify(cells(oldSource)) === JSON.stringify(cells(newSource))
+    return render(oldSource) === render(newSource) && contents(oldSource) === contents(newSource)
   } catch { return false }
 }
 
@@ -46,11 +48,13 @@ function linesOf(source: string): { text: string; start: number; eol: string }[]
 
 function selected(source: string, line: number, format: 'csv' | 'pipe'): { table: Table; lines: ReturnType<typeof linesOf>; first: number; last: number; attrs: string | null } | null {
   const lines = linesOf(source)
+  const texts = lines.map((item) => item.text)
   let found: ReturnType<typeof selected> = null
   walkNodes(resolvedDocument(source), node => {
     if (node.type !== 'table' || !node.pos?.startLine || !node.pos.endLine) return
+    // An attribute line can sit right above the span.
+    if (line < node.pos.startLine - 2 || line >= node.pos.endLine) return false
     const table = node as Table
-    const texts = lines.map((item) => item.text)
     const delimited = delimitedTableFormat(node, texts)
     if (format === 'csv' ? delimited === undefined : delimited !== undefined) return false
     // A 0.2 span starts at the attribute line the table took (C2-A-148); `start` is the table's own first line.

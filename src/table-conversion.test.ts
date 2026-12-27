@@ -90,3 +90,12 @@ test('mutation control: the guard refuses a converter that skips escaping', () =
   assert.equal(isLosslessRewrite(source, edit.newText + '\n'), true)
   assert.deepEqual(tableConversionCodeActions('file:///x', 'A paragraph\n', 0), [])
 })
+
+test('a comment the other table form cannot hold blocks the conversion', () => {
+  for (const source of [
+    '|= a |= x |\n%% Keep me\n| b | y |\n', '|= a |= x |\n| b | y | %% audit\n', '|= a |= x |\n| b | y |\n%% tail\n^ Cap\n',
+    '{table}\n```csv\na,b\n```\n%% tail\n^ Cap\n',
+  ]) assert.deepEqual(tableConversionCodeActions('file:///x', source, 0), [], source)
+  const apart = '%% before\n\n|= a |\n| b |\n\n%% after\n'
+  assert.equal(pipeTableToCsv(apart, 2)?.newText, '{table}\n```csv\na\nb\n```')
+})

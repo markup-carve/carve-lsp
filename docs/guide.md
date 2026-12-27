@@ -78,7 +78,7 @@ The server communicates over **stdio** (`--stdio` flag).
 
 ### Table code actions
 
-Use **Align table** to line up pipe table cells. **Convert to pipe table** changes CSV or TSV tables, and **Convert to CSV table** changes plain pipe tables. Conversion is offered only when it preserves rendered HTML and every cell's text.
+Use **Align table** to line up pipe table cells. **Convert to pipe table** changes CSV or TSV tables, and **Convert to CSV table** changes plain pipe tables. Conversion is offered only when it preserves rendered HTML, every cell's text and every comment.
 
 With the caret in a pipe table, these actions edit the table and re-align it the way `carve fmt --align-tables` does:
 
