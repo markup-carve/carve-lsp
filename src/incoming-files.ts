@@ -39,7 +39,7 @@ function inventory(index: WorkspaceIndex, source: string): Inventory {
   const known = cache.sources.get(source)
   if (known) return known
   const result: Inventory = { assets: [], links: [], includes: [] }
-  if (source.includes('](') || source.includes('{{')) collectDependencies(source, result)
+  if (source.includes('](') || source.includes('{{') || DEFINITION.test(source)) collectDependencies(source, result)
   // Table continuations are visited by cell, which can cross source lines.
   const bySource = (a: Dependency, b: Dependency) =>
     a.range.start.line - b.range.start.line || a.range.start.character - b.range.start.character
@@ -48,6 +48,9 @@ function inventory(index: WorkspaceIndex, source: string): Inventory {
   cache.sources.set(source, result)
   return result
 }
+
+/** A link definition, without which no reference reaches a file. */
+const DEFINITION = /^\uFEFF?\[(?!\^)[^\n\r]*\]:/m
 
 /** Exclude attribute, comment and caption prefixes within an include block. */
 export function directiveInBlock(block: string): RegExpExecArray | null {
@@ -123,7 +126,7 @@ function collectDependencies(source: string, result: Inventory): void {
         labeled: !!(node.attrs as { id?: string } | undefined)?.id || !!node.caption,
         partial: !!node.section || !!options && ('lines' in options || 'region' in options) })
     } else if (node.type === 'image' || node.type === 'link') {
-      const target = directTarget(node)
+      const target = fileTarget(node)
       if (target) {
         const group = node.type === 'image' ? result.assets : result.links
         group.push({ path: target, range: rangeAt(start, end) })
@@ -200,18 +203,25 @@ function pruneLeafReads(active: ActiveFiles, direct: Set<string> | undefined, un
   }
 }
 
-export function directTarget(node: AstNode): string | undefined {
+/** The destination of a link or image, written inline or taken from the definition its label names. */
+export function fileTarget(node: AstNode): string | undefined {
   const target = node.type === 'image' ? node.src : node.href
-  return node.key === undefined && typeof target === 'string' ? target : undefined
+  return typeof target === 'string' ? target : undefined
 }
 
 export function fileEdge(uri: string, kind: WorkspaceEdgeKind, { path: target, range }: Dependency,
   base: string): WorkspaceGraphEdge | undefined {
-  if (/^[a-z][a-z\d+.-]*:/i.test(target)) return
-  const clean = kind === 'include' ? target : target.split('#', 1)[0]!
+  if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(target)) return
+  const clean = kind === 'include' ? target : decodedPath(target)
   if (!clean) return
   const to = pathToFileURL(path.resolve(base, clean)).toString()
   return { kind, from: uri, to, key: target, range }
+}
+
+/** The file a link destination names: its path without query and fragment, percent-encoding read. */
+function decodedPath(target: string): string {
+  const pathname = target.split(/[?#]/, 1)[0]!
+  try { return decodeURIComponent(pathname) } catch { return pathname }
 }
 
 export function fileDirectory(uri: string): string | undefined {

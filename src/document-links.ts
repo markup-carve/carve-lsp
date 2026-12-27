@@ -32,20 +32,34 @@ export function documentLinks(uri: string, source: string): DocumentLink[] {
 
 /**
  * Range the destination as written: `opener`, the destination, then its end. The label and the title may repeat it.
- * Fall back to the whole construct when it was escaped, or when more than one place fits.
+ * Fall back to the whole construct when more than one place fits.
  */
 function locate(
   links: DocumentLink[], model: ReferenceModel, uri: string, destination: string,
   start: number, end: number, from: number, opener: RegExp,
 ): void {
   const construct = model.text.slice(from, end)
-  const found: number[] = []
+  const found: Array<{ start: number; end: number }> = []
   for (const match of construct.matchAll(opener)) {
     const at = match.index + match[0].length
-    if (construct.startsWith(destination, at) && /^(?:[\s){]|$)/.test(construct.slice(at + destination.length))) found.push(from + at)
+    const close = spelledEnd(construct, at, destination)
+    if (close >= 0) found.push({ start: from + at, end: from + close })
   }
-  if (found.length === 1) add(links, model, uri, destination, found[0]!, found[0]! + destination.length)
+  if (found.length === 1) add(links, model, uri, destination, found[0]!.start, found[0]!.end)
   else add(links, model, uri, destination, start, end)
+}
+
+/** Where the text at `at` ends once it spelled the destination, whose parentheses and backslashes may be escaped (C2-I-013); -1 when it does not. */
+function spelledEnd(text: string, at: number, destination: string): number {
+  const literal = at + destination.length
+  const ends = (end: number): boolean => /^(?:[\s){]|$)/.test(text.slice(end, end + 1))
+  if (text.startsWith(destination, at) && ends(literal)) return literal
+  for (const char of destination) {
+    if (text[at] === '\\' && /[()\\]/.test(text[at + 1] ?? '')) at += 1
+    if (!text.startsWith(char, at)) return -1
+    at += char.length
+  }
+  return ends(at) ? at : -1
 }
 
 function add(links: DocumentLink[], model: ReferenceModel, uri: string, destination: string, start: number, end: number): void {

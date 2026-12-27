@@ -3,9 +3,10 @@ import { portableIncludePaths } from './include-paths.js'
 import { MergedAnchors } from './merged-anchors.js'
 import { diskIncludes } from './disk-includes.js'
 import { ActiveFiles } from './active-files.js'
-import { type Dependency, invalidInclude, continuation, directives, directTarget, directiveInBlock, fileDirectory, fileEdge, scanFileDependencies } from './incoming-files.js'
+import { type Dependency, invalidInclude, continuation, directives, fileTarget, directiveInBlock, fileDirectory, fileEdge, scanFileDependencies } from './incoming-files.js'
 import { type Position, type Range } from 'vscode-languageserver-types'
 import { modelDefinitions, usageDefinitions, type DefinitionLookup } from './definition.js'
+import { normalizeLabel } from './reference-sites.js'
 import type { CrossrefModel } from './crossref-model.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
 import type { Position as SourcePosition } from './engine.js'
@@ -43,6 +44,8 @@ export interface GraphOptions {
   includesFor?: (uri: string) => IncludeOptions | undefined
   /** A file's identity: a merge reports the real path, the index the uri the file was opened under. */
   canonical?: (uri: string) => string
+  /** Whether a file the index does not hold, such as an image, is on disk. */
+  exists?: (uri: string) => boolean
 }
 
 /**
@@ -61,6 +64,11 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
   const cache = lookupCache(index, known)
   const edges: WorkspaceGraphEdge[] = []
 
+  const assets = new Map<string, boolean>()
+  const assetExists = (uri: string): boolean => {
+    if (!assets.has(uri)) assets.set(uri, options.exists?.(uri) ?? false)
+    return assets.get(uri)!
+  }
   const anchors = new WorkspaceAnchors(documents.flatMap(doc => doc.tokens), active?.())
   const selected = active?.().chosen
   for (const document of documents) {
@@ -98,7 +106,8 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
     local.sort(dependencyOrder(kinds))
     for (const dependency of local) {
       const target = dependency.to && indexedUri(dependency.to)
-      edges.push({ ...dependency, to: target && known.has(target) ? target : null })
+      const found = target && (known.has(target) || dependency.kind === 'asset' && assetExists(target))
+      edges.push({ ...dependency, to: found ? target : null })
     }
   }
 
@@ -267,6 +276,7 @@ function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: Gr
     }
     if (!model) return
     const tree = model.crossref
+    const definedIn = tree?.merged ? definitionFiles(tree, uri) : undefined
     if (tree?.merged) walkNodes(tree.targets, (node, ancestors) => {
       if (node.type === 'text') {
         const item = nestedContinuation(tree, node, ancestors, merged, stale)
@@ -277,7 +287,7 @@ function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: Gr
         selectedPaths.set(child, paths)
         return
       }
-      const edge = nestedEdge(tree, node, merged, stale)
+      const edge = nestedEdge(tree, node, merged, () => definedIn!(node, ancestors), stale)
       if (!edge) return
       const child = canonical?.(edge.from) ?? edge.from
       const group = nested.get(child) ?? []
@@ -349,21 +359,40 @@ function nestedContinuation(tree: CrossrefModel, node: AstNode, ancestors: reado
   if (range) return { uri: file.uri, path: item.path, range }
 }
 
-function nestedEdge(tree: CrossrefModel, node: AstNode, merged: MergedAnchors,
+/** The file whose definition gives a reference its destination: its own, else the nearest one including it. */
+function definitionFiles(tree: CrossrefModel, root: string): (node: AstNode, ancestors: readonly AstNode[]) => string | undefined {
+  const defined = new Set<string>()
+  const fileOf = (node: AstNode): string | undefined => {
+    const file = node.pos && 'file' in node.pos ? tree.fileOf(node.pos as SourcePosition) : undefined
+    return file === null ? undefined : file?.uri ?? root
+  }
+  walkNodes(tree.targets, node => {
+    if (node.type === 'link_reference_definition') defined.add(fileOf(node) + '\0' + normalizeLabel(String(node.key)))
+  })
+  return (node, ancestors) => {
+    if (typeof node.key !== 'string') return fileOf(node)
+    const key = '\0' + normalizeLabel(node.key)
+    const includes = ancestors.filter(parent => parent.type === 'include').reverse()
+    return [node, ...includes].map(fileOf).find(file => defined.has(file + key))
+  }
+}
+
+function nestedEdge(tree: CrossrefModel, node: AstNode, merged: MergedAnchors, definedIn: () => string | undefined,
   stale?: ReadonlySet<string>): WorkspaceGraphEdge | undefined {
   if (!node.pos || !('file' in node.pos)) return
   if (node.type !== 'include' && node.type !== 'link' && node.type !== 'image') return
   const site = tree.span(node.pos as SourcePosition)
   if (!site) return
   if (node.type !== 'include') {
-    const target = directTarget(node)
+    const target = fileTarget(node)
     const range = merged.indexedRange(site.uri, site.range, stale)
-    const base = fileDirectory(merged.linkBase(site.uri))
-    if (!target || !range || !base) return
+    const file = target && range && definedIn()
+    const base = file && fileDirectory(merged.linkBase(file))
+    if (!base) return
     return fileEdge(site.uri, node.type === 'image' ? 'asset' : 'document-link', { path: target, range }, base)
   }
   const file = tree.fileOf(node.pos as SourcePosition)
-  if (!file || typeof node.path !== 'string' || invalidInclude(node)) return
+  if (!file || typeof node.path !== 'string' || node.path.startsWith('//') || invalidInclude(node)) return
   const range = merged.indexedRange(site.uri, nestedDirectiveRange(file.lines, site.range), stale)
   if (!range) return
   const to = typeof node.file === 'string' ? tree.includedUri(node.file) ?? null : null
