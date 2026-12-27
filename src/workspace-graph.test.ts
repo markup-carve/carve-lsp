@@ -32,3 +32,46 @@ test('generates navigation and computes transitive rebuild impact', () => {
   }])
   assert.deepEqual(rebuildImpact(index, 'file:///ws/a.crv'), ['file:///ws/b.crv', 'file:///ws/c.crv'])
 })
+
+test('a link destination is read as a URL path', () => {
+  const index = new WorkspaceIndex()
+  index.update('file:///ws/My%20Book.crv', '# Book\n', 1)
+  index.update('file:///ws/My%2520Book.crv', '# Literal\n', 1)
+  index.update('file:///ws/chapter.crv', '# Chapter\n', 1)
+  index.update('file:///ws/main.crv', '[A](My%20Book.crv)\n\n[B](chapter.crv?v=1#Chapter)\n\n[top](?v=2)\n', 1)
+  assert.deepEqual(workspaceGraph(index).edges.map(({ key, to }) => ({ key, to })), [
+    { key: 'My%20Book.crv', to: 'file:///ws/My%20Book.crv' },
+    { key: 'chapter.crv?v=1#Chapter', to: 'file:///ws/chapter.crv' },
+  ])
+  for (const name of ['My%20Book', 'chapter']) assert.deepEqual(rebuildImpact(index, `file:///ws/${name}.crv`), ['file:///ws/main.crv'])
+})
+
+test('an include path is a file name, not a URL', () => {
+  const index = new WorkspaceIndex()
+  index.update('file:///ws/a%2520b.crv', 'x\n', 1)
+  index.update('file:///ws/main.crv', '{{ a%20b.crv }}\n', 1)
+  assert.deepEqual(rebuildImpact(index, 'file:///ws/a%2520b.crv'), ['file:///ws/main.crv'])
+})
+
+test('a reference depends on the file its definition names', () => {
+  const index = new WorkspaceIndex()
+  index.update('file:///ws/chapter.crv', '# Chapter\n', 1)
+  index.update('file:///ws/main.crv', '[Chapter][ref] ![Plot][pic]\n\n[ref]: chapter.crv\n[pic]: plot.svg\n', 1)
+  assert.deepEqual(workspaceGraph(index).edges.filter(({ kind }) => kind !== 'reference').map(({ kind, key, to, range }) => ({ kind, key, to, at: range.start })), [
+    { kind: 'asset', key: 'plot.svg', to: null, at: { line: 0, character: 15 } },
+    { kind: 'document-link', key: 'chapter.crv', to: 'file:///ws/chapter.crv', at: { line: 0, character: 0 } },
+  ])
+  assert.deepEqual(rebuildImpact(index, 'file:///ws/chapter.crv'), ['file:///ws/main.crv'])
+  assert.deepEqual(workspaceGraph(index).unresolved.map(({ key }) => key), ['plot.svg'])
+})
+
+test('an image on disk is a resolved dependency, a missing one is not', () => {
+  const index = new WorkspaceIndex()
+  const image = 'file:///ws/images/diagram.png'
+  index.update('file:///ws/a.crv', '![Plot](images/diagram.png) ![Gone](images/gone.png)\n', 1)
+  index.update('file:///ws/b.crv', '[A](a.crv)\n', 1)
+  const options = { exists: (uri: string) => uri === image }
+  assert.deepEqual(workspaceGraph(index, options).unresolved.map(({ key }) => key), ['images/gone.png'])
+  assert.deepEqual(backlinks(index, image, options).map(({ from }) => from), ['file:///ws/a.crv'])
+  assert.deepEqual(rebuildImpact(index, image, options), ['file:///ws/a.crv', 'file:///ws/b.crv'])
+})

@@ -3,7 +3,7 @@ import { portableIncludePaths } from './include-paths.js'
 import { MergedAnchors } from './merged-anchors.js'
 import { diskIncludes } from './disk-includes.js'
 import { ActiveFiles } from './active-files.js'
-import { type Dependency, invalidInclude, continuation, directives, directTarget, directiveInBlock, fileDirectory, fileEdge, scanFileDependencies } from './incoming-files.js'
+import { type Dependency, invalidInclude, continuation, directives, fileTarget, directiveInBlock, fileDirectory, fileEdge, scanFileDependencies } from './incoming-files.js'
 import { type Position, type Range } from 'vscode-languageserver-types'
 import { modelDefinitions, usageDefinitions, type DefinitionLookup } from './definition.js'
 import type { CrossrefModel } from './crossref-model.js'
@@ -43,6 +43,8 @@ export interface GraphOptions {
   includesFor?: (uri: string) => IncludeOptions | undefined
   /** A file's identity: a merge reports the real path, the index the uri the file was opened under. */
   canonical?: (uri: string) => string
+  /** Whether a file the index does not hold, such as an image, is on disk. */
+  exists?: (uri: string) => boolean
 }
 
 /**
@@ -61,6 +63,11 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
   const cache = lookupCache(index, known)
   const edges: WorkspaceGraphEdge[] = []
 
+  const assets = new Map<string, boolean>()
+  const assetExists = (uri: string): boolean => {
+    if (!assets.has(uri)) assets.set(uri, options.exists?.(uri) ?? false)
+    return assets.get(uri)!
+  }
   const anchors = new WorkspaceAnchors(documents.flatMap(doc => doc.tokens), active?.())
   const selected = active?.().chosen
   for (const document of documents) {
@@ -98,7 +105,8 @@ export function workspaceGraph(index: WorkspaceIndex, options: GraphOptions = {}
     local.sort(dependencyOrder(kinds))
     for (const dependency of local) {
       const target = dependency.to && indexedUri(dependency.to)
-      edges.push({ ...dependency, to: target && known.has(target) ? target : null })
+      const found = target && (known.has(target) || dependency.kind === 'asset' && assetExists(target))
+      edges.push({ ...dependency, to: found ? target : null })
     }
   }
 
@@ -356,7 +364,7 @@ function nestedEdge(tree: CrossrefModel, node: AstNode, merged: MergedAnchors,
   const site = tree.span(node.pos as SourcePosition)
   if (!site) return
   if (node.type !== 'include') {
-    const target = directTarget(node)
+    const target = fileTarget(node)
     const range = merged.indexedRange(site.uri, site.range, stale)
     const base = fileDirectory(merged.linkBase(site.uri))
     if (!target || !range || !base) return

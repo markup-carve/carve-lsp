@@ -973,6 +973,7 @@ function openDocumentsByPath(): OpenDocument[] {
 function graphOptions(): GraphOptions {
   const canonical = new Map<string, string>()
   return {
+    exists: (uri) => existsSync(fsPath(uri) ?? ''),
     openUris: documents.keys(), includesFor: lazyIncludeOptions(() => includeGate(), mainCaches),
     canonical: (uri) => {
       let real = canonical.get(uri)
