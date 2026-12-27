@@ -78,7 +78,7 @@ The server communicates over **stdio** (`--stdio` flag).
 
 ### Table code actions
 
-Use **Align table** to line up pipe table cells. **Convert to pipe table** changes CSV or TSV tables, and **Convert to CSV table** changes plain pipe tables. Conversion is offered only when it preserves rendered HTML and every cell's text.
+Use **Align table** to line up pipe table cells. **Convert to pipe table** changes CSV or TSV tables, and **Convert to CSV table** changes plain pipe tables. Conversion is offered only when it preserves rendered HTML, every cell's text and every comment.
 
 With the caret in a pipe table, these actions edit the table and re-align it the way `carve fmt --align-tables` does:
 
@@ -245,7 +245,8 @@ it the Carve way, for a host to bind to Tab and Shift+Tab:
 
 - `indent` nests the item under its previous sibling, at that sibling's
   content column. `outdent` moves it to its parent's level.
-- The item's continuation lines and children move with it.
+- The item's continuation lines and children move with it. A standalone `+` and
+  the block it attaches stay at column zero, where Carve reads them.
 - A bullet keeps its character. An ordered item that starts a child list
   restarts at the style's first ordinal (`1.`, `a.`, `i.`); joining an existing
   child list, or outdenting into an ordered parent list, takes the next ordinal.

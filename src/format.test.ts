@@ -188,3 +188,11 @@ test('continuationEdits writes the closer with the document line ending', () => 
   assert.deepEqual(continuationEdits('::: note\r\n\r\nrest', { line: 1, character: 0 }), [{ range: at(2, 0), newText: ':::\r\n' }])
   assert.deepEqual(continuationEdits('> ::: note\r\n', { line: 1, character: 0 }), [{ range: at(1, 0), newText: '> \r\n> :::' }])
 })
+
+test('a range breaks lines at a lone carriage return', () => {
+  assert.equal(formatRange('A\rB\rC', 1, 1), 'B')
+  assert.equal(formatRange('A\rB\rC', 0, 1), 'A\rB')
+  assert.equal(formatRange('A\rB\nC', 1, 1), 'B')
+  assert.equal(formatRange('A\r\rB\nC', 1, 2), '\rB')
+  assert.equal(formatRange('a\nb\r\nc', 0, 2), 'a\r\nb\r\nc')
+})

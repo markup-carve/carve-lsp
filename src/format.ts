@@ -12,7 +12,7 @@ import { render, lint, parse } from './engine.js'
 import { colonFenceStructure, type FenceSite } from './colon-fences.js'
 import { astColumnToCharacter, astOffsetToIndex, sourceLines } from './position.js'
 import { walkNodes } from './ast-walk.js'
-import { bareMarkerItem, completedItem, listItems, listTree, type ItemSite, type TreeItem } from './list-items.js'
+import { attachedBlocks, bareMarkerItem, completedItem, listItems, listTree, markerAttachments, type ItemSite, type TreeItem } from './list-items.js'
 
 export function formatDocument(source: string): string {
   if (source === '' || source.endsWith('\n')) return source
@@ -26,8 +26,9 @@ export function formatDocument(source: string): string {
 }
 
 export function formatRange(source: string, startLine: number, endLine: number): string {
-  const eol = source.includes('\r\n') ? '\r\n' : '\n'
-  return source.split(/\r?\n/).slice(startLine, endLine + 1).join(eol)
+  // The capture keeps the endings between the lines, at the odd places; a file with CRLF gets no lone line feed.
+  const text = source.split(/(\r\n|\r|\n)/).slice(startLine * 2, endLine * 2 + 1).join('')
+  return source.includes('\r\n') ? text.replace(/(?<!\r)\n/g, '\r\n') : text
 }
 
 /**
@@ -404,8 +405,22 @@ export function listIndentEdits(source: string, line: number, direction: ListInd
   const indent = lead.slice(fixed)
   if (/[^ \t]/.test(indent)) return null
   const shape: Shape = { line, fixed, indent, marker: own[1]!, separator: own[2]!, quotes: (lead.slice(0, fixed).match(/>/g) ?? []).length }
-  // A lone `+` left of the item's marker column is an ancestor's marker (carve#3421).
-  if (indent && Array.from({ length: item.endLine - line }, (_, offset) => completed[line + offset + 1]!).some((entry) => {
+  const attached = attachedBlocks(completed.join('\n'))
+  const held = new Set<number>()
+  for (const [plus, { endLine }] of attached) for (let at = plus; at <= endLine; at++) held.add(at)
+  const markerAttached = markerAttachments(completed.join('\n'))
+  const attachmentsKept = (text: string): boolean => {
+    // The line after an item that is a lone `+` could become its attached block.
+    if (markerAttachments(text).join() !== markerAttached.join()) return false
+    const after = attachedBlocks(text)
+    return after.size === attached.size && [...attached].every(([plus, { endLine, host }]) =>
+      after.get(plus)?.endLine === endLine && after.get(plus)?.host === host)
+  }
+  // A `+` on a marker line attaches a block at column zero, which moving the marker would detach.
+  if (markerAttached.some((at) => at > line && at <= item.endLine)) return null
+  // Any other lone `+` left of the item's marker column is text whose role a move could change.
+  if (indent && Array.from({ length: item.endLine - line }, (_, offset) => completed[line + offset + 1]!).some((entry, offset) => {
+    if (held.has(line + offset + 1)) return false
     let at = 0
     for (let level = 0; level < shape.quotes; level++) {
       const quote = QUOTE_LEVEL.exec(entry.slice(at))
@@ -424,9 +439,10 @@ export function listIndentEdits(source: string, line: number, direction: ListInd
     if (!width) return null
     const marker = indentedMarker(completed, item, previous, shape.marker)
     for (const delta of unique([width, previous.character + width - item.character]).filter((value) => value > 0)) {
-      const result = shiftItem(completed, item, shape, delta, marker)
+      const result = shiftItem(completed, item, shape, delta, marker, attached)
       const after = listTree(result.text)
-      if (after?.get(line)?.parent?.key === previous.key && keepsDescendants(tree!, after, item)) return result.edits
+      if (after?.get(line)?.parent?.key === previous.key && keepsDescendants(tree!, after, item) &&
+        attachmentsKept(result.text)) return result.edits
     }
     return null
   }
@@ -441,11 +457,11 @@ export function listIndentEdits(source: string, line: number, direction: ListInd
   const widths = [item.character - parent.character, parentMarker[0].length]
   for (let width = indent.length; width > 0; width--) widths.push(width)
   for (const removed of unique(widths).filter((value) => value > 0 && value <= indent.length)) {
-    const result = shiftItem(completed, item, shape, -removed, marker)
+    const result = shiftItem(completed, item, shape, -removed, marker, attached)
     const after = listTree(result.text)
     const moved = after?.get(line)
     if (moved && moved.parent?.key === parent.parent?.key && moved.container === parent.container && keepsDescendants(tree!, after!, item) &&
-      !markerOffColumn(result.text, line)) return result.edits
+      attachmentsKept(result.text) && !markerOffColumn(result.text, line)) return result.edits
   }
   return null
 }
@@ -519,9 +535,12 @@ function indentedMarker(lines: string[], item: TreeItem, parent: TreeItem, marke
 /**
  * Moves the item line's marker by `delta` columns (negative removes indent)
  * and writes `marker`; every later line of the item moves with its content
- * column, so it stays in the item when the marker changes width.
+ * column, so it stays in the item when the marker changes width. A `+` at column
+ * zero and the block it attaches stay there, where the engine reads them.
  */
-function shiftItem(lines: string[], item: TreeItem, shape: Shape, delta: number, marker: string): { edits: ContinuationEdit[]; text: string } {
+function shiftItem(
+  lines: string[], item: TreeItem, shape: Shape, delta: number, marker: string, attached: ReturnType<typeof attachedBlocks>,
+): { edits: ContinuationEdit[]; text: string } {
   const edits: ContinuationEdit[] = []
   const next = [...lines]
   const indent = delta > 0 ? shape.indent + ' '.repeat(delta) : shape.indent.slice(0, shape.indent.length + delta)
@@ -532,6 +551,11 @@ function shiftItem(lines: string[], item: TreeItem, shape: Shape, delta: number,
   const shift = delta + marker.length - shape.marker.length
   const content = columns(shape.indent) + shape.marker.length + shape.separator.length
   for (let line = item.line + 1; line <= item.endLine; line++) {
+    const block = attached.get(line)
+    if (block) {
+      line = block.endLine
+      continue
+    }
     const text = lines[line]!
     let at = 0
     let level = 0
@@ -543,8 +567,7 @@ function shiftItem(lines: string[], item: TreeItem, shape: Shape, delta: number,
     }
     // A lazy line (fewer quote markers) or a blank one is left as written.
     if (level < shape.quotes || text.slice(at).trim() === '') continue
-    // Left of the content column sit the item's `+` markers and the blocks they attach,
-    // which stay on the marker column as it moves (carve#3421).
+    // A lazy line left of the content column moves with the marker.
     const width = columns(/^[ \t]*/.exec(text.slice(at))![0]) < content ? delta : shift
     if (width === 0) continue
     if (width > 0) {
