@@ -131,6 +131,9 @@ test('offers one table action at the selected line', () => {
 test('keeps attribute values and row comments while it pads', () => {
   for (const [source, expected] of [
     ['{aligns="left,right,center"}\n|a|b|\n|ccc|d|\n', '{aligns="left,right,center"}\n| a   | b |\n| ccc | d |\n'],
+    ['|a|x|\n  |long|b|\n', '| a    | x |\n| long | b |\n'],
+    ['|a|x|{title="a %% b"}\n|long|b|\n', '| a    | x |{title="a %% b"}\n| long | b |\n'],
+    ['|a|x|{.k} %% note\n|long|b|\n', '| a    | x |{.k} %% note\n| long | b |\n'],
     ['|a|x| %% note\n|long|b|\n', '| a    | x | %% note\n| long | b |\n'],
   ] as const) {
     assert.equal(alignTablesInDocument(source), expected)

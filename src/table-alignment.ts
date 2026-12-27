@@ -38,6 +38,13 @@ export function splitRow(line: string): { marker: string, cells: string[], attrs
   return { marker, cells, attrs: line.slice(start) }
 }
 
+/** The comment behind a row's own attributes, with the space before it. */
+function rowComment(attrs: string): string {
+  const blocks = /^(?:[ \t]*\{(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^}"'])*\})*/.exec(attrs)![0]
+  const rest = attrs.slice(blocks.length)
+  return (blocks ? /^[ \t]+%%(?!%)/ : /^[ \t]*%%(?!%)/).test(rest) ? rest : ''
+}
+
 /** The start of the last backtick run of each length, so a closing run is found without rescanning the line. */
 function lastRunStarts(line: string): Map<number, number> {
   const starts = new Map<number, number>()
@@ -105,7 +112,7 @@ function findTableAlignmentEdits(source: string, firstLine: number, lastLine: nu
     const rows = original.map(line => line.text.slice(prefixLength))
     const written = rows.join('\n') + '\n'
     // The writer moves a comment behind a row to its own line, so it stays out until the cells are padded.
-    const comments = rows.map(row => /(?:^|[ \t])%%(?!%).*$/.exec(splitRow(row)?.attrs ?? '')?.[0] ?? '')
+    const comments = rows.map(row => rowComment(splitRow(row.trimStart())?.attrs ?? ''))
     const bare = rows.map((row, index) => row.slice(0, row.length - comments[index]!.length)).join('\n') + '\n'
     // Alignment pads cells; it does not rewrite a GFM separator row into `|=` cells (CARVE-P11-066).
     const canonical = format(bare)
@@ -113,7 +120,7 @@ function findTableAlignmentEdits(source: string, firstLine: number, lastLine: nu
     const renderedLines = formatted.replace(/\n$/, '').split('\n')
     if (renderedLines.length !== original.length) return false
     // Only rows are padded. An attribute line keeps values the writer drops as unused.
-    const padded = renderedLines.map((line, index) => splitRow(rows[index]!) ? line + comments[index] : rows[index]!)
+    const padded = renderedLines.map((line, index) => splitRow(rows[index]!.trimStart()) ? line + comments[index] : rows[index]!)
     const keeps = render(padded.join('\n') + '\n') === render(written)
     // The writer moved a line, so its own result stands, unless that lost a comment.
     if (!keeps && comments.some(Boolean)) return false
