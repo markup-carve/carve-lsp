@@ -595,3 +595,15 @@ test('a bare empty definition resolves its reference in the diagnostics too (car
   const result = analyzeCarve('[t][r]\n\n[r]:\n')
   assert.deepEqual(result.diagnostics.map((d) => [d.code, d.range.start.line]), [['unresolved-reference-link', 0], ['empty-reference-definition', 2]])
 })
+
+test('migration actions are computed only for the kinds the client asks for', () => {
+  const source = 'This **bold** word.\n\nAnd **more**.\n'
+  const { diagnostics } = analyzeCarve(source, { lint: { upgrade: true } })
+  const titles = (only?: string[], some = diagnostics) => migrationCodeActions('file:///demo.crv', source, some, undefined, only).map((action) => action.kind)
+  assert.deepEqual(titles(), ['quickfix', 'quickfix', 'source.fixAll'])
+  assert.deepEqual(titles(['quickfix']), ['quickfix', 'quickfix'])
+  assert.deepEqual(titles(['source.fixAll']), ['source.fixAll'])
+  assert.deepEqual(titles(['source']), ['source.fixAll'])
+  assert.deepEqual(titles(['source.export']), [])
+  assert.deepEqual(titles(undefined, diagnostics.slice(1)), ['quickfix', 'source.fixAll'])
+})

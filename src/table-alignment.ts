@@ -38,6 +38,13 @@ export function splitRow(line: string): { marker: string, cells: string[], attrs
   return { marker, cells, attrs: line.slice(start) }
 }
 
+/** The comment behind each row, with the space before it. A quoted attribute value may hold a pipe or `%%`, so a table with one gets none. */
+function rowComments(rows: string[]): string[] {
+  const quoted = rows.some(row => /\{[^}]*["']/.test(row))
+  return rows.map(row => quoted ? '' :
+    /^(?:[ \t]*(?:\{[^{}]*\})+(?=[ \t]))?([ \t]*%%(?!%).*)$/.exec(splitRow(row.trimStart())?.attrs ?? '')?.[1] ?? '')
+}
+
 /** The start of the last backtick run of each length, so a closing run is found without rescanning the line. */
 function lastRunStarts(line: string): Map<number, number> {
   const starts = new Map<number, number>()
@@ -102,13 +109,22 @@ function findTableAlignmentEdits(source: string, firstLine: number, lastLine: nu
     const prefixLength = node.pos.startColumn - 1
     const prefixes = original.map(line => line.text.slice(0, prefixLength))
     if (original.length === 0 || original.some(line => line.text.length < prefixLength)) return false
-    const bare = original.map(line => line.text.slice(prefixLength)).join('\n') + '\n'
+    const rows = original.map(line => line.text.slice(prefixLength))
+    const written = rows.join('\n') + '\n'
+    // The writer moves a comment behind a row to its own line, so it stays out until the cells are padded.
+    const comments = rowComments(rows)
+    const bare = rows.map((row, index) => row.slice(0, row.length - comments[index]!.length)).join('\n') + '\n'
     // Alignment pads cells; it does not rewrite a GFM separator row into `|=` cells (CARVE-P11-066).
     const canonical = format(bare)
     const formatted = render(bare) === render(canonical) ? alignCanonicalTable(canonical) : bare
     const renderedLines = formatted.replace(/\n$/, '').split('\n')
     if (renderedLines.length !== original.length) return false
-    const replaced = renderedLines.map((line, index) => prefixes[index] + line +
+    // Only rows are padded. An attribute line keeps values the writer drops as unused.
+    const padded = renderedLines.map((line, index) => splitRow(rows[index]!.trimStart()) ? line + comments[index] : rows[index]!)
+    const keeps = render(padded.join('\n') + '\n') === render(written)
+    // The writer moved a line, so its own result stands, unless that lost a comment.
+    if (!keeps && comments.some(Boolean)) return false
+    const replaced = (keeps ? padded : renderedLines).map((line, index) => prefixes[index] + line +
       (index < renderedLines.length - 1 ? (original[index]?.eol ?? original[0]!.eol) || '\n' : '')).join('')
     const startOffset = original[0]!.start
     const endOffset = original.at(-1)!.start + original.at(-1)!.text.length

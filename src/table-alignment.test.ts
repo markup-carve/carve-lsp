@@ -127,3 +127,24 @@ test('offers one table action at the selected line', () => {
   assert.deepEqual(action?.edit?.changes?.['file:///table.crv'], tableAlignmentEdits(source, 3, 3).map(edit => edit.textEdit))
   assert.equal(tableAlignmentEdits(source, 0, 0).length, 0)
 })
+
+test('leaves a table alone when a comment stands beside a quoted pipe', () => {
+  for (const source of ['|a|x|{only="a|b"} %% note\n|long|b|\n', '|a|x| %% note\n|long|b|{only="long|c"}\n']) {
+    assert.equal(alignTablesInDocument(source), source)
+  }
+})
+
+test('keeps attribute values and row comments while it pads', () => {
+  for (const [source, expected] of [
+    ['{aligns="left,right,center"}\n|a|b|\n|ccc|d|\n', '{aligns="left,right,center"}\n| a   | b |\n| ccc | d |\n'],
+    ['|a|x|\n  |long|b|\n', '| a    | x |\n| long | b |\n'],
+    ['|a|x|{title="a %% b"}\n|long|b|\n', '| a    | x |{title="a %% b"}\n| long | b |\n'],
+    ['|a|x| {.k} %% note\n|long|b|\n', '| a    | x |{.k} %% note\n| long | b |\n'],
+    ['|a|x|{.k} %% note\n|long|b|\n', '| a    | x |{.k} %% note\n| long | b |\n'],
+    ['|a|x| %% note\n|long|b|\n', '| a    | x | %% note\n| long | b |\n'],
+  ] as const) {
+    assert.equal(alignTablesInDocument(source), expected)
+    assert.equal(alignTablesInDocument(expected), expected)
+    assert.equal(render(expected), render(source))
+  }
+})

@@ -231,16 +231,17 @@ const TASK = /^\[[ xX_>\/!?-]\]( [ \t]*|$)/
 // A marker and its separator alone on a line, as the continuation writes it. A
 // lone `-` with no separator is left alone: it may be prose. The separator must
 // open with a space and roman numerals are single-case, as the parser reads them;
-// `-<tab>` or `iV.` is text and must not be deleted. Only bullets carry a task
-// box; after an ordered marker `[ ]` is text.
-const BARE_MARKER = /^[ \t]*(?:[-*] [ \t]*(?:\[ \] [ \t]*)?|(?:\.|(?:[0-9]+|[A-Za-z]|[ivxlcdm]+|[IVXLCDM]+)[.)]) [ \t]*)$/
+// `-<tab>` or `iV.` is text and must not be deleted.
+// An ordered task box needs one space before it, two after an uppercase `A.`; with any other gap it is text.
+const BARE = String.raw`(?:[-*] [ \t]*(?:\[ \] [ \t]*)?|(?:\.|(?:[0-9]+|[a-z]|[ivxlcdm]+)[.)]|(?:[A-Z]|[IVXLCDM]+)\)) (?:\[ \] )?[ \t]*|(?:[A-Z]|[IVXLCDM]+)\. (?: \[ \] )?[ \t]*)`
+const BARE_MARKER = new RegExp(`^[ \\t]*${BARE}$`)
 
 /**
  * A content-less marker as the continuation writes it (`- `, `- [ ] `, `2. `,
- * `: `), tested on the text after the quote prefix and indent. For hosts that
+ * `2. [ ] `, `: `), tested on the text after the quote prefix and indent. For hosts that
  * remove it on Backspace or hide it from a preview until content lands.
  */
-export const BARE_CONTINUATION_MARKER = /^(?:[-*] [ \t]*(?:\[ \] [ \t]*)?|(?:\.|(?:[0-9]+|[A-Za-z]|[ivxlcdm]+|[IVXLCDM]+)[.)]) [ \t]*|: +)$/
+export const BARE_CONTINUATION_MARKER = new RegExp(`^(?:${BARE}|: +)$`)
 
 /**
  * Enter after a list item writes the next marker; Enter after a content-less
@@ -461,9 +462,71 @@ export function listIndentEdits(source: string, line: number, direction: ListInd
     const after = listTree(result.text)
     const moved = after?.get(line)
     if (moved && moved.parent?.key === parent.parent?.key && moved.container === parent.container && keepsDescendants(tree!, after!, item) &&
-      attachmentsKept(result.text) && !markerOffColumn(result.text, line)) return result.edits
+      attachmentsKept(result.text) && !markerOffColumn(result.text, line)) {
+      const adopted = adoptSiblings(completed, tree!, item, shape, result, attached)
+      return adopted && attachmentsKept(adopted.text) ? adopted.edits : result.edits
+    }
   }
   return null
+}
+
+/**
+ * The siblings below an un-nested item become its children: they move to its new content
+ * column, and ordered ones count from the start, since Carve reads `2.` below a paragraph line
+ * as text. Returns null when nothing changes or the parser disagrees.
+ */
+function adoptSiblings(
+  lines: string[], before: Map<number, TreeItem>, item: TreeItem, shape: Shape, moved: { edits: ContinuationEdit[]; text: string },
+  attached: ReturnType<typeof attachedBlocks>,
+): { edits: ContinuationEdit[]; text: string } | null {
+  const siblings = item.list.items.slice(item.list.items.indexOf(item) + 1)
+  const own = listTree(moved.text)?.get(item.line)
+  if (!own || siblings.length === 0) return null
+  const next = moved.text.split('\n')
+  const content = own.character + ITEM_MARKER.exec(next[item.line]!.slice(own.character))![0].length
+  // Behind the container's prefix, though tabs stop at columns of the whole line.
+  const width = (end: number) => columns(next[item.line]!.slice(0, end).replace(/[^\t]/g, ' '))
+  const column = width(content) - width(shape.fixed)
+  const child = item.lists.at(-1)
+  const joined = child?.ordered && child.delim === item.list.delim && child.olType === item.list.olType &&
+    child.items.at(-1)!.endLine === item.endLine ? child.items.at(-1) : undefined
+  let ordinal = joined && ordinalAt(lines, joined)
+  // A list that repeats one number keeps doing so.
+  const repeats = ordinalAt(lines, siblings[0]!) === ordinalAt(lines, item) || (joined !== undefined && ordinal === undefined)
+  const edits = [...moved.edits]
+  for (const sibling of siblings) {
+    const line = lines[sibling.line]!
+    const parts = ITEM_MARKER.exec(line.slice(sibling.character))
+    const fixed = CONTAINER_LEAD.exec(line.slice(0, sibling.character))![0].length
+    const indent = line.slice(fixed, sibling.character)
+    if (!parts || /[^ ]/.test(indent)) return null
+    let marker = parts[1]!
+    if (!repeats && item.list.ordered) {
+      const count = ordinal === undefined ? item.list.olType ?? '1' : increment(ordinal, item.list.olType)
+      if (count === null) return null
+      ordinal = count
+      // A bare `.` counts too, but stays as written.
+      const written = ordinalOf(marker)
+      if (written) marker = count + written.delim
+    }
+    const delta = column - indent.length
+    if (delta === 0 && marker === parts[1]) continue
+    // Spaces before a tab do not move the text behind it by as many columns.
+    if (delta !== 0 || marker.length !== parts[1]!.length) {
+      for (let at = sibling.line + 1; at <= sibling.endLine; at++) if (/^[ >]*\t/.test(lines[at]!)) return null
+    }
+    shiftLines(next, edits, sibling, { ...shape, line: sibling.line, fixed, indent, marker: parts[1]!, separator: parts[2]! }, delta, marker, attached)
+  }
+  if (edits.length === moved.edits.length) return null
+  const text = next.join('\n')
+  const after = listTree(text)
+  const parent = after?.get(item.line)
+  return parent && keepsDescendants(before, after!, item) && siblings.every((sibling) =>
+    after!.get(sibling.line)?.parent?.key === parent.key && keepsDescendants(before, after!, sibling)) ? { edits, text } : null
+}
+
+function ordinalAt(lines: string[], item: TreeItem): string | undefined {
+  return ordinalOf(ITEM_MARKER.exec(lines[item.line]!.slice(item.character))?.[1] ?? '')?.ordinal
 }
 
 /** A partial outdent can land between two columns, which the engine reads but lints (PART 9 §24). */
@@ -543,6 +606,14 @@ function shiftItem(
 ): { edits: ContinuationEdit[]; text: string } {
   const edits: ContinuationEdit[] = []
   const next = [...lines]
+  shiftLines(next, edits, item, shape, delta, marker, attached)
+  return { edits, text: next.join('\n') }
+}
+
+/** `shiftItem` in place, for several items of one document. */
+function shiftLines(
+  next: string[], edits: ContinuationEdit[], item: TreeItem, shape: Shape, delta: number, marker: string, attached: ReturnType<typeof attachedBlocks>,
+): void {
   const indent = delta > 0 ? shape.indent + ' '.repeat(delta) : shape.indent.slice(0, shape.indent.length + delta)
   const replacement = indent + marker + shape.separator
   const end = shape.fixed + shape.indent.length + shape.marker.length + shape.separator.length
@@ -556,7 +627,7 @@ function shiftItem(
       line = block.endLine
       continue
     }
-    const text = lines[line]!
+    const text = next[line]!
     let at = 0
     let level = 0
     while (level < shape.quotes) {
@@ -580,7 +651,6 @@ function shiftItem(
       next[line] = text.slice(0, at) + text.slice(at + removable)
     }
   }
-  return { edits, text: next.join('\n') }
 }
 
 function nextMarker(written: string, item: ItemSite): string | null {
@@ -589,12 +659,14 @@ function nextMarker(written: string, item: ItemSite): string | null {
   const bullet = BULLET.exec(line)
   if (bullet) return bullet[1]! + bullet[2]! + bullet[3]! + taskBox(line.slice(bullet[0].length))
   const dot = BARE_DOT.exec(line)
-  if (dot) return dot[1]! + dot[2]! + dot[3]!
+  if (dot) return dot[1]! + dot[2]! + dot[3]! + orderedTaskBox(written)
   const ordered = ORDERED.exec(line)
   if (!ordered || ordered[3] !== item.delim) return null
   const [, indent, ordinal, delim, separator] = ordered as unknown as [string, string, string, string, string]
   const next = increment(ordinal, item.olType)
   if (next === null) return null
+  const box = orderedTaskBox(written)
+  if (box) return indent + next + delim + (delim === '.' && /^[A-Z]/.test(next) ? '  ' : ' ') + box
   // Keep the content column when the marker changes width (9. -> 10., iii. -> iv.),
   // but never drop below the minimum: two spaces after a letter or roman `.`
   // marker (carve#4811), one otherwise. A tab separator is copied as written.
@@ -602,6 +674,12 @@ function nextMarker(written: string, item: ItemSite): string | null {
   const minimum = delim === '.' && !/^[0-9]+$/.test(next) ? 2 : 1
   const gap = /\t/.test(separator) ? separator : ' '.repeat(Math.max(minimum, width - next.length - delim.length))
   return indent + next + delim + gap
+}
+
+function orderedTaskBox(written: string): string {
+  const marker = /^[ \t]*(?:\.|([0-9]+|[A-Za-z]+)[.)])(?:\{(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^}"'])*\})?( +)/.exec(written)
+  if (!marker || marker[2]!.length !== (/^[ \t]*[A-Z]+\./.test(written) ? 2 : 1)) return ''
+  return taskBox(written.slice(marker[0].length))
 }
 
 function taskBox(body: string): string {
