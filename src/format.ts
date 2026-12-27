@@ -484,7 +484,9 @@ function adoptSiblings(
   if (!own || siblings.length === 0) return null
   const next = moved.text.split('\n')
   const content = own.character + ITEM_MARKER.exec(next[item.line]!.slice(own.character))![0].length
-  const column = columns(next[item.line]!.slice(shape.fixed, content).replace(/[^\t]/g, ' '))
+  // Behind the container's prefix, though tabs stop at columns of the whole line.
+  const width = (end: number) => columns(next[item.line]!.slice(0, end).replace(/[^\t]/g, ' '))
+  const column = width(content) - width(shape.fixed)
   const child = item.lists.at(-1)
   const joined = child?.ordered && child.delim === item.list.delim && child.olType === item.list.olType &&
     child.items.at(-1)!.endLine === item.endLine ? child.items.at(-1) : undefined
@@ -497,7 +499,7 @@ function adoptSiblings(
     const parts = ITEM_MARKER.exec(line.slice(sibling.character))
     const fixed = CONTAINER_LEAD.exec(line.slice(0, sibling.character))![0].length
     const indent = line.slice(fixed, sibling.character)
-    if (!parts || fixed !== shape.fixed || /[^ ]/.test(indent)) return null
+    if (!parts || /[^ ]/.test(indent)) return null
     let marker = parts[1]!
     if (!repeats && item.list.ordered) {
       const count = ordinal === undefined ? item.list.olType ?? '1' : increment(ordinal, item.list.olType)
@@ -671,7 +673,7 @@ function nextMarker(written: string, item: ItemSite): string | null {
 }
 
 function orderedTaskBox(written: string): string {
-  const marker = /^[ \t]*(?:\.|([0-9]+|[A-Za-z]+)[.)])(?:\{[^}\n]*\})?( +)/.exec(written)
+  const marker = /^[ \t]*(?:\.|([0-9]+|[A-Za-z]+)[.)])(?:\{(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^}"'])*\})?( +)/.exec(written)
   if (!marker || marker[2]!.length !== (/^[ \t]*[A-Z]+\./.test(written) ? 2 : 1)) return ''
   return taskBox(written.slice(marker[0].length))
 }

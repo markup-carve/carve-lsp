@@ -47,6 +47,7 @@ test('Enter after a list item writes the next marker', () => {
     ['1.{.c} [x] item', '2. [ ] '],
     ['A.{.c}  [x] item', 'B.  [ ] '],
     ['1.{.c}  [x] item', '2. '],
+    ['1.{title="} [x] foo"} item', '2. '],
     ['. [x] item', '. [ ] '],
     // With a wider gap the box is text.
     ['1.  [x] item', '2.  '],

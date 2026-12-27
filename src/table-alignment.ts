@@ -38,11 +38,15 @@ export function splitRow(line: string): { marker: string, cells: string[], attrs
   return { marker, cells, attrs: line.slice(start) }
 }
 
-/** The comment behind a row's own attributes, with the space before it. */
-function rowComment(attrs: string): string {
-  const blocks = /^(?:[ \t]*\{(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^}"'])*\})*/.exec(attrs)![0]
-  const rest = attrs.slice(blocks.length)
-  return (blocks ? /^[ \t]+%%(?!%)/ : /^[ \t]*%%(?!%)/).test(rest) ? rest : ''
+/** The comment behind a row's last cell, with the space before it. The engine tells it from `%%` in an attribute. */
+function rowComment(row: string): string {
+  const cells = splitRow(row)
+  if (!cells) return ''
+  for (const { index } of cells.attrs.matchAll(/(?:^|[ \t]+)%%(?!%)/g)) {
+    const comment = cells.attrs.slice(index)
+    if (render(row) === render(row.slice(0, row.length - comment.length))) return comment
+  }
+  return ''
 }
 
 /** The start of the last backtick run of each length, so a closing run is found without rescanning the line. */
@@ -112,7 +116,7 @@ function findTableAlignmentEdits(source: string, firstLine: number, lastLine: nu
     const rows = original.map(line => line.text.slice(prefixLength))
     const written = rows.join('\n') + '\n'
     // The writer moves a comment behind a row to its own line, so it stays out until the cells are padded.
-    const comments = rows.map(row => rowComment(splitRow(row.trimStart())?.attrs ?? ''))
+    const comments = rows.map(row => rowComment(row.trimStart()))
     const bare = rows.map((row, index) => row.slice(0, row.length - comments[index]!.length)).join('\n') + '\n'
     // Alignment pads cells; it does not rewrite a GFM separator row into `|=` cells (CARVE-P11-066).
     const canonical = format(bare)
