@@ -272,7 +272,7 @@ test('CONTROL: switched off, includes resolve nowhere', () => {
   assert.equal(off.target, undefined)
 })
 
-test('a relative includeRoot reads nothing outside the workspace folder, in the preview and the exports', async (context) => {
+test('a relative includeRoot reads nothing outside the workspace folder, in the preview and the exports', async () => {
   const built = tree()
   const secret = path.join(built.project, 'outside', 'secret.crv')
   symlinkSync(path.join(built.project, 'outside'), path.join(built.workspace, 'chapters', 'out'))
@@ -280,7 +280,6 @@ test('a relative includeRoot reads nothing outside the workspace folder, in the 
   const workspaceUri = pathToFileURL(built.workspace).toString()
   const outputs = async (includes: Record<string, unknown>, text: string, workspaceTrusted = true): Promise<string> => {
     const client = LspStdioClient.spawnServer(serverPath, built.project)
-    context.after(() => client.stop())
     await client.request('initialize', {
       processId: null,
       capabilities: { workspace: { workspaceEdit: { documentChanges: true, resourceOperations: ['create'] } } },
@@ -295,6 +294,7 @@ test('a relative includeRoot reads nothing outside the workspace folder, in the 
     const actions = await client.request('textDocument/codeAction', {
       textDocument: { uri }, range: { start: at, end: at }, context: { diagnostics: [], only: ['source.export'] },
     }) as unknown[]
+    await client.stop()
     assert.equal(actions.length, 2)
     return JSON.stringify([preview, actions])
   }

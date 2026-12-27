@@ -287,12 +287,10 @@ test('a whitespace-only includeRoot is read as absent too', () => {
   assert.equal(settings.includeRoot, undefined)
 })
 
-test('a relative includeRoot is kept, to be resolved per workspace folder', () => {
-  const settings = readIncludeSettings({
-    carve: { includes: { enabled: 'on', includeRoot: 'docs' } },
-  }, undefined, ['/ws'])
-  assert.equal(settings.includeRoot, 'docs')
-  assert.equal(readIncludeSettings({ carve: { includes: { includeRoot: 'docs' } } }).includeRoot, undefined)
+test('a relative includeRoot without a workspace folder is read as absent', () => {
+  const settings = readIncludeSettings({ carve: { includes: { enabled: 'on', includeRoot: 'docs' } } })
+  assert.equal(settings.includeRoot, undefined)
+  assert.equal(settings.folderRoots, undefined)
 })
 
 test('dropping a blank includeRoot does not disable includes', () => {
@@ -345,7 +343,7 @@ test('a relative includeRoot resolves against the workspace folder of the docume
   const other = workspace()
   const input = (base: string, includeRoot: string, workspaceRoots = [dir, other]) => ({
     uri: pathToFileURL(path.join(base, 'docs/main.crv')).href,
-    settings: { enabled: 'on' as const, includeRoot },
+    settings: readIncludeSettings({ carve: { includes: { enabled: 'on', includeRoot } } }, undefined, workspaceRoots),
     workspaceTrusted: true,
     workspaceRoots,
   })
@@ -359,6 +357,17 @@ test('a relative includeRoot resolves against the workspace folder of the docume
     assert.equal(includeOptionsFor(input(dir, value))?.includeRoot, dir, value)
     assert.equal(previewIncludeOptionsFor(input(dir, value)), undefined, value)
   }
+  // Removed or replaced by a link later: off, not the wider workspace.
+  const later = input(dir, 'chapters')
+  assert.equal(includeOptionsFor(later)?.includeRoot, dir)
+  mkdirSync(path.join(dir, 'chapters'))
+  const chapters = input(dir, 'chapters')
+  assert.equal(includeOptionsFor(chapters)?.includeRoot, path.join(dir, 'chapters'))
+  rmSync(path.join(dir, 'chapters'), { recursive: true })
+  assert.equal(includeOptionsFor(chapters), undefined)
+  symlinkSync(other, path.join(dir, 'chapters'))
+  assert.equal(includeOptionsFor(chapters), undefined)
+  assert.equal(previewIncludeOptionsFor(chapters), undefined)
   // No workspace folder: the document's own directory, as without the setting.
   assert.equal(includeOptionsFor(input(dir, 'docs', []))?.includeRoot, path.join(dir, 'docs'))
   assert.equal(previewIncludeOptionsFor(input(dir, '.', [])), undefined)
