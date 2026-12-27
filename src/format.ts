@@ -12,7 +12,7 @@ import { render, lint, parse } from './engine.js'
 import { colonFenceStructure, type FenceSite } from './colon-fences.js'
 import { astColumnToCharacter, astOffsetToIndex, sourceLines } from './position.js'
 import { walkNodes } from './ast-walk.js'
-import { attachedBlocks, bareMarkerItem, completedItem, listItems, listTree, type ItemSite, type TreeItem } from './list-items.js'
+import { attachedBlocks, bareMarkerItem, completedItem, listItems, listTree, markerAttachments, type ItemSite, type TreeItem } from './list-items.js'
 
 export function formatDocument(source: string): string {
   if (source === '' || source.endsWith('\n')) return source
@@ -375,8 +375,6 @@ const ITEM_MARKER = /^([-*.]|(?:[0-9]+|[A-Za-z]+)[.)])((?:\{[^}\n]*\})?[ \t]+)/
 // The part of a line's lead that belongs to containers (quotes, a footnote
 // label, a description colon), which indenting never touches.
 const CONTAINER_LEAD = /^(?:[ \t]*> ?)*(?:[ \t]*\[\^[^\]]*\]: +|[ \t]*: +)?/
-// An item whose marker line holds only the `+` that attaches the next line.
-const MARKER_PLUS = /^[ \t>]*(?:[-*+]|[^\s>]*[.)])[ \t]+\+[ \t]*$/
 const QUOTE_LEVEL = /^[ \t]*> ?/
 
 /**
@@ -414,8 +412,8 @@ export function listIndentEdits(source: string, line: number, direction: ListInd
     return after.size === attached.size && [...attached].every(([plus, { endLine, host }]) =>
       after.get(plus)?.endLine === endLine && after.get(plus)?.host === host)
   }
-  // Moving that marker line would detach its block, which starts at column zero.
-  if (completed.slice(line, item.endLine + 1).some((entry, offset) => MARKER_PLUS.test(entry) && /^\S/.test(completed[line + offset + 1] ?? ''))) return null
+  // A `+` on a marker line attaches a block at column zero, which moving the marker would detach.
+  if (markerAttachments(completed.join('\n')).some((at) => at > line && at <= item.endLine)) return null
   // Any other lone `+` left of the item's marker column is text whose role a move could change.
   if (indent && Array.from({ length: item.endLine - line }, (_, offset) => completed[line + offset + 1]!).some((entry, offset) => {
     if (held.has(line + offset + 1)) return false

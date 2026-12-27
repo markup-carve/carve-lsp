@@ -95,8 +95,13 @@ test('a move that would detach an attached block or attach other text is decline
     ['- a\n  - x\n  - b\n+\nP\n    - +\n| one |\n', 2, 'indent'],
     ['- a\n- b\n\n  - +\n| one |\n', 1, 'indent'],
     ['- a\n- +\n| one |\n', 1, 'indent'],
+    ['- a\n- [ ] +\n| one |\n', 1, 'indent'],
+    ['- a\n-{.c} +\n| one |\n', 1, 'indent'],
     ['- a\n  - b\n+\n| t |\n    more\n  +\n%%%\nsecret\n%%%\n', 1, 'outdent'],
   ] as const) assert.equal(listIndentEdits(source, line, direction), null, JSON.stringify(source))
+  const fence = '- a\n- b\n+\n```\n- +\nx\n```\n'
+  assert.equal(apply(fence, listIndentEdits(fence, 1, 'indent')!), '- a\n  - b\n+\n```\n- +\nx\n```\n')
+  assert.equal(apply('- a\n- +\n- c\n', listIndentEdits('- a\n- +\n- c\n', 1, 'indent')!), '- a\n  - +\n- c\n')
   const block = '- a\n- b\n+\n%%%\nc\n%%%\n'
   assert.equal(apply(block, listIndentEdits(block, 1, 'indent')!), '- a\n  - b\n+\n%%%\nc\n%%%\n')
 })

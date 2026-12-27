@@ -224,4 +224,16 @@ export function attachedBlocks(source: string): Map<number, { endLine: number; h
   return attached
 }
 
+/** The first line, zero-based, of each column-zero block that a `+` on an item's marker line attaches. */
+export function markerAttachments(source: string): number[] {
+  const found: number[] = []
+  if (!/[ \t]\+[ \t]*$/m.test(source)) return found
+  walkNodes(resolvedDocument(source), (node, ancestors) => {
+    const host = ancestors.at(-1)
+    if (host?.type === 'list_item' && node === (host.children as unknown[])[0] && node.pos?.startColumn === 1 &&
+      node.pos.startLine! > host.pos!.startLine!) found.push(node.pos.startLine! - 1)
+  })
+  return found
+}
+
 const STANDALONE_PLUS = /^\+[ \t]*$/
