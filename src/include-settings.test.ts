@@ -368,6 +368,15 @@ test('a relative includeRoot resolves against the workspace folder of the docume
   symlinkSync(other, path.join(dir, 'chapters'))
   assert.equal(includeOptionsFor(chapters), undefined)
   assert.equal(previewIncludeOptionsFor(chapters), undefined)
+  rmSync(path.join(dir, 'chapters'))
+  writeFileSync(path.join(dir, 'chapters'), 'A file.\n')
+  assert.equal(includeOptionsFor(chapters), undefined)
+  // The value may name a link inside the folder, which counts as long as it exists.
+  symlinkSync(path.join(dir, 'docs'), path.join(dir, 'alias'))
+  const alias = input(dir, 'alias')
+  assert.equal(includeOptionsFor(alias)?.includeRoot, path.join(dir, 'docs'))
+  rmSync(path.join(dir, 'alias'))
+  assert.equal(includeOptionsFor(alias), undefined)
   // No workspace folder: the document's own directory, as without the setting.
   assert.equal(includeOptionsFor(input(dir, 'docs', []))?.includeRoot, path.join(dir, 'docs'))
   assert.equal(previewIncludeOptionsFor(input(dir, '.', [])), undefined)

@@ -30,8 +30,8 @@ export interface IncludeSettings {
    */
   includeRoot?: string
   /**
-   * The canonical directory a relative `includeRoot` names in each workspace
-   * folder, resolved once when the settings arrive. See {@link usableIncludeRoot}.
+   * A relative `includeRoot`, for each workspace folder where it named a usable
+   * directory when the settings arrived. See {@link usableIncludeRoot}.
    */
   folderRoots?: Map<string, string>
   /** Allow absolute include paths, still subject to root containment. */
@@ -64,7 +64,7 @@ export function readIncludeSettings(raw: unknown, log?: (message: string) => voi
     for (const folder of workspaceRoots.length > 0 ? new Set(workspaceRoots) : [undefined]) {
       const { root, ignored } = usableIncludeRoot(configuredRoot, folder)
       if (root === configuredRoot) settings.includeRoot = root
-      else if (root !== undefined && folder !== undefined) (settings.folderRoots ??= new Map()).set(folder, root)
+      else if (root !== undefined && folder !== undefined) (settings.folderRoots ??= new Map()).set(folder, configuredRoot)
       if (ignored) log?.(ignoredIncludeRootMessage(configuredRoot, ignored, folder))
       if (ignored === 'blank') break
     }
@@ -198,7 +198,10 @@ export function includeOptionsFor(input: IncludeGateInput): IncludeOptions | und
   if (documentPath === undefined) return undefined
 
   const folder = workspaceRootFor(documentPath, input.workspaceRoots)
-  const relativeRoot = folder === undefined ? undefined : input.settings.folderRoots?.get(folder)
+  const relative = folder === undefined ? undefined : input.settings.folderRoots?.get(folder)
+  const relativeRoot = relative === undefined ? undefined : usableIncludeRoot(relative, folder).root
+  // It was usable when the settings arrived: off, not the wider workspace.
+  if (relative !== undefined && relativeRoot === undefined) return undefined
   // An unusable root counts as absent, so it takes the fallback of an omitted key.
   const declared = usableIncludeRoot(input.settings.includeRoot ?? '').root ?? relativeRoot ?? folder
   const configured = declared ?? dirname(documentPath)
@@ -214,8 +217,6 @@ export function includeOptionsFor(input: IncludeGateInput): IncludeOptions | und
   } catch {
     return undefined
   }
-  // Replaced by a link since the settings arrived: it may lead out of the folder.
-  if (configured === relativeRoot && root !== relativeRoot) return undefined
 
   let resolver
   try {
@@ -248,7 +249,7 @@ export function previewIncludeOptionsFor(input: IncludeGateInput): IncludeOption
   const documentPath = fsPath(input.uri)
   if (documentPath === undefined) return undefined
   const folder = workspaceRootFor(documentPath, input.workspaceRoots)
-  const relativeRoot = folder === undefined ? undefined : input.settings.folderRoots?.get(folder)
-  if (usableIncludeRoot(input.settings.includeRoot ?? '').root === undefined && relativeRoot === undefined) return undefined
+  const relative = folder === undefined ? undefined : input.settings.folderRoots?.get(folder)
+  if (usableIncludeRoot(input.settings.includeRoot ?? '').root === undefined && relative === undefined) return undefined
   return includeOptionsFor(input)
 }
