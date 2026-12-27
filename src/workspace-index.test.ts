@@ -478,3 +478,18 @@ test('a fence-like run in a quoted title does not hide the opener behind a stale
   assert.deepEqual(index.diagnostics('file:///a.crv').map(({ code }) => code), [])
   assert.deepEqual(index.definitions('heading', 'x').map((definition) => definition.range.start), [{ line: 1, character: 17 }])
 })
+
+test('declaration lookups follow every change of the index', () => {
+  const index = new WorkspaceIndex()
+  index.update('file:///a.crv', '[t][k]\n\n[k]: /a\n\nSee </#Cafe\u0301>.\n', 1)
+  index.update('file:///b.crv', '[t][k]\n', 1)
+  const codes = (name: string) => index.diagnostics(`file:///${name}.crv`).map(({ code }) => code)
+  assert.deepEqual([codes('a'), codes('b')], [['workspace-unresolved-heading'], ['workspace-unresolved-linkref']])
+  index.update('file:///b.crv', '# Caf\u00e9\n\n[t][k]\n\n[k]: /b\n', 2)
+  assert.deepEqual([codes('a'), codes('b')], [[], []])
+  assert.equal(index.definitions('linkref', 'k').length, 2)
+  assert.equal(index.definitions('linkref', 'k', 'file:///a.crv').length, 1)
+  index.remove('file:///b.crv')
+  assert.equal(index.definitions('linkref', 'k').length, 1)
+  assert.deepEqual(codes('a'), ['workspace-unresolved-heading'])
+})

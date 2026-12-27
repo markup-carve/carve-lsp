@@ -98,3 +98,26 @@ test('a pull still naming a deleted file is answered, and the same pull again is
   const next = (answered as { items: Report[] }).items.map((item) => ({ uri: item.uri, value: item.resultId }))
   assert.equal(await settle(client.request('workspace/diagnostic', { previousResultIds: next }), 500), 'pending')
 })
+
+test('a reference to an included heading is resolved, and follows the include setting', async (context) => {
+  const root = mkdtempSync(join(tmpdir(), 'ws-diag-include-'))
+  writeFileSync(join(root, 'chapter.crv'), '# Chapter\n')
+  writeFileSync(join(root, 'main.crv'), '{{ chapter.crv }}\n\n[Chapter][] and [Gone][]\n')
+  const client = LspStdioClient.spawnServer(fileURLToPath(new URL('./server.js', import.meta.url)))
+  context.after(() => client.stop())
+  const settings = (enabled: string) => ({ carve: { includes: { enabled, includeRoot: root } } })
+  await client.request('initialize', {
+    processId: null, capabilities: {}, workspaceFolders: [{ uri: pathToFileURL(root).href, name: 'w' }], initializationOptions: settings('on'),
+  })
+  client.notify('initialized', {})
+  const messages = (reports: { items: Report[] }) => reports.items.flatMap((item) => item.items ?? []).map((item) => (item as { message?: string }).message)
+  const first = await client.request('workspace/diagnostic', { previousResultIds: [] }) as { items: Report[] }
+  assert.deepEqual(messages(first), ['No linkref declaration named "Gone" exists in the workspace.'])
+  const held = client.request('workspace/diagnostic', {
+    previousResultIds: first.items.map((item) => ({ uri: item.uri, value: item.resultId })),
+  }) as Promise<{ items: Report[] }>
+  client.notify('workspace/didChangeConfiguration', { settings: settings('off') })
+  const woken = await settle(held, 3_000)
+  assert.notEqual(woken, 'pending')
+  assert.equal(messages(woken as { items: Report[] }).length, 2)
+})
