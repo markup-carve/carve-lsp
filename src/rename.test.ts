@@ -58,6 +58,14 @@ test('a definition is not renamed onto the label of a heading reference', () => 
   assert.equal(renameEdits(URI, source, { line: 4, character: 1 }, 'Title'), null)
 })
 
+test('a rename that would capture an unbound reference or make a task mark is declined', () => {
+  const bound = '{{ child.crv }}\n\n[go][B] and [x][A]\n\n[A]: /first\n'
+  assert.equal(renameEdits(URI, bound, { line: 4, character: 1 }, 'B'), null)
+  const task = '- [a] hi\n\n[a]: /go\n'
+  assert.equal(renameEdits(URI, task, { line: 2, character: 1 }, 'x'), null)
+  assert.equal(renameEdits(URI, task, { line: 2, character: 1 }, 'b')?.changes?.[URI]?.length, 2)
+})
+
 test('a label without a definition may take the name of one', () => {
   const source = '[x][typo]\n\n[site]: /go\n'
   assert.equal(renameEdits(URI, source, { line: 0, character: 5 }, 'site')?.changes?.[URI]?.length, 1)

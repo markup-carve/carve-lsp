@@ -217,3 +217,15 @@ test('a rename across files does not count the byte order mark of a saved file',
     { start: { line: 0, character: 6 }, end: { line: 0, character: 9 } },
   ])
 })
+
+test('a stale disk alias of an open file takes no name', () => {
+  const index = new WorkspaceIndex()
+  const source = 'See [@a].\n\n[@a]: First\n'
+  index.update('file:///real.crv', '[@b]: Second\n', 'disk:1')
+  index.update('file:///alias.crv', 'Empty\n', 1)
+  index.update('file:///main.crv', source, 1)
+  const canonical = (uri: string) => uri === 'file:///alias.crv' ? 'file:///real.crv' : uri
+  const edit = renameRequest(index, 'file:///main.crv', source, { line: 0, character: 6 }, 'b', undefined, undefined, canonical,
+    ['file:///alias.crv', 'file:///main.crv'])
+  assert.equal(edit?.changes?.['file:///main.crv']?.length, 2)
+})

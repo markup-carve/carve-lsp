@@ -55,8 +55,8 @@ export function renameEdits(
 export function labelRenamePreserves(
   source: string, model: () => ReferenceModel, kind: ReferenceSite['kind'], edits: TextEdit[], newName: string,
 ): boolean {
-  // A plain word the document never writes can neither collide nor change the parse.
-  if (/^[\w-]+$/.test(newName) && !source.includes(newName)) return true
+  // A plain word the document never writes can neither collide nor change the parse; one character can be a task mark.
+  if (/^[\w-]{2,}$/.test(newName) && !source.includes(newName)) return true
   const place = (range: Range): string => `${range.start.line}:${range.start.character}`
   const renamed = new Set(edits.map((edit) => place(edit.range)))
   const before = model().sites.filter((site) => site.kind === kind)
@@ -67,5 +67,5 @@ export function labelRenamePreserves(
   const key = after[before.findIndex(isRenamed)]!.key
   return before.every((site, at) => site.declaration === after[at]!.declaration && (isRenamed(site)
     ? after[at]!.key === key
-    : after[at]!.key === site.key && !(site.declaration && site.key === key)))
+    : after[at]!.key === site.key && site.key !== key))
 }

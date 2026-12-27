@@ -227,18 +227,18 @@ export function renameRequest(
     return labelRenamePreserves(source, () => context?.plain ?? referenceModel(source), cursor.kind, kept.changes[uri] ?? [], newName) ? kept : null
   }
   if (cursor.kind === 'citation' || cursor.kind === 'snippet') {
-    return takenName(index, cursor, newName, Object.keys(kept.changes), canonical) ? null : kept
+    return takenName(index, cursor, newName, Object.keys(kept.changes), merged, canonical) ? null : kept
   }
   return kept
 }
 
 /** Whether another definition already holds the new name of a defined citation or snippet. */
 function takenName(
-  index: WorkspaceIndex, target: IndexedToken, newName: string, files: string[], canonical: (file: string) => string = file => file,
+  index: WorkspaceIndex, target: IndexedToken, newName: string, files: string[], merged: MergedAnchors, canonical: (file: string) => string = file => file,
 ): boolean {
   const name = target.kind === 'snippet' ? newName.replace(/^\$/, '') : newName
-  if (name === target.key || !index.definitions(target.kind, target.key).length) return false
-  const taken = index.definitions(target.kind, name)
+  if (name === target.key || !index.definitions(target.kind, target.key).some(token => merged.active(token))) return false
+  const taken = index.definitions(target.kind, name).filter(token => merged.active(token))
   if (!taken.length || target.kind === 'citation') return taken.length > 0
   const linked = includeGroup(index, files, canonical)
   return taken.some(token => linked.has(canonical(token.uri)))
