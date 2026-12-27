@@ -177,8 +177,9 @@ exported `BARE_CONTINUATION_MARKER`.
 
 The heading list stays empty until the text after `[` matches a heading, so
 ordinary link text and bracketed prose get no popup. A heading is left out
-when `[Heading][]` would not reach it: a link definition uses the same label,
-its text would read as markup, or it holds a symbol such as `:tada:`. `![`, `[[`, `\[`, `[^`
+when `[Heading][]` would not reach it: a link definition uses the same label, or
+its text would read as markup. Symbols, notes and comments in a heading are no
+part of the label: `# Done :tada:` is offered as `Done`. `![`, `[[`, `\[`, `[^`
 and `[@` are left to their own completions.
 
 ## Snippets

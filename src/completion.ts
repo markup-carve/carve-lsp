@@ -229,13 +229,18 @@ function insideCodeBlock(source: string, line: number): boolean {
   return found
 }
 
-/** The text as the source spells it; a node without text of its own, such as a symbol, leaves a newline no title can hold. */
+/** Nodes the engine leaves out of the text a heading is referenced by. */
+const SILENT_NODES = new Set(['comment', 'symbol', 'footnote_ref', 'inline_footnote', 'xref', 'raw_inline'])
+
+/** The text as the source spells it; an unknown node without text leaves a newline no title can hold. */
 function plainText(nodes: unknown): string {
   return Array.isArray(nodes)
-    ? nodes.map((node: { value?: unknown; source?: unknown; children?: unknown; type?: string }) => {
+    ? nodes.map((node: { value?: unknown; source?: unknown; children?: unknown; type?: string; alt?: unknown; href?: unknown; text?: unknown; name?: unknown; target?: unknown; kind?: unknown }) => {
       if (node.type === 'soft_break') return ' '
-      if (node.type === 'comment') return ''
-      const text = node.value ?? node.source
+      if (SILENT_NODES.has(String(node.type))) return ''
+      if (node.type === 'mention' && node.kind === 'user') return `@${String(node.target)}`
+      if (node.type === 'tag') return `#${String(node.name)}`
+      const text = node.type === 'image' ? node.alt : node.type === 'autolink' ? node.text ?? node.href : node.value ?? node.source
       return typeof text === 'string' ? text : Array.isArray(node.children) ? plainText(node.children) : '\n'
     }).join('')
     : ''
@@ -247,7 +252,7 @@ function spellsTitle(title: string, line: string): boolean {
   if (!/[[\]]/.test(title) && line.replace(/^#+[ \t]+/, '').trim() === title) return true
   const [paragraph] = parse(`[${title}][]`).children as Array<{ children?: Array<{ type?: string; children?: unknown }> }>
   const [link, ...rest] = paragraph?.children ?? []
-  return link?.type === 'link' && rest.length === 0 && plainText(link.children) === title
+  return link?.type === 'link' && rest.length === 0 && normalizeLabel(plainText(link.children)) === title
 }
 
 /** Heading texts that a collapsed reference `[Text][]` can spell. */
@@ -259,9 +264,9 @@ function headingTitles(source: string): string[] {
     walkNodes(resolvedDocument(source), (node) => {
       if (node.type === 'block_quote') return false
       if (node.type !== 'heading') return
-      const title = plainText(node.children).replace(/^ +| +$/g, '')
+      const title = normalizeLabel(plainText(node.children))
       const line = (node.pos as { startLine?: number } | undefined)?.startLine
-      if (spellsTitle(title, lines[(line ?? 0) - 1] ?? '')) titles.push(title)
+      if (title && spellsTitle(title, lines[(line ?? 0) - 1] ?? '')) titles.push(title)
     })
   } catch {
     return []
@@ -357,13 +362,13 @@ function footnoteLabels(source: string): string[] {
   }
 }
 
-/** The keys of the link definitions a reference can name: one that opens with `@` is no reference label (C2-I-078). */
+/** The labels a reference can name link definitions by. After a space, `^` and `@` open a label instead of a note or a mention. */
 function linkReferenceLabels(source: string): string[] {
   const labels = new Set<string>()
   if (!source.includes(']:')) return []
   try {
     walkNodes(resolvedDocument(source), (node) => {
-      if (node.type === 'link_reference_definition' && typeof node.key === 'string' && !node.key.startsWith('@')) labels.add(node.key)
+      if (node.type === 'link_reference_definition' && typeof node.key === 'string') labels.add(/^[\^@]/.test(node.key) ? ` ${node.key}` : node.key)
     })
   } catch {
     // Parsing may fail mid-edit; offer no labels rather than throwing.

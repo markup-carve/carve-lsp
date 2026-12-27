@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { render } from './engine.js'
 import test from 'node:test'
 import { completionAt } from './completion.js'
 
@@ -33,6 +34,7 @@ test('offers only the link definitions a reference can resolve to', () => {
   assert.deepEqual(labels('[r]:\t\n[@k]:\n[^fn]:\n\nsee [x][', 4, 8), [])
   const fenced = '[Real One]: /good\n\n```txt\n[fake]: /example\n```\n\n[go]['
   assert.deepEqual(labels(fenced, 6, 5), ['Real One'])
+  assert.deepEqual(labels('[ ^fn]: /a\n[ @who]: /b\n\nsee [x][', 3, 8), [' ^fn', ' @who'])
 })
 
 test('offers a heading only when its collapsed reference reaches it', () => {
@@ -40,7 +42,13 @@ test('offers a heading only when its collapsed reference reaches it', () => {
   assert.deepEqual(labels('# Install `*all*`\n\n[In', 2, 3), [])
   assert.deepEqual(labels('# Title (draft), v1.2\n\n[Ti', 2, 3), ['Title (draft), v1.2'])
   assert.deepEqual(labels('# It\'s "new" -- now...\n\n[It', 2, 3), ['It\'s "new" -- now...'])
-  assert.deepEqual(labels('# Done :tada:\n\n[Do', 2, 3), [])
+  for (const silent of [':tada:', '[^n]', '^[note]', '</#x>', '{% c %}', '`<b>`{=html}']) {
+    assert.deepEqual(labels(`# Done ${silent}\n\n[Do`, 2, 3), ['Done'], silent)
+    assert.match(render(`# Done ${silent}\n\n[Done][]\n`), /<a href="#Done">Done<\/a>/, silent)
+  }
+  assert.deepEqual(labels('# Done :a: now\n\n[Do', 2, 3), ['Done now'])
+  assert.deepEqual(labels('# Done @bob #tag\n\n[Do', 2, 3), ['Done @bob #tag'])
+  assert.deepEqual(labels('# :tada:\n\n[t', 2, 2), [])
 })
 
 test('does not offer footnote definitions as link references', () => {

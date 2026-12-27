@@ -1,8 +1,9 @@
-import { lint, render } from './engine.js'
+import { lint, parse, render } from './engine.js'
 import { CodeActionKind, type CodeAction, type Diagnostic, type TextEdit } from 'vscode-languageserver-types'
+import { positionAt } from './analyze.js'
 import { walkNodes } from './ast-walk.js'
 import { resolvedDocument } from './parse-cache.js'
-import { astColumnToCharacter } from './position.js'
+import { astOffsetToIndex } from './position.js'
 import { attributeTokens, openerAttributesStart } from './attribute-tokens.js'
 
 /** Safe, local rewrites for diagnostics emitted by lintCarve. */
@@ -11,6 +12,8 @@ export function lintCodeActions(uri: string, source: string, diagnostics: Diagno
   const actions: CodeAction[] = []
   let rendered: string | undefined
   const original = () => (rendered ??= render(lines.join('\n')))
+  let keys: Map<string, string> | undefined
+  const unresolved = (diagnostic: Diagnostic, what: 'link' | 'footnote') => (keys ??= referenceKeys(source)).get(siteKey(what, diagnostic.range.start))
   const nearMissBudget = { lints: MAX_NEAR_MISS_LINTS }
   for (const diagnostic of diagnostics) {
     const code = String(diagnostic.code ?? '')
@@ -43,14 +46,14 @@ export function lintCodeActions(uri: string, source: string, diagnostics: Diagno
         title = 'Terminate the table cell marker run with a space'
       }
     } else if (code === 'unresolved-footnote') {
-      const key = unresolvedKey(source, line, diagnostic, ['footnote_ref'])
-      if (key) {
+      const key = unresolved(diagnostic, 'footnote')
+      if (key && defines(`[^${key}]: x`, 'footnote', key)) {
         edit = appendBlock(source, `[^${key}]: `)
         title = `Create footnote definition “${key}”`
       }
     } else if (code === 'unresolved-reference-link') {
-      const key = unresolvedKey(source, line, diagnostic, ['link', 'image'])
-      if (key) {
+      const key = unresolved(diagnostic, 'link')
+      if (key && defines(`[${key}]: x`, 'link_reference_definition', key)) {
         edit = appendBlock(source, `[${key}]: `)
         title = `Create link definition “${key}”`
       }
@@ -84,19 +87,29 @@ export function lintCodeActions(uri: string, source: string, diagnostics: Diagno
   return actions
 }
 
-/** The key of the reference the finding starts at, so the action never defines a neighbor's. */
-function unresolvedKey(source: string, line: string, { range: { start } }: Diagnostic, types: string[]): string | undefined {
-  let key: string | undefined
+const siteKey = (what: string, { line, character }: { line: number; character: number }): string => `${what} ${line}:${character}`
+
+/** The keys of all references by the position their finding starts at, so an action never defines a neighbor's. */
+function referenceKeys(source: string): Map<string, string> {
+  const keys = new Map<string, string>()
   try {
     walkNodes(resolvedDocument(source), (node) => {
-      const pos = node.pos as { startLine: number; startColumn: number } | undefined
-      if (pos?.startLine === start.line + 1 && types.includes(String(node.type)) && typeof node.key === 'string' &&
-        astColumnToCharacter(line, pos.startColumn) === start.character) key ??= node.key
+      const what = node.type === 'footnote_ref' ? 'footnote' : node.type === 'link' || node.type === 'image' ? 'link' : undefined
+      const offset = (node.pos as { startOffset?: number } | undefined)?.startOffset
+      if (!what || typeof node.key !== 'string' || offset === undefined) return
+      const site = siteKey(what, positionAt(source, astOffsetToIndex(source, offset)))
+      if (!keys.has(site)) keys.set(site, node.key)
     })
   } catch {
-    return undefined
+    // A document that does not parse has no findings of this kind.
   }
-  return key
+  return keys
+}
+
+/** Whether the line is a definition of the key: a label may hold markup that a definition cannot. */
+function defines(definition: string, type: string, key: string): boolean {
+  const [node, ...rest] = parse(definition).children as Array<{ type: string; key?: string }>
+  return node?.type === type && rest.length === 0 && node.key === key
 }
 
 /**

@@ -28,6 +28,9 @@ test('a missing definition is created for the reference the finding points at', 
   assert.deepEqual(titles('[bad][] then [good][ok]\n\n[ok]: /fine\n'), ['Create link definition “bad”'])
   assert.deepEqual(titles('[bad][]\n'), ['Create link definition “bad”'])
   assert.deepEqual(titles('> - 😀 *[one][a]* [two][b]\r\n'), ['Create link definition “a”', 'Create link definition “b”'])
+  assert.deepEqual(titles('\ufeffSee [x][abc].\n'), ['Create link definition “abc”'])
+  assert.deepEqual(titles('one\rSee [x][abc].\r'), ['Create link definition “abc”'])
+  assert.deepEqual(titles('[See [page]{kbd}][]\n'), [])
   assert.deepEqual(titles('`[^code]` and [^x] and [^y]\n\n[^y]: note\n'), ['Create footnote definition “x”'])
 })
 
