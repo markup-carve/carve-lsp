@@ -361,7 +361,7 @@ re-publishes diagnostics for every open document.
 | Setting | Default | Meaning |
 |---|---|---|
 | `enabled` | `"auto"` | `"auto"` enables inclusion only for a workspace the client reports as trusted; `"on"` always; `"off"` never. A client that reports no trust gets inclusion off. |
-| `includeRoot` | workspace root | Containment root override. With no workspace, the document's own directory is used - never the server's working directory. Setting it also makes the preview expand includes, see below. |
+| `includeRoot` | workspace root | Containment root override. A relative path is resolved against the document's workspace folder; one that leaves that folder or names no directory there is ignored with a warning in the log. With no workspace, the document's own directory is used - never the server's working directory. Setting it also makes the preview expand includes, see below. |
 | `allowAbsolute` | `false` | Allow absolute include paths. They still have to canonicalize inside the root. |
 | `allowedRemoteHosts` | `[]` | Hosts a remote include may name. This server has no fetcher, so a remote target is refused either way; the list exists so the gate is explicit. |
 | `maxDepth` | `16` | Maximum transitive include depth. |

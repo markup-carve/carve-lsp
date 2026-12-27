@@ -271,3 +271,44 @@ test('CONTROL: with the root omitted, includes still resolve outside the preview
 test('CONTROL: switched off, includes resolve nowhere', () => {
   assert.equal(off.target, undefined)
 })
+
+test('a relative includeRoot reads nothing outside the workspace folder, in the preview and the exports', async () => {
+  const built = tree()
+  const secret = path.join(built.project, 'outside', 'secret.crv')
+  symlinkSync(path.join(built.project, 'outside'), path.join(built.workspace, 'chapters', 'out'))
+  writeFileSync(path.join(built.workspace, 'chapters', 'nested.crv'), '{{ ../../outside/secret.crv }}\n')
+  const workspaceUri = pathToFileURL(built.workspace).toString()
+  const outputs = async (includes: Record<string, unknown>, text: string, workspaceTrusted = true): Promise<string> => {
+    const client = LspStdioClient.spawnServer(serverPath, built.project)
+    await client.request('initialize', {
+      processId: null,
+      capabilities: { workspace: { workspaceEdit: { documentChanges: true, resourceOperations: ['create'] } } },
+      workspaceFolders: [{ uri: workspaceUri, name: 'ws' }],
+      initializationOptions: { workspaceTrusted, carve: { includes, exportActions: true } },
+    })
+    client.notify('initialized', {})
+    const uri = pathToFileURL(path.join(built.workspace, 'main.crv')).toString()
+    client.notify('textDocument/didOpen', { textDocument: { uri, languageId: 'carve', version: 1, text } })
+    const preview = await client.request('workspace/executeCommand', { command: 'carve.previewHtml', arguments: [uri] })
+    const at = { line: 0, character: 0 }
+    const actions = await client.request('textDocument/codeAction', {
+      textDocument: { uri }, range: { start: at, end: at }, context: { diagnostics: [], only: ['source.export'] },
+    }) as unknown[]
+    await client.stop()
+    assert.equal(actions.length, 2)
+    return JSON.stringify([preview, actions])
+  }
+  for (const includeRoot of ['.', 'chapters']) {
+    const inside = await outputs({ includeRoot }, '{{ chapters/one.crv }}\n')
+    assert.equal(inside.match(/ONE-BODY/g)?.length, 3, includeRoot)
+    for (const target of ['../outside/secret.crv', 'link.crv', 'chapters/out/secret.crv', 'chapters/nested.crv', secret]) {
+      const text = `{{ ${target} }}\n`
+      assert.doesNotMatch(await outputs({ includeRoot, allowAbsolute: true }, text), /SECRET/, `${includeRoot} ${target}`)
+    }
+  }
+  // A root that itself leads out of the folder is ignored.
+  for (const includeRoot of ['..', '../outside', 'chapters/out']) {
+    assert.doesNotMatch(await outputs({ includeRoot }, '{{ ../outside/secret.crv }}\n'), /SECRET/, includeRoot)
+  }
+  assert.doesNotMatch(await outputs({ includeRoot: '.' }, '{{ chapters/one.crv }}\n', false), /ONE-BODY/)
+})

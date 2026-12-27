@@ -9,6 +9,7 @@ import {
   readIncludeSettings,
   readWorkspaceTrusted,
   type IncludeSettings,
+  previewIncludeOptionsFor,
 } from './include-settings.js'
 
 function workspace(): string {
@@ -286,11 +287,10 @@ test('a whitespace-only includeRoot is read as absent too', () => {
   assert.equal(settings.includeRoot, undefined)
 })
 
-test('a relative includeRoot is read as absent, since it has no base but the cwd', () => {
-  const settings = readIncludeSettings({
-    carve: { includes: { enabled: 'on', includeRoot: 'docs' } },
-  })
+test('a relative includeRoot without a workspace folder is read as absent', () => {
+  const settings = readIncludeSettings({ carve: { includes: { enabled: 'on', includeRoot: 'docs' } } })
   assert.equal(settings.includeRoot, undefined)
+  assert.equal(settings.folderRoots, undefined)
 })
 
 test('dropping a blank includeRoot does not disable includes', () => {
@@ -313,7 +313,7 @@ test('a dropped includeRoot is logged once, naming the reason', () => {
   ])
 })
 
-test('a dropped relative includeRoot names the value it dropped', () => {
+test('a relative includeRoot without a workspace folder is logged with its value', () => {
   const logged: string[] = []
   readIncludeSettings({ carve: { includes: { includeRoot: 'docs' } } }, (m) => logged.push(m))
   assert.match(logged[0] ?? '', /relative \("docs"\)/)
@@ -338,13 +338,49 @@ test('a blank includeRoot reaching includeOptionsFor directly falls back as well
   assert.equal(options?.includeRoot, dir)
 })
 
-test('a relative includeRoot reaching includeOptionsFor directly falls back as well', () => {
+test('a relative includeRoot resolves against the workspace folder of the document', () => {
   const dir = workspace()
-  const options = includeOptionsFor({
-    uri: pathToFileURL(path.join(dir, 'docs/main.crv')).href,
-    settings: { enabled: 'on', includeRoot: 'docs' },
+  const other = workspace()
+  const input = (base: string, includeRoot: string, workspaceRoots = [dir, other]) => ({
+    uri: pathToFileURL(path.join(base, 'docs/main.crv')).href,
+    settings: readIncludeSettings({ carve: { includes: { enabled: 'on', includeRoot } } }, undefined, workspaceRoots),
     workspaceTrusted: true,
-    workspaceRoots: [dir],
+    workspaceRoots,
   })
-  assert.equal(options?.includeRoot, dir)
+  for (const base of [dir, other]) {
+    assert.equal(includeOptionsFor(input(base, 'docs'))?.includeRoot, path.join(base, 'docs'))
+    assert.equal(previewIncludeOptionsFor(input(base, 'docs'))?.includeRoot, path.join(base, 'docs'))
+  }
+  // A folder reached through a link counts by where it lies.
+  symlinkSync(other, path.join(dir, 'linked'))
+  for (const value of ['..', 'linked', 'missing', 'docs/main.crv']) {
+    assert.equal(includeOptionsFor(input(dir, value))?.includeRoot, dir, value)
+    assert.equal(previewIncludeOptionsFor(input(dir, value)), undefined, value)
+  }
+  // Removed or replaced by a link later: off, not the wider workspace.
+  const later = input(dir, 'chapters')
+  assert.equal(includeOptionsFor(later)?.includeRoot, dir)
+  mkdirSync(path.join(dir, 'chapters'))
+  const chapters = input(dir, 'chapters')
+  assert.equal(includeOptionsFor(chapters)?.includeRoot, path.join(dir, 'chapters'))
+  rmSync(path.join(dir, 'chapters'), { recursive: true })
+  assert.equal(includeOptionsFor(chapters), undefined)
+  symlinkSync(other, path.join(dir, 'chapters'))
+  assert.equal(includeOptionsFor(chapters), undefined)
+  assert.equal(previewIncludeOptionsFor(chapters), undefined)
+  rmSync(path.join(dir, 'chapters'))
+  symlinkSync(dir, path.join(dir, 'chapters'))
+  assert.equal(includeOptionsFor(chapters), undefined)
+  rmSync(path.join(dir, 'chapters'))
+  writeFileSync(path.join(dir, 'chapters'), 'A file.\n')
+  assert.equal(includeOptionsFor(chapters), undefined)
+  // The value may name a link inside the folder, which counts as long as it exists.
+  symlinkSync(path.join(dir, 'docs'), path.join(dir, 'alias'))
+  const alias = input(dir, 'alias')
+  assert.equal(includeOptionsFor(alias)?.includeRoot, path.join(dir, 'docs'))
+  rmSync(path.join(dir, 'alias'))
+  assert.equal(includeOptionsFor(alias), undefined)
+  // No workspace folder: the document's own directory, as without the setting.
+  assert.equal(includeOptionsFor(input(dir, 'docs', []))?.includeRoot, path.join(dir, 'docs'))
+  assert.equal(previewIncludeOptionsFor(input(dir, '.', [])), undefined)
 })

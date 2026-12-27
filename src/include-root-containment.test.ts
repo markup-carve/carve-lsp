@@ -134,6 +134,8 @@ const blank = await session(() => ({ enabled: 'on', includeRoot: '' }))
 const whitespace = await session(() => ({ enabled: 'on', includeRoot: '   ' }))
 const relative = await session(() => ({ enabled: 'on', includeRoot: '.' }))
 const relativeEscape = await session(() => ({ enabled: 'on', includeRoot: '..' }))
+const relativeNarrow = await session(() => ({ enabled: 'on', includeRoot: 'deep' }))
+const relativeMissing = await session(() => ({ enabled: 'on', includeRoot: 'nowhere' }))
 const omitted = await session(() => ({ enabled: 'on' }))
 const absoluteWide = await session((built) => ({ enabled: 'on', includeRoot: built.project }))
 const absoluteNarrow = await session((built) => ({
@@ -174,18 +176,26 @@ test('a relative includeRoot does not resolve a target outside the workspace', (
   assert.equal(relative.outside.target, undefined)
 })
 
-test('a relative includeRoot says why it was ignored', () => {
-  assert.deepEqual(relative.logs, [
-    'Carve: ignoring carve.includes.includeRoot because it is relative ("."),' +
-      " and a relative root would resolve against the server's working directory;" +
-      ' falling back to the workspace root.',
-  ])
+test('a relative includeRoot that names a workspace directory logs nothing', () => {
+  assert.deepEqual(relative.logs, [])
+})
+
+test('a relative includeRoot narrows the root to that directory', () => {
+  assert.equal(relativeNarrow.inside.target, undefined)
+  assert.deepEqual(relativeNarrow.inside.codes, ['include-denied'])
+  assert.deepEqual(relativeNarrow.logs, [])
+})
+
+test('a relative includeRoot that names no directory falls back with a warning', () => {
+  assert.equal(relativeMissing.inside.target, relativeMissing.tree.note)
+  assert.equal(relativeMissing.logs.length, 1)
+  assert.match(relativeMissing.logs[0]!, /relative \("nowhere"\) and names no directory in the workspace folder/)
 })
 
 test('a relative includeRoot naming a parent does not widen the root either', () => {
-  // `..` is the spelling that would still escape had a relative root been
-  // resolved against the workspace instead of dropped.
   assert.equal(relativeEscape.outside.target, undefined)
+  assert.equal(relativeEscape.inside.target, relativeEscape.tree.note)
+  assert.match(relativeEscape.logs.join(), /leaves the workspace folder/)
 })
 
 test('a relative includeRoot still resolves a target inside the workspace', () => {

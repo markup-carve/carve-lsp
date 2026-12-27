@@ -7,7 +7,7 @@
  * the gate in front of a file-read capability, which is not something to leave
  * exercised only by hand.
  */
-import { realpathSync } from 'node:fs'
+import { realpathSync, statSync } from 'node:fs'
 import path, { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { fileSystemResolver } from './include-path.js'
@@ -26,10 +26,14 @@ export interface IncludeSettings {
    * Containment root override. Otherwise the workspace root, then the
    * document's directory.
    *
-   * Only an ABSOLUTE, non-blank path is a root. See {@link usableIncludeRoot}
-   * for why the other spellings are dropped rather than resolved.
+   * Always absolute. A relative value is in `folderRoots` instead.
    */
   includeRoot?: string
+  /**
+   * A relative `includeRoot` and the directory it named when the settings
+   * arrived, for each workspace folder where it is usable. See {@link usableIncludeRoot}.
+   */
+  folderRoots?: Map<string, { value: string; root: string }>
   /** Allow absolute include paths, still subject to root containment. */
   allowAbsolute?: boolean
   /** Hosts a remote include may name. Empty means none; this server never fetches. */
@@ -47,7 +51,7 @@ export const DEFAULT_INCLUDE_SETTINGS: IncludeSettings = { enabled: 'auto' }
  * `workspace/didChangeConfiguration` payload. Anything unrecognized falls back
  * to the default rather than being trusted as given.
  */
-export function readIncludeSettings(raw: unknown, log?: (message: string) => void): IncludeSettings {
+export function readIncludeSettings(raw: unknown, log?: (message: string) => void, workspaceRoots: string[] = []): IncludeSettings {
   const source = (raw as { carve?: { includes?: Record<string, unknown> } } | undefined)?.carve
     ?.includes
   if (!source || typeof source !== 'object') return DEFAULT_INCLUDE_SETTINGS
@@ -57,9 +61,13 @@ export function readIncludeSettings(raw: unknown, log?: (message: string) => voi
   }
   const configuredRoot = source['includeRoot']
   if (typeof configuredRoot === 'string') {
-    const verdict = usableIncludeRoot(configuredRoot)
-    if (verdict.root !== undefined) settings.includeRoot = verdict.root
-    else log?.(ignoredIncludeRootMessage(configuredRoot, verdict.ignored))
+    for (const folder of workspaceRoots.length > 0 ? new Set(workspaceRoots) : [undefined]) {
+      const { root, ignored } = usableIncludeRoot(configuredRoot, folder)
+      if (root === configuredRoot) settings.includeRoot = root
+      else if (root !== undefined && folder !== undefined) (settings.folderRoots ??= new Map()).set(folder, { value: configuredRoot, root })
+      if (ignored) log?.(ignoredIncludeRootMessage(configuredRoot, ignored, folder))
+      if (ignored === 'blank') break
+    }
   }
   if (typeof source['allowAbsolute'] === 'boolean') settings.allowAbsolute = source['allowAbsolute']
   if (Array.isArray(source['allowedRemoteHosts'])) {
@@ -75,43 +83,47 @@ export function readIncludeSettings(raw: unknown, log?: (message: string) => voi
   return settings
 }
 
+type IgnoredRoot = 'blank' | 'no-folder' | 'outside' | 'missing'
+
 /**
- * Whether a configured `includeRoot` is usable as a containment root, and why
- * not when it is not.
+ * The containment root a configured `includeRoot` names, or why it names none.
  *
- * Both rejected spellings resolve against the PROCESS WORKING DIRECTORY, which
- * is the one root §19 containment must never have: a language server is
- * commonly spawned from the project the editor opened, from the user's home or
- * from `/`, and none of those is the workspace.
+ * Nothing here may resolve against the PROCESS WORKING DIRECTORY: a language
+ * server is commonly spawned from the user's home or from `/`.
  *
- * - BLANK. `realpathSync('')` returns the process working directory and does
- *   NOT throw, so a blank value is not a value that fails - it is a value that
- *   silently succeeds at the wrong root. An editor returns `''` for an unset
- *   string setting, so a client forwarding its setting unchanged sends one by
- *   default.
- * - RELATIVE. The configuration protocol gives a relative path no base, so the
- *   only base available here is again the working directory. Resolving it
- *   against the workspace root instead would be a policy this server invented:
- *   it reads the client's intent, and a value such as `..` would widen the root
- *   ABOVE the workspace, which is the same escape by another route. Dropping it
- *   falls back to a root the client did name.
+ * - BLANK. `realpathSync('')` returns the working directory and does not throw,
+ *   and an editor returns `''` for an unset string setting.
+ * - RELATIVE. It resolves against the document's workspace folder. One that
+ *   leaves that folder, also through a symlink, would widen the root above the
+ *   workspace, so only an absolute path can do that.
  *
- * Dropping is fail-closed in both cases: the fallback chain - workspace root,
- * then the document's own directory - is never wider than the workspace.
+ * An ignored value falls back to the workspace folder, then to the document's
+ * own directory. A directory that disappears later turns includes off instead.
  */
 export function usableIncludeRoot(
   value: string,
-): { root: string; ignored?: undefined } | { root?: undefined; ignored: 'blank' | 'relative' } {
+  folder?: string,
+): { root: string; ignored?: undefined } | { root?: undefined; ignored: IgnoredRoot } {
   if (value.trim() === '') return { ignored: 'blank' }
-  if (!path.isAbsolute(value)) return { ignored: 'relative' }
-  return { root: value }
+  if (path.isAbsolute(value)) return { root: value }
+  if (folder === undefined) return { ignored: 'no-folder' }
+  try {
+    const root = realpathSync(path.resolve(folder, value))
+    if (!statSync(root).isDirectory()) return { ignored: 'missing' }
+    return contains(realpathSync(folder), root) ? { root } : { ignored: 'outside' }
+  } catch {
+    return { ignored: 'missing' }
+  }
 }
 
-export function ignoredIncludeRootMessage(value: string, reason: 'blank' | 'relative'): string {
-  const because =
-    reason === 'blank'
-      ? 'it is blank'
-      : `it is relative (${JSON.stringify(value)}), and a relative root would resolve against the server's working directory`
+export function ignoredIncludeRootMessage(value: string, reason: IgnoredRoot, folder?: string): string {
+  const relative = `it is relative (${JSON.stringify(value)}) and`
+  const because = {
+    blank: 'it is blank',
+    'no-folder': `${relative} there is no workspace folder to resolve it against`,
+    outside: `${relative} leaves the workspace folder ${folder}`,
+    missing: `${relative} names no directory in the workspace folder ${folder}`,
+  }[reason]
   return `Carve: ignoring carve.includes.includeRoot because ${because}; falling back to the workspace root.`
 }
 
@@ -185,15 +197,12 @@ export function includeOptionsFor(input: IncludeGateInput): IncludeOptions | und
   // directory to resolve against and gets no capability.
   if (documentPath === undefined) return undefined
 
-  // Defense in depth against a settings object built by hand rather than read
-  // through `readIncludeSettings`: an unusable root is ABSENT here too, so the
-  // fallback chain below is the same one an omitted key already takes.
-  const override =
-    input.settings.includeRoot === undefined
-      ? undefined
-      : usableIncludeRoot(input.settings.includeRoot).root
-
-  const declared = override ?? workspaceRootFor(documentPath, input.workspaceRoots)
+  const folder = workspaceRootFor(documentPath, input.workspaceRoots)
+  const relative = folder === undefined ? undefined : input.settings.folderRoots?.get(folder)
+  // Gone or leading elsewhere since the settings arrived: off, not a wider root.
+  if (relative && usableIncludeRoot(relative.value, folder).root !== relative.root) return undefined
+  // An unusable root counts as absent, so it takes the fallback of an omitted key.
+  const declared = usableIncludeRoot(input.settings.includeRoot ?? '').root ?? relative?.root ?? folder
   const configured = declared ?? dirname(documentPath)
 
   // Canonicalize the root here as well as inside the resolver, so that the
@@ -236,7 +245,10 @@ export function includeOptionsFor(input: IncludeGateInput): IncludeOptions | und
  * explicitly configured root; otherwise it renders the source as written.
  */
 export function previewIncludeOptionsFor(input: IncludeGateInput): IncludeOptions | undefined {
-  const configured = input.settings.includeRoot
-  if (configured === undefined || usableIncludeRoot(configured).root === undefined) return undefined
+  const documentPath = fsPath(input.uri)
+  if (documentPath === undefined) return undefined
+  const folder = workspaceRootFor(documentPath, input.workspaceRoots)
+  const relative = folder === undefined ? undefined : input.settings.folderRoots?.get(folder)
+  if (usableIncludeRoot(input.settings.includeRoot ?? '').root === undefined && relative === undefined) return undefined
   return includeOptionsFor(input)
 }
