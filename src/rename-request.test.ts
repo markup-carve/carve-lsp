@@ -177,3 +177,43 @@ test('a citation rename edits a collapsed reference bound to a definition spelle
   const edits = server.rename(0, 6)?.changes?.[ROOT]?.map((edit) => `${edit.range.start.line}:${edit.range.start.character}-${edit.range.end.line}:${edit.range.end.character}`)
   assert.deepEqual(edits, ['0:6-0:9', '0:17-0:20', '2:2-2:5'])
 })
+
+function renameIn(files: Record<string, string>, file: string, line: number, character: number, name: string) {
+  const index = new WorkspaceIndex()
+  for (const [at, source] of Object.entries(files)) index.update(at, source, 1)
+  return renameRequest(index, file, files[file]!, { line, character }, name)
+}
+
+test('the server declines a rename that another definition or the syntax would capture', () => {
+  const uri = 'file:///a.crv'
+  for (const [source, line, character] of [
+    ['[One][a] and [Two][b]\n\n[a]: /first\n[b]: /second\n', 0, 6],
+    ['[^a] and [^b]\n\n[^a]: first\n\n[^b]: second\n', 0, 2],
+    ['{$a}: Apples\n{$b}: Bananas\n\n{{ $a }} and {{ $b }}\n', 3, 4],
+    ['See [@a] and [@b].\n\n[@a]: First\n[@b]: Second\n', 0, 6],
+  ] as const) {
+    assert.equal(renameIn({ [uri]: source }, uri, line, character, 'b'), null, source)
+    assert.equal(renameIn({ [uri]: source }, uri, line, character, 'c')?.changes?.[uri]?.length, 2, source)
+  }
+  assert.equal(renameIn({ [uri]: '{$a}: A\n{$b}: B\n\n{{ $a }}\n' }, uri, 0, 2, '$b'), null)
+  assert.equal(renameIn({ [uri]: '[x][old]\n\n[old]: /go\n' }, uri, 0, 4, 'a\\'), null)
+})
+
+test('a snippet name is taken only in files that includes connect', () => {
+  const child = '{$a}: A\n\n{{ $a }}\n'
+  const files = { 'file:///child.crv': child, 'file:///main.crv': '{{ child.crv }}\n\n{$b}: B\n\n{{ $b }}\n' }
+  assert.equal(renameIn(files, 'file:///child.crv', 0, 2, 'b'), null)
+  const apart = { 'file:///child.crv': child, 'file:///main.crv': '{$b}: B\n\n{{ $b }}\n' }
+  assert.equal(renameIn(apart, 'file:///child.crv', 0, 2, 'b')?.changes?.['file:///child.crv']?.length, 2)
+})
+
+test('a rename across files does not count the byte order mark of a saved file', () => {
+  const index = new WorkspaceIndex()
+  const source = '{#abc}\n# Title\n'
+  index.update('file:///a.crv', source, 1)
+  index.update('file:///b.crv', '\uFEFF[go](#abc)', 'disk:1')
+  const edit = renameRequest(index, 'file:///a.crv', source, { line: 0, character: 3 }, 'new')
+  assert.deepEqual(edit?.changes?.['file:///b.crv']?.map((change) => change.range), [
+    { start: { line: 0, character: 6 }, end: { line: 0, character: 9 } },
+  ])
+})

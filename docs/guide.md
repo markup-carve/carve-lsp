@@ -66,7 +66,7 @@ The server communicates over **stdio** (`--stdio` flag).
 | Hover | Markup, cross-reference, include, citation, and table-marker explanations, and a snippet use's value |
 | Completion | Container kinds (admonitions, placement markers, extension containers), code fence languages, attributes, semantic spans, citations, references, heading titles as `[Heading][]` links, workspace anchors, snippet names, and contained include paths, sections and options |
 | Navigation | Document links, go-to-definition, highlights, and references for anchors, captions, footnotes, citations, link labels, and snippets |
-| Rename | Namespace-aware rename: anchors, captions, citation keys and snippet names across the workspace, footnote and link labels within their document; generated heading ids become explicit when renamed |
+| Rename | Namespace-aware rename: anchors, captions, citation keys and snippet names across the workspace, footnote and link labels within their document; generated heading ids become explicit when renamed; a name that would redirect or break a reference is declined |
 | Code actions | Migration and lint quick-fixes, table marker repair, table conversion, table editing, creation of missing definitions, export to Markdown or HTML, and the Carve 0.1 to 0.2 upgrade (`source.upgrade`) |
 | Code lens | Reference counts for anchors, captions, citations, footnotes, link labels, and snippet definitions |
 | Selection and folding | Syntax-aware selection expansion and folding, with tolerant fallbacks during incomplete edits |
@@ -190,6 +190,8 @@ sentence or alone on a line, are read from the engine's tree:
 - Find references and rename work from the definition or from any use, across
   the workspace. A new name follows the snippet-name rules (an ASCII letter,
   digit or `_`, then letters, digits, `_` and `-`); a typed `$` is dropped.
+  A name another definition holds in this file, or in one that includes
+  connect with it, is declined.
 - Diagnostics are the engine's own: `duplicate-snippet` and `unused-snippet`
   from lint, and `snippet-unresolved`, `snippet-cycle`, `snippet-depth` and
   `snippet-node-budget` from the expansion. The server adds none of its own.
