@@ -1,5 +1,8 @@
 import { lint, render } from './engine.js'
 import { CodeActionKind, type CodeAction, type Diagnostic, type TextEdit } from 'vscode-languageserver-types'
+import { walkNodes } from './ast-walk.js'
+import { resolvedDocument } from './parse-cache.js'
+import { astColumnToCharacter } from './position.js'
 import { attributeTokens, openerAttributesStart } from './attribute-tokens.js'
 
 /** Safe, local rewrites for diagnostics emitted by lintCarve. */
@@ -40,16 +43,16 @@ export function lintCodeActions(uri: string, source: string, diagnostics: Diagno
         title = 'Terminate the table cell marker run with a space'
       }
     } else if (code === 'unresolved-footnote') {
-      const match = /\[\^([^\]]+)\]/.exec(line.slice(diagnostic.range.start.character)) ?? /\[\^([^\]]+)\]/.exec(line)
-      if (match) {
-        edit = appendBlock(source, `[^${match[1]}]: `)
-        title = `Create footnote definition “${match[1]}”`
+      const key = unresolvedKey(source, line, diagnostic, ['footnote_ref'])
+      if (key) {
+        edit = appendBlock(source, `[^${key}]: `)
+        title = `Create footnote definition “${key}”`
       }
     } else if (code === 'unresolved-reference-link') {
-      const match = /\]\[([^\]]+)\]/.exec(line.slice(diagnostic.range.start.character)) ?? /\]\[([^\]]+)\]/.exec(line)
-      if (match && match[1]) {
-        edit = appendBlock(source, `[${match[1]}]: `)
-        title = `Create link definition “${match[1]}”`
+      const key = unresolvedKey(source, line, diagnostic, ['link', 'image'])
+      if (key) {
+        edit = appendBlock(source, `[${key}]: `)
+        title = `Create link definition “${key}”`
       }
     } else if (code === 'colon-fence-length-mismatch') {
       const authored = /^\s*(:{3,})/.exec(line)
@@ -79,6 +82,21 @@ export function lintCodeActions(uri: string, source: string, diagnostics: Diagno
     })
   }
   return actions
+}
+
+/** The key of the reference the finding starts at, so the action never defines a neighbor's. */
+function unresolvedKey(source: string, line: string, { range: { start } }: Diagnostic, types: string[]): string | undefined {
+  let key: string | undefined
+  try {
+    walkNodes(resolvedDocument(source), (node) => {
+      const pos = node.pos as { startLine: number; startColumn: number } | undefined
+      if (pos?.startLine === start.line + 1 && types.includes(String(node.type)) && typeof node.key === 'string' &&
+        astColumnToCharacter(line, pos.startColumn) === start.character) key ??= node.key
+    })
+  } catch {
+    return undefined
+  }
+  return key
 }
 
 /**

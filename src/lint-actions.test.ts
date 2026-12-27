@@ -17,10 +17,18 @@ test('offers safe lint quick fixes', () => {
 })
 
 test('creates missing footnote and link-reference definitions', () => {
-  const footnote = lintCodeActions('file:///a.crv', 'See [^n].\n', [diagnostic('unresolved-footnote')])
+  const footnote = lintCodeActions('file:///a.crv', 'See [^n].\n', [at('unresolved-footnote', 0, 4, 8)])
   assert.match(footnote[0]?.edit?.changes?.['file:///a.crv']?.[0]?.newText ?? '', /\[\^n\]:/)
-  const link = lintCodeActions('file:///a.crv', 'See [x][r].\n', [diagnostic('unresolved-reference-link')])
+  const link = lintCodeActions('file:///a.crv', 'See [x][r].\n', [at('unresolved-reference-link', 0, 4, 10)])
   assert.match(link[0]?.edit?.changes?.['file:///a.crv']?.[0]?.newText ?? '', /\[r\]:/)
+})
+
+test('a missing definition is created for the reference the finding points at', () => {
+  const titles = (source: string) => lintCodeActions('file:///a.crv', source, analyzeCarve(source).diagnostics).map((action) => action.title)
+  assert.deepEqual(titles('[bad][] then [good][ok]\n\n[ok]: /fine\n'), ['Create link definition “bad”'])
+  assert.deepEqual(titles('[bad][]\n'), ['Create link definition “bad”'])
+  assert.deepEqual(titles('> - 😀 *[one][a]* [two][b]\r\n'), ['Create link definition “a”', 'Create link definition “b”'])
+  assert.deepEqual(titles('`[^code]` and [^x] and [^y]\n\n[^y]: note\n'), ['Create footnote definition “x”'])
 })
 
 test('offers both explicit intentions for a near colon closer', () => {
@@ -46,7 +54,7 @@ test('pads the alignment run the diagnostic points at', () => {
 })
 
 test('a created definition is separated from a trailing paragraph', () => {
-  const newText = (source: string, code: string) => lintCodeActions('file:///a.crv', source, [diagnostic(code)])[0]?.edit?.changes?.['file:///a.crv']?.[0]?.newText
+  const newText = (source: string, code: string) => lintCodeActions('file:///a.crv', source, analyzeCarve(source).diagnostics.filter((item) => item.code === code))[0]?.edit?.changes?.['file:///a.crv']?.[0]?.newText
   assert.equal(newText('Some text[^x]', 'unresolved-footnote'), '\n\n[^x]: ')
   assert.equal(newText('Some text[^x]\n', 'unresolved-footnote'), '\n[^x]: ')
   assert.equal(newText('Some text[^x]\n\n', 'unresolved-footnote'), '[^x]: ')
