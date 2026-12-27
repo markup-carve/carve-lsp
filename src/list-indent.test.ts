@@ -90,6 +90,17 @@ test('Tab and Shift+Tab move a list item to the intended depth', () => {
   }
 })
 
+test('a move that would detach an attached block or attach other text is declined (C2-B-240)', () => {
+  for (const [source, line, direction] of [
+    ['- a\n  - x\n  - b\n+\nP\n    - +\n| one |\n', 2, 'indent'],
+    ['- a\n- b\n\n  - +\n| one |\n', 1, 'indent'],
+    ['- a\n- +\n| one |\n', 1, 'indent'],
+    ['- a\n  - b\n+\n| t |\n    more\n  +\n%%%\nsecret\n%%%\n', 1, 'outdent'],
+  ] as const) assert.equal(listIndentEdits(source, line, direction), null, JSON.stringify(source))
+  const block = '- a\n- b\n+\n%%%\nc\n%%%\n'
+  assert.equal(apply(block, listIndentEdits(block, 1, 'indent')!), '- a\n  - b\n+\n%%%\nc\n%%%\n')
+})
+
 test('Tab leaves a standalone plus and the block it attaches at column zero (C2-B-240)', () => {
   for (const [source, line, expected] of [
     ['- a\n- b\n+\n| one | < |\n', 1, '- a\n  - b\n+\n| one | < |\n'],

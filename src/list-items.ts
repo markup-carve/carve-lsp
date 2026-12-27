@@ -214,7 +214,9 @@ export function attachedBlocks(source: string): Map<number, { endLine: number; h
   if (!lines.some((line) => STANDALONE_PLUS.test(line))) return attached
   walkNodes(resolvedDocument(source), (node, ancestors) => {
     const host = ancestors.at(-1)
-    if (node.type === 'comment' || node.pos?.startColumn !== 1 || (host?.type !== 'list_item' && host?.type !== 'block_quote')) return
+    if (node.pos?.startColumn !== 1 || (host?.type !== 'list_item' && host?.type !== 'block_quote')) return
+    // Only a `%%%` block is a target; a `%%` line may stand before one.
+    if (node.type === 'comment' && !/^%{3}/.test(lines[node.pos.startLine! - 1] ?? '')) return
     let line = node.pos.startLine! - 2
     while (/^[ \t]*%%(?!%)/.test(lines[line] ?? '')) line--
     if (STANDALONE_PLUS.test(lines[line] ?? '')) attached.set(line, { endLine: node.pos.endLine! - 1, host: `${host.type}:${host.pos?.startLine}` })

@@ -193,4 +193,6 @@ test('a range breaks lines at a lone carriage return', () => {
   assert.equal(formatRange('A\rB\rC', 1, 1), 'B')
   assert.equal(formatRange('A\rB\rC', 0, 1), 'A\rB')
   assert.equal(formatRange('A\rB\nC', 1, 1), 'B')
+  assert.equal(formatRange('A\r\rB\nC', 1, 2), '\rB')
+  assert.equal(formatRange('a\nb\r\nc', 0, 2), 'a\nb\r\nc')
 })

@@ -26,8 +26,8 @@ export function formatDocument(source: string): string {
 }
 
 export function formatRange(source: string, startLine: number, endLine: number): string {
-  const eol = source.includes('\r\n') ? '\r\n' : source.includes('\n') ? '\n' : '\r'
-  return source.split(/\r\n|\r|\n/).slice(startLine, endLine + 1).join(eol)
+  // The capture keeps each line's own ending between the lines, at the odd places.
+  return source.split(/(\r\n|\r|\n)/).slice(startLine * 2, endLine * 2 + 1).join('')
 }
 
 /**
@@ -375,6 +375,8 @@ const ITEM_MARKER = /^([-*.]|(?:[0-9]+|[A-Za-z]+)[.)])((?:\{[^}\n]*\})?[ \t]+)/
 // The part of a line's lead that belongs to containers (quotes, a footnote
 // label, a description colon), which indenting never touches.
 const CONTAINER_LEAD = /^(?:[ \t]*> ?)*(?:[ \t]*\[\^[^\]]*\]: +|[ \t]*: +)?/
+// An item whose marker line holds only the `+` that attaches the next line.
+const MARKER_PLUS = /^[ \t>]*(?:[-*+]|[^\s>]*[.)])[ \t]+\+[ \t]*$/
 const QUOTE_LEVEL = /^[ \t]*> ?/
 
 /**
@@ -412,6 +414,8 @@ export function listIndentEdits(source: string, line: number, direction: ListInd
     return after.size === attached.size && [...attached].every(([plus, { endLine, host }]) =>
       after.get(plus)?.endLine === endLine && after.get(plus)?.host === host)
   }
+  // Moving that marker line would detach its block, which starts at column zero.
+  if (completed.slice(line, item.endLine + 1).some((entry, offset) => MARKER_PLUS.test(entry) && /^\S/.test(completed[line + offset + 1] ?? ''))) return null
   // Any other lone `+` left of the item's marker column is text whose role a move could change.
   if (indent && Array.from({ length: item.endLine - line }, (_, offset) => completed[line + offset + 1]!).some((entry, offset) => {
     if (held.has(line + offset + 1)) return false
