@@ -296,3 +296,9 @@ test('copies a definition together with its attribute line', () => {
   const source = '|= h |\n| \\[z] |\n\n{.a}\n[z]: /url\n'
   assert.match(apply(source, 1, 2, 'Insert table row below'), /\| \\\[z\] \|/)
 })
+
+test('a pipe in a quoted row attribute does not stop the row and column actions', () => {
+  const source = '| a | b |{title="p|q"}\n| c | d |\n'
+  assert.equal(apply(source, 0, 2, 'Move table column right'), '| b | a |{title="p|q"}\n| d | c |\n')
+  assert.equal(apply(source, 0, 2, 'Move table row down'), '| c | d |\n| a | b |{title="p|q"}\n')
+})
