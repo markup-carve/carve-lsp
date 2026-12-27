@@ -407,13 +407,16 @@ export function listIndentEdits(source: string, line: number, direction: ListInd
   const attached = attachedBlocks(completed.join('\n'))
   const held = new Set<number>()
   for (const [plus, { endLine }] of attached) for (let at = plus; at <= endLine; at++) held.add(at)
+  const markerAttached = markerAttachments(completed.join('\n'))
   const attachmentsKept = (text: string): boolean => {
+    // The line after an item that is a lone `+` could become its attached block.
+    if (markerAttachments(text).join() !== markerAttached.join()) return false
     const after = attachedBlocks(text)
     return after.size === attached.size && [...attached].every(([plus, { endLine, host }]) =>
       after.get(plus)?.endLine === endLine && after.get(plus)?.host === host)
   }
   // A `+` on a marker line attaches a block at column zero, which moving the marker would detach.
-  if (markerAttachments(completed.join('\n')).some((at) => at > line && at <= item.endLine)) return null
+  if (markerAttached.some((at) => at > line && at <= item.endLine)) return null
   // Any other lone `+` left of the item's marker column is text whose role a move could change.
   if (indent && Array.from({ length: item.endLine - line }, (_, offset) => completed[line + offset + 1]!).some((entry, offset) => {
     if (held.has(line + offset + 1)) return false
