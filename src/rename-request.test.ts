@@ -233,4 +233,9 @@ test('a stale disk alias of an open file takes no name', () => {
   index.update('file:///alias.crv', open, 2)
   const snippet = renameRequest(index, 'file:///alias.crv', open, { line: 0, character: 2 }, 'b', undefined, undefined, canonical, ['file:///alias.crv'])
   assert.deepEqual(Object.keys(snippet?.changes ?? {}), ['file:///alias.crv'])
+  index.update('file:///real.crv', open, 3)
+  const prepared = (uri: string) => prepareRenameRequest(index, uri, open, { line: 0, character: 2 }, undefined,
+    { canonical, openUris: ['file:///alias.crv', 'file:///real.crv'] })
+  assert.equal(prepared('file:///alias.crv'), null)
+  assert.equal(prepared('file:///real.crv')?.placeholder, 'a')
 })

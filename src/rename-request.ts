@@ -171,9 +171,10 @@ export function prepareRenameRequest(
   if (token?.standaloneLabel && (!context?.merged?.crossref?.merged || context.headingLabel(token))) return null
   if (local && (!token || token.kind === 'linkref' || token.kind === 'footnote')) return local
   if (!token || token.unsafeRename) return null
-  if (token.kind === 'citation') {
+  if (token.kind === 'snippet' || token.kind === 'citation') {
     const active = new ActiveFiles(index, incoming?.canonical ?? (file => file), incoming?.openUris)
     if (!active.active(token)) return null
+    if (token.kind === 'snippet') return { range: token.range, placeholder: token.key }
     const group = index.tokens().filter(item => item.kind === 'citation' && item.key === token.key && active.active(item))
     const owners = index.mayInclude && incoming?.includesFor && new MergedAnchors(index, incoming.includesFor,
       incoming.canonical, false, incoming.openUris, undefined, new Set(group.map(item => item.uri)))
