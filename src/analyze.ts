@@ -625,7 +625,7 @@ let locatedSource: string | undefined
 let lineStarts: number[] = []
 
 /** An offset to an LSP position; any line ending counts as one break. */
-function positionAt(source: string, offset: number) {
+export function positionAt(source: string, offset: number) {
   if (source !== locatedSource) {
     locatedSource = source
     lineStarts = [0]

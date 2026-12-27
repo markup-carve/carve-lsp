@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { render } from './engine.js'
 import test from 'node:test'
 import { completionAt } from './completion.js'
 
@@ -27,14 +28,32 @@ test('suggests link reference labels', () => {
   assert.deepEqual(labels(source, 2, 11), ['site'])
 })
 
-test('suggests bare empty link reference labels', () => {
-  const source = '[r]:\n\nsee [x]['
-  assert.deepEqual(labels(source, 2, 8), ['r'])
+test('offers only the link definitions a reference can resolve to', () => {
+  // C2-B-083: a definition needs a destination.
+  assert.deepEqual(labels('[r]:\n\nsee [x][', 2, 8), [])
+  assert.deepEqual(labels('[r]:\t\n[@k]:\n[^fn]:\n\nsee [x][', 4, 8), [])
+  const fenced = '[Real One]: /good\n\n```txt\n[fake]: /example\n```\n\n[go]['
+  assert.deepEqual(labels(fenced, 6, 5), ['Real One'])
+  assert.deepEqual(labels('[ ^fn]: /a\n[ @who]: /b\n\nsee [x][', 3, 8), [' ^fn', ' @who'])
 })
 
-test('trims trailing tabs and excludes reserved bare labels', () => {
-  const source = '[r]:\t\n[@k]:\n[^fn]:\n\nsee [x]['
-  assert.deepEqual(labels(source, 4, 8), ['r'])
+test('offers a heading only when its collapsed reference reaches it', () => {
+  assert.deepEqual(labels('# Title\n\n[Title]: /elsewhere\n\n[Ti', 4, 3), [])
+  assert.deepEqual(labels('# Install `*all*`\n\n[In', 2, 3), [])
+  assert.deepEqual(labels('# Title (draft), v1.2\n\n[Ti', 2, 3), ['Title (draft), v1.2'])
+  assert.deepEqual(labels('# It\'s "new" -- now...\n\n[It', 2, 3), ['It\'s "new" -- now...'])
+  for (const silent of [':tada:', '[^n]', '^[note]', '</#x>', '{% c %}', '`<b>`{=html}']) {
+    assert.deepEqual(labels(`# Done ${silent}\n\n[Do`, 2, 3), ['Done'], silent)
+    assert.match(render(`# Done ${silent}\n\n[Done][]\n`), /<a href="#Done">Done<\/a>/, silent)
+  }
+  assert.deepEqual(labels('# Done :a: now\n\n[Do', 2, 3), ['Done now'])
+  assert.deepEqual(labels('# Done @bob #tag\n\n[Do', 2, 3), ['Done @bob #tag'])
+  assert.deepEqual(labels('# :tada:\n\n[t', 2, 2), [])
+  assert.deepEqual(labels('# Good\\\n  one\n\n# Good `a\n  b`\n\n[Go', 6, 3), ['Good one', 'Good a b'])
+  assert.deepEqual(labels('# Hello\\ world\n\n[He', 2, 3), [])
+  assert.deepEqual(labels('{$s}: v\n\n# Uses {{ $s }} here\n\n[Us', 4, 3), [])
+  assert.deepEqual(labels('# A ![It\'s](x)\n\n[A ', 2, 3), [])
+  assert.deepEqual(labels('- # In *list*\n\n[In', 2, 3), ['In list'])
 })
 
 test('does not offer footnote definitions as link references', () => {
@@ -83,7 +102,7 @@ test('a colon fence offers placement markers and extension containers', () => {
 })
 
 test('a code fence opener offers languages and raw formats', () => {
-  for (const prefix of ['```', '``` ', '~~~', '````', '> ```', '  ```']) {
+  for (const prefix of ['```', '``` ', '````', '> ```', '  ```']) {
     const items = labels(prefix, 0, prefix.length)
     for (const language of ['javascript', 'python', 'mermaid', '=html']) assert.ok(items.includes(language), `${prefix} ${language}`)
   }
@@ -94,6 +113,8 @@ test('a code fence opener offers languages and raw formats', () => {
   assert.deepEqual(labels('```\nx\n```', 2, 3), [])
   assert.deepEqual(labels('```js\nx\n```p', 2, 4), [])
   assert.deepEqual(labels('a ```', 0, 5), [])
+  // A tilde run opens no code block (C2-B-108).
+  assert.deepEqual(labels('~~~', 0, 3), [])
 })
 
 test('link text offers heading titles as a collapsed reference', () => {

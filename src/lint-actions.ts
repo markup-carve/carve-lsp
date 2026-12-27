@@ -1,5 +1,9 @@
-import { lint, render } from './engine.js'
+import { lint, parse, render } from './engine.js'
 import { CodeActionKind, type CodeAction, type Diagnostic, type TextEdit } from 'vscode-languageserver-types'
+import { positionAt } from './analyze.js'
+import { walkNodes } from './ast-walk.js'
+import { resolvedDocument } from './parse-cache.js'
+import { astOffsetToIndex } from './position.js'
 import { attributeTokens, openerAttributesStart } from './attribute-tokens.js'
 
 /** Safe, local rewrites for diagnostics emitted by lintCarve. */
@@ -8,6 +12,10 @@ export function lintCodeActions(uri: string, source: string, diagnostics: Diagno
   const actions: CodeAction[] = []
   let rendered: string | undefined
   const original = () => (rendered ??= render(lines.join('\n')))
+  let keys: Map<string, string> | undefined
+  const unresolved = (diagnostic: Diagnostic, what: 'link' | 'footnote') => (keys ??= referenceKeys(source)).get(siteKey(what, diagnostic.range.start))
+  let end: ReturnType<typeof sourceEnd> | undefined
+  const append = (block: string): TextEdit => ({ range: (end ??= sourceEnd(source)).range, newText: end.breaks + block })
   const nearMissBudget = { lints: MAX_NEAR_MISS_LINTS }
   for (const diagnostic of diagnostics) {
     const code = String(diagnostic.code ?? '')
@@ -40,16 +48,18 @@ export function lintCodeActions(uri: string, source: string, diagnostics: Diagno
         title = 'Terminate the table cell marker run with a space'
       }
     } else if (code === 'unresolved-footnote') {
-      const match = /\[\^([^\]]+)\]/.exec(line.slice(diagnostic.range.start.character)) ?? /\[\^([^\]]+)\]/.exec(line)
-      if (match) {
-        edit = appendBlock(source, `[^${match[1]}]: `)
-        title = `Create footnote definition “${match[1]}”`
+      const key = unresolved(diagnostic, 'footnote')
+      if (key && defines(`[^${key}]: x`, 'footnote', key)) {
+        edit = append(`[^${key}]: `)
+        title = `Create footnote definition “${key}”`
       }
     } else if (code === 'unresolved-reference-link') {
-      const match = /\]\[([^\]]+)\]/.exec(line.slice(diagnostic.range.start.character)) ?? /\]\[([^\]]+)\]/.exec(line)
-      if (match && match[1]) {
-        edit = appendBlock(source, `[${match[1]}]: `)
-        title = `Create link definition “${match[1]}”`
+      const key = unresolved(diagnostic, 'link')
+      // A label that opens with `^` needs a space, or it names a footnote.
+      const label = key?.startsWith('^') ? ` ${key}` : key
+      if (key && defines(`[${label}]: x`, 'link_reference_definition', key)) {
+        edit = append(`[${label}]: `)
+        title = `Create link definition “${key}”`
       }
     } else if (code === 'colon-fence-length-mismatch') {
       const authored = /^\s*(:{3,})/.exec(line)
@@ -79,6 +89,31 @@ export function lintCodeActions(uri: string, source: string, diagnostics: Diagno
     })
   }
   return actions
+}
+
+const siteKey = (what: string, { line, character }: { line: number; character: number }): string => `${what} ${line}:${character}`
+
+/** The keys of all references by the position their finding starts at, so an action never defines a neighbor's. */
+function referenceKeys(source: string): Map<string, string> {
+  const keys = new Map<string, string>()
+  try {
+    walkNodes(resolvedDocument(source), (node) => {
+      const what = node.type === 'footnote_ref' ? 'footnote' : node.type === 'link' || node.type === 'image' ? 'link' : undefined
+      const offset = (node.pos as { startOffset?: number } | undefined)?.startOffset
+      if (!what || typeof node.key !== 'string' || offset === undefined) return
+      const site = siteKey(what, positionAt(source, astOffsetToIndex(source, offset)))
+      if (!keys.has(site)) keys.set(site, node.key)
+    })
+  } catch {
+    // A document that does not parse has no findings of this kind.
+  }
+  return keys
+}
+
+/** Whether the line is a definition of the key: a label may hold markup that a definition cannot. */
+function defines(definition: string, type: string, key: string): boolean {
+  const [node, ...rest] = parse(definition).children as Array<{ type: string; key?: string }>
+  return node?.type === type && rest.length === 0 && node.key === key
 }
 
 /**
@@ -191,13 +226,15 @@ function nearMissCandidates(lines: string[], diagnostic: Diagnostic, wrong: stri
   return hits
 }
 
-/** Appends a block at the end, after a blank line so it cannot join a trailing paragraph. */
-function appendBlock(source: string, block: string): TextEdit {
+/** Where a block appended to the source goes, and the breaks before it, so it cannot join a trailing paragraph. */
+function sourceEnd(source: string): { range: TextEdit['range']; breaks: string } {
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
-  const line = Math.max(0, lines.length - 1)
-  const eol = source.includes('\r\n') ? '\r\n' : '\n'
-  const blanks = lines.length > 1 && (lines.at(-1) ?? '') === '' ? (lines.length > 2 && lines.at(-2)!.trim() === '' ? 0 : 1) : 2
-  return { range: point(line, lines[line]?.length ?? 0), newText: eol.repeat(source === '' ? 0 : blanks) + block }
+  const line = lines.length - 1
+  // The last break's spelling: a line feed after a lone carriage return would only complete it.
+  const at = Math.max(source.lastIndexOf('\n'), source.lastIndexOf('\r'))
+  const eol = at < 0 ? '\n' : source[at] === '\n' && source[at - 1] === '\r' ? '\r\n' : source[at]!
+  const blanks = lines.length > 1 && lines.at(-1) === '' ? (lines.length > 2 && lines.at(-2)!.trim() === '' ? 0 : 1) : 2
+  return { range: point(line, lines[line]!.length), breaks: eol.repeat(source === '' ? 0 : blanks) }
 }
 
 /**
