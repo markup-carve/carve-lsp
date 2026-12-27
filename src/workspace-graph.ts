@@ -6,6 +6,7 @@ import { ActiveFiles } from './active-files.js'
 import { type Dependency, invalidInclude, continuation, directives, fileTarget, directiveInBlock, fileDirectory, fileEdge, scanFileDependencies } from './incoming-files.js'
 import { type Position, type Range } from 'vscode-languageserver-types'
 import { modelDefinitions, usageDefinitions, type DefinitionLookup } from './definition.js'
+import { normalizeLabel } from './reference-sites.js'
 import type { CrossrefModel } from './crossref-model.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
 import type { Position as SourcePosition } from './engine.js'
@@ -275,6 +276,7 @@ function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: Gr
     }
     if (!model) return
     const tree = model.crossref
+    const definedIn = tree?.merged ? definitionFiles(tree, uri) : undefined
     if (tree?.merged) walkNodes(tree.targets, (node, ancestors) => {
       if (node.type === 'text') {
         const item = nestedContinuation(tree, node, ancestors, merged, stale)
@@ -285,7 +287,7 @@ function graphMerges(index: WorkspaceIndex, options: GraphOptions, canonical: Gr
         selectedPaths.set(child, paths)
         return
       }
-      const edge = nestedEdge(tree, node, merged, stale)
+      const edge = nestedEdge(tree, node, merged, () => definedIn!(node, ancestors), stale)
       if (!edge) return
       const child = canonical?.(edge.from) ?? edge.from
       const group = nested.get(child) ?? []
@@ -357,7 +359,25 @@ function nestedContinuation(tree: CrossrefModel, node: AstNode, ancestors: reado
   if (range) return { uri: file.uri, path: item.path, range }
 }
 
-function nestedEdge(tree: CrossrefModel, node: AstNode, merged: MergedAnchors,
+/** The file whose definition gives a reference its destination: its own, else the nearest one including it. */
+function definitionFiles(tree: CrossrefModel, root: string): (node: AstNode, ancestors: readonly AstNode[]) => string | undefined {
+  const defined = new Set<string>()
+  const fileOf = (node: AstNode): string | undefined => {
+    const file = node.pos && 'file' in node.pos ? tree.fileOf(node.pos as SourcePosition) : undefined
+    return file === null ? undefined : file?.uri ?? root
+  }
+  walkNodes(tree.targets, node => {
+    if (node.type === 'link_reference_definition') defined.add(fileOf(node) + '\0' + normalizeLabel(String(node.key)))
+  })
+  return (node, ancestors) => {
+    if (typeof node.key !== 'string') return fileOf(node)
+    const key = '\0' + normalizeLabel(node.key)
+    const includes = ancestors.filter(parent => parent.type === 'include').reverse()
+    return [node, ...includes].map(fileOf).find(file => defined.has(file + key))
+  }
+}
+
+function nestedEdge(tree: CrossrefModel, node: AstNode, merged: MergedAnchors, definedIn: () => string | undefined,
   stale?: ReadonlySet<string>): WorkspaceGraphEdge | undefined {
   if (!node.pos || !('file' in node.pos)) return
   if (node.type !== 'include' && node.type !== 'link' && node.type !== 'image') return
@@ -366,8 +386,9 @@ function nestedEdge(tree: CrossrefModel, node: AstNode, merged: MergedAnchors,
   if (node.type !== 'include') {
     const target = fileTarget(node)
     const range = merged.indexedRange(site.uri, site.range, stale)
-    const base = fileDirectory(merged.linkBase(site.uri))
-    if (!target || !range || !base) return
+    const file = target && range && definedIn()
+    const base = file && fileDirectory(merged.linkBase(file))
+    if (!base) return
     return fileEdge(site.uri, node.type === 'image' ? 'asset' : 'document-link', { path: target, range }, base)
   }
   const file = tree.fileOf(node.pos as SourcePosition)

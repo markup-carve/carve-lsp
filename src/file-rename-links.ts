@@ -111,7 +111,7 @@ function encodePath(replacement: string, authored: string, suffix: string): stri
     : replacement.replace(/[\u0000-\u0020%#?"<>\\^`{|}[\]]/g, encodeURIComponent)
   // A reference definition may hold unbalanced parentheses, so an unbalanced authored destination stays one.
   if (balanced(encoded + suffix) || !balanced(authored + suffix)) return encoded + suffix
-  const escape = (value: string): string => value.replace(/\(/g, '%28').replace(/\)/g, '%29')
+  const escape = (value: string): string => value.replace(/\\[()\\]|[()]/g, (match) => (match === '(' ? '%28' : match === ')' ? '%29' : match))
   return escape(encoded) + (balanced(suffix) ? suffix : escape(suffix))
 }
 

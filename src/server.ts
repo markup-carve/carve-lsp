@@ -970,10 +970,14 @@ function openDocumentsByPath(): OpenDocument[] {
 
 // One include gate serves every file a graph request merges, built only once a document can include. Real paths are
 // memoized for the one request only: a symlink can be retargeted without any indexed source changing.
+function isFile(uri: string): boolean {
+  return statSync(fsPath(uri) ?? '', { throwIfNoEntry: false })?.isFile() === true
+}
+
 function graphOptions(): GraphOptions {
   const canonical = new Map<string, string>()
   return {
-    exists: (uri) => existsSync(fsPath(uri) ?? ''),
+    exists: isFile,
     openUris: documents.keys(), includesFor: lazyIncludeOptions(() => includeGate(), mainCaches),
     canonical: (uri) => {
       let real = canonical.get(uri)

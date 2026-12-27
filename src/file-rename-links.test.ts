@@ -162,4 +162,5 @@ test('destinations with escaped parentheses follow a rename', () => {
   assert.equal(updated('[go](old\\(1\\).crv#a)\n\n[r]: old\\(1\\).crv\n', 'page.crv', 'old(1).crv', 'new.crv'), '[go](new.crv#a)\n\n[r]: new.crv\n')
   assert.equal(updated('[go](old\\).crv)\n', 'page.crv', 'old).crv', 'new).crv'), '[go](new%29.crv)\n')
   assert.equal(updated('[go](x\\(1\\)/a.crv?q=\\))\n', 'page.crv', 'x(1)', 'y'), '[go](y/a.crv?q=\\))\n')
+  assert.equal(updated('[x](old(.crv#part\\)))\n', 'page.crv', 'old(.crv', 'new.crv'), '[x](new.crv#part\\)%29)\n')
 })

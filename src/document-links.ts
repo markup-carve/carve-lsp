@@ -43,7 +43,7 @@ function locate(
   for (const match of construct.matchAll(opener)) {
     const at = match.index + match[0].length
     const close = spelledEnd(construct, at, destination)
-    if (close >= 0 && /^(?:[\s){]|$)/.test(construct.slice(close))) found.push({ start: from + at, end: from + close })
+    if (close >= 0) found.push({ start: from + at, end: from + close })
   }
   if (found.length === 1) add(links, model, uri, destination, found[0]!.start, found[0]!.end)
   else add(links, model, uri, destination, start, end)
@@ -51,13 +51,15 @@ function locate(
 
 /** Where the text at `at` ends once it spelled the destination, whose parentheses and backslashes may be escaped (C2-I-013); -1 when it does not. */
 function spelledEnd(text: string, at: number, destination: string): number {
-  if (text.startsWith(destination, at)) return at + destination.length
+  const literal = at + destination.length
+  const ends = (end: number): boolean => /^(?:[\s){]|$)/.test(text.slice(end, end + 1))
+  if (text.startsWith(destination, at) && ends(literal)) return literal
   for (const char of destination) {
     if (text[at] === '\\' && /[()\\]/.test(text[at + 1] ?? '')) at += 1
     if (!text.startsWith(char, at)) return -1
     at += char.length
   }
-  return at
+  return ends(at) ? at : -1
 }
 
 function add(links: DocumentLink[], model: ReferenceModel, uri: string, destination: string, start: number, end: number): void {

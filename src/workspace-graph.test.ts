@@ -75,3 +75,25 @@ test('an image on disk is a resolved dependency, a missing one is not', () => {
   assert.deepEqual(backlinks(index, image, options).map(({ from }) => from), ['file:///ws/a.crv'])
   assert.deepEqual(rebuildImpact(index, image, options), ['file:///ws/a.crv', 'file:///ws/b.crv'])
 })
+
+test('an included reference takes its destination from the file that defines it', () => {
+  const files: Record<string, string> = {
+    '/ws/main.crv': '[ref]: a.crv\n\n{{ sub/ch.crv }}\n', '/ws/sub/ch.crv': '[Go][ref] [Own][own]\n\n[own]: b.crv\n',
+    '/ws/a.crv': '# A\n', '/ws/sub/b.crv': '# B\n',
+  }
+  const index = new WorkspaceIndex()
+  for (const [at, source] of Object.entries(files)) index.update('file://' + at, source, 1)
+  const resolver = (target: string) => ({ ok: true as const, id: '/ws/' + target, source: files['/ws/' + target]!, bytes: 1, watch: '/ws/' + target })
+  const edges = workspaceGraph(index, {
+    includesFor: (uri) => uri === 'file:///ws/main.crv' ? { resolver, sourcePath: '/ws/main.crv', includeRoot: '/ws' } : undefined,
+  }).edges.filter(({ kind }) => kind === 'document-link')
+  assert.deepEqual(edges.map(({ from, to }) => [from, to]), [
+    ['file:///ws/sub/ch.crv', 'file:///ws/a.crv'], ['file:///ws/sub/ch.crv', 'file:///ws/sub/b.crv'],
+  ])
+})
+
+test('a network path is no file of the workspace', () => {
+  const index = new WorkspaceIndex()
+  index.update('file:///ws/a.crv', '![plot][cdn] [x](//example.org/a.crv)\n\n[cdn]: //cdn.example.org/plot.svg\n', 1)
+  assert.deepEqual(workspaceGraph(index).edges.filter(({ kind }) => kind !== 'reference'), [])
+})
