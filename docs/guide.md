@@ -437,7 +437,8 @@ when enabled by the client, write next to the source (kind `source.export`):
 `notes.crv` becomes `notes.md`,
 `notes.html`, or `notes.pdf`. The text exports expand includes on the same terms as
 the preview. A missing target is created, an existing one is replaced as a
-whole. The text actions are offered only to clients that support creating files
+whole. If the target is open in the editor, a text export also replaces its
+unsaved text. The text actions are offered only to clients that support creating files
 in a workspace edit. All three can be turned off with the `exportActions`
 setting. Most editors apply text edits to a buffer and leave saving to the user.
 
