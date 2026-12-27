@@ -138,9 +138,9 @@ test('a merged heading no longer declares its old standalone spelling (#773)', (
   assert.ok(reads.every((name) => files.has(name)))
 })
 
-test('current disk BOM controls first-line positions even for BOM-only changes (#773)', () => {
-  for (const [old, current, column] of [
-    ['Plain.', '\uFEFFSee </#x>.', 5], ['See </#x>.', '\uFEFFSee </#x>.', 5], ['\uFEFFSee </#x>.', 'See </#x>.', 4],
+test('first-line positions in a saved file never count its BOM (#773)', () => {
+  for (const [old, current] of [
+    ['Plain.', '\uFEFFSee </#x>.'], ['See </#x>.', '\uFEFFSee </#x>.'], ['\uFEFFSee </#x>.', 'See </#x>.'],
   ] as const) {
     const index = new WorkspaceIndex()
     const source = '# x\n\n{{ child.crv }}'
@@ -149,7 +149,7 @@ test('current disk BOM controls first-line positions even for BOM-only changes (
     const reads: string[] = []
     const found = referencesRequest(index, uri, source, { line: 0, character: 2 }, { includeDeclaration: false },
       { resolver: resolverFor(new Map([['child.crv', current]]), reads), sourcePath: '/doc.crv', includeRoot: '/' })
-    assert.deepEqual(found?.map((loc) => loc.range.start.character), [column])
+    assert.deepEqual(found?.map((loc) => loc.range.start.character), [4])
     assert.deepEqual(reads, ['child.crv'])
   }
 })

@@ -417,14 +417,12 @@ class IncomingGroup {
     const snapshots = capture && readerSnapshots(model.crossref.targets, capture.record, capture.depth)
     for (const child of model.crossref.includedSources()) {
       const file = this.canonical(child.uri)
-      // Without an editor snapshot the include resolver owns the BOM-free coordinates.
-      const source = this.snapshots.has(file) ? child.source : child.source.replace(/^\uFEFF/, '')
+      // Without an open buffer the include resolver owns the BOM-free coordinates.
+      const source = this.snapshots.has(file) && !this.disk.has(file) ? child.source : child.source.replace(/^\uFEFF/, '')
       if (this.disk.has(file) && this.sources.get(file) !== source) {
         this.stale.add(file)
         this.refreshed.update(this.snapshots.get(file) ?? file, source, 1)
         this.sources.set(file, source)
-        if (source.startsWith('\uFEFF')) this.bom.add(file)
-        else this.bom.delete(file)
         this.suppressed.delete(file)
         this.deferred.delete(file)
         this.merges.delete(file)

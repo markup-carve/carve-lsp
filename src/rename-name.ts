@@ -5,8 +5,13 @@ export function continuation(prefix: string): string {
   return prefix.replace(/[^>\s]/g, ' ')
 }
 
+/** A trailing backslash that no other escapes takes the bracket which closes the label (C2-I-076). */
+export function escapesClose(label: string): boolean {
+  return /\\*$/.exec(label)![0].length % 2 === 1
+}
+
 export function isValidName(kind: IndexedKind, value: string, legacyCitation = false): boolean {
-  if (value.length === 0 || /[\[\]\r\n]/.test(value)) return false
+  if (value.length === 0 || /[\[\]\r\n]/.test(value) || escapesClose(value)) return false
   // An id is written as `{#id}`, which admits only the lexical explicit_identifier.
   if (kind === 'heading' || kind === 'caption') return /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(value)
   // A snippet name is ASCII only (C2-B-236).

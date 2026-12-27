@@ -1,4 +1,6 @@
-import { type Position, type Range, type WorkspaceEdit } from 'vscode-languageserver-types'
+import { type Position, type Range, type TextEdit, type WorkspaceEdit } from 'vscode-languageserver-types'
+import { edited } from './anchor-replay.js'
+import { escapesClose } from './rename-name.js'
 import { contains, referenceModel, siteAt, type ReferenceModel, type ReferenceSite } from './reference-sites.js'
 
 /** Footnote and link-reference labels the parser read, with the range of the label text. */
@@ -35,12 +37,35 @@ export function renameEdits(
   if (!target) return null
   const trimmed = newName.trim()
   // Labels cannot contain brackets or whitespace, and a link label cannot open like a footnote or citation.
-  if (trimmed === '' || /[[\]\s]/.test(trimmed)) return null
+  if (trimmed === '' || /[[\]\s]/.test(trimmed) || escapesClose(trimmed)) return null
   if (target.kind === 'linkref' && /^[@^]/.test(trimmed)) return null
 
   const edits = labelSites(model)
     .filter((site) => site.kind === target.kind && site.key === target.key)
     .map((site) => ({ range: site.keyRange!, newText: trimmed }))
 
-  return { changes: { [uri]: edits } }
+  return labelRenamePreserves(model.text, () => model, target.kind, edits, trimmed) ? { changes: { [uri]: edits } } : null
+}
+
+/**
+ * Whether a renamed definition keeps exactly its own references: the new label belongs to no other definition,
+ * captures no heading reference or literal text, and still parses. A label without a definition resolves to nothing
+ * yet, so it may take any name.
+ */
+export function labelRenamePreserves(
+  source: string, model: () => ReferenceModel, kind: ReferenceSite['kind'], edits: TextEdit[], newName: string,
+): boolean {
+  // A plain word the document never writes can neither collide nor change the parse; one character can be a task mark.
+  if (/^[\w-]{2,}$/.test(newName) && !source.includes(newName)) return true
+  const place = (range: Range): string => `${range.start.line}:${range.start.character}`
+  const renamed = new Set(edits.map((edit) => place(edit.range)))
+  const before = model().sites.filter((site) => site.kind === kind)
+  const isRenamed = (site: ReferenceSite): boolean => site.keyRange !== null && renamed.has(place(site.keyRange))
+  if (!before.some((site) => site.declaration && isRenamed(site))) return true
+  const after = referenceModel(edited(source, edits)).sites.filter((site) => site.kind === kind)
+  if (after.length !== before.length) return false
+  const key = after[before.findIndex(isRenamed)]!.key
+  return before.every((site, at) => site.declaration === after[at]!.declaration && (isRenamed(site)
+    ? after[at]!.key === key
+    : after[at]!.key === site.key && site.key !== key))
 }

@@ -3,7 +3,8 @@ import { ActiveFiles } from './active-files.js'
 import { headingLabels, incomingCandidate } from './heading-labels.js'
 import { anchorFiles, MergedAnchors } from './merged-anchors.js'
 import { type Position, type Range, type WorkspaceEdit } from 'vscode-languageserver-types'
-import { prepareRename, renameEdits } from './rename.js'
+import { labelRenamePreserves, prepareRename, renameEdits } from './rename.js'
+import { scanFileDependencies } from './incoming-files.js'
 import { contains, referenceModel, siteAt, type ReferenceModel, type ReferenceSite } from './reference-sites.js'
 import { holdsInclude } from './crossref-model.js'
 import { type IndexedToken, type WorkspaceIndex } from './workspace-index.js'
@@ -170,9 +171,10 @@ export function prepareRenameRequest(
   if (token?.standaloneLabel && (!context?.merged?.crossref?.merged || context.headingLabel(token))) return null
   if (local && (!token || token.kind === 'linkref' || token.kind === 'footnote')) return local
   if (!token || token.unsafeRename) return null
-  if (token.kind === 'citation') {
+  if (token.kind === 'snippet' || token.kind === 'citation') {
     const active = new ActiveFiles(index, incoming?.canonical ?? (file => file), incoming?.openUris)
     if (!active.active(token)) return null
+    if (token.kind === 'snippet') return { range: token.range, placeholder: token.key }
     const group = index.tokens().filter(item => item.kind === 'citation' && item.key === token.key && active.active(item))
     const owners = index.mayInclude && incoming?.includesFor && new MergedAnchors(index, incoming.includesFor,
       incoming.canonical, false, incoming.openUris, undefined, new Set(group.map(item => item.uri)))
@@ -197,6 +199,7 @@ export function renameRequest(
   const contexts = new Map([[uri, context]])
   const editable = (token: IndexedToken): boolean => {
     if (includesFor && token.kind === 'linkref' && merged.implicitUsage(token)) return false
+    if (token.kind === 'snippet') return merged.active(token)
     if (token.kind !== 'citation') return true
     if (!merged.active(token) || merged.headingLabel(token)) return false
     if (!contexts.has(token.uri) && includesFor) {
@@ -220,5 +223,41 @@ export function renameRequest(
     if (owner && owner.key.normalize() !== cursor.key.normalize()) merged.expand()
   }
   const edit = index.rename(uri, position, newName, editable, merged) ?? (fallback ? renameEdits(uri, source, position, newName, context?.plain) : null)
-  return edit && withoutHeadingLabels(context, uri, position, edit)
+  const kept = edit && withoutHeadingLabels(context, uri, position, edit)
+  if (!kept?.changes || !cursor) return kept
+  if (cursor.kind === 'footnote' || cursor.kind === 'linkref') {
+    return labelRenamePreserves(source, () => context?.plain ?? referenceModel(source), cursor.kind, kept.changes[uri] ?? [], newName) ? kept : null
+  }
+  if (cursor.kind === 'citation' || cursor.kind === 'snippet') {
+    return takenName(index, cursor, newName, Object.keys(kept.changes), merged, canonical) ? null : kept
+  }
+  return kept
+}
+
+/** Whether another definition already holds the new name of a defined citation or snippet. */
+function takenName(
+  index: WorkspaceIndex, target: IndexedToken, newName: string, files: string[], merged: MergedAnchors, canonical: (file: string) => string = file => file,
+): boolean {
+  const name = target.kind === 'snippet' ? newName.replace(/^\$/, '') : newName
+  if (name === target.key || !index.definitions(target.kind, target.key).some(token => merged.active(token))) return false
+  const taken = index.definitions(target.kind, name).filter(token => merged.active(token))
+  if (!taken.length || target.kind === 'citation') return taken.length > 0
+  const linked = includeGroup(index, files, canonical)
+  return taken.some(token => linked.has(canonical(token.uri)))
+}
+
+/** The files includes connect with the given ones, in either direction: a snippet defined in one can reach the others. */
+function includeGroup(index: WorkspaceIndex, files: string[], canonical: (file: string) => string): Set<string> {
+  const neighbors = new Map<string, Set<string>>()
+  const link = (from: string, to: string): void => { neighbors.set(from, (neighbors.get(from) ?? new Set()).add(to)) }
+  for (const { uri, source } of index.sources()) {
+    for (const { to } of source.includes('{{') ? scanFileDependencies(index, uri, source, true) : []) {
+      if (!to) continue
+      link(canonical(uri), canonical(to))
+      link(canonical(to), canonical(uri))
+    }
+  }
+  const group = new Set(files.map(canonical))
+  for (const file of group) for (const next of neighbors.get(file) ?? []) group.add(next)
+  return group
 }
