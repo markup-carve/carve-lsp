@@ -22,9 +22,7 @@ export function fileRenameEdits(
   if (!moves.length) return null
   const mentionsMove = mentions(moves)
   const changes: Record<string, TextEdit[]> = {}
-  for (const { uri, source: indexed, disk } of index.sources()) {
-    // Editors drop the byte order mark of a file they open, so edits to a saved file must not count it.
-    const source = disk ? indexed.replace(/^\uFEFF/, '') : indexed
+  for (const { uri, source } of index.sources()) {
     let sourcePath: string
     try { sourcePath = fileURLToPath(uri) } catch { continue }
     const oldSource = afterRename ? unmoved(sourcePath, moves) : sourcePath

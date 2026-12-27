@@ -380,7 +380,7 @@ test('a BOM in the snippet file does not hide an included link (#773)', () => {
     '/book/h.crv': '# x', '/book/s.crv': '\uFEFF{$s}: See </#x>.',
     '/book/top.crv': '{{ h.crv }}\n\n{{ s.crv }}\n\nUse {{ $s }}.',
   }
-  assert.deepEqual(workspace(book, '/book/h.crv', { line: 0, character: 2 }), ['s.crv 0:14'])
+  assert.deepEqual(workspace(book, '/book/h.crv', { line: 0, character: 2 }), ['s.crv 0:13'])
 })
 
 test('a sibling merge that never reads the heading leaves its link to the parent (#773)', () => {
@@ -411,7 +411,7 @@ test('the parent’s implicit link participates beside its expanded snippet (#77
 
 test('a merged link after a BOM counts once (#773)', () => {
   const book = { '/book/doc.crv': '# x\n\n{{ child.crv }}', '/book/child.crv': '\uFEFFSee </#x>.' }
-  assert.deepEqual(workspace(book, '/book/doc.crv', { line: 0, character: 2 }), ['child.crv 0:5'])
+  assert.deepEqual(workspace(book, '/book/doc.crv', { line: 0, character: 2 }), ['child.crv 0:4'])
 })
 
 test('sibling readers of the same destination join the expanded reference group (#773)', () => {
@@ -430,9 +430,9 @@ test('an emitting merge separates its fragment target from an implicit heading (
   assert.deepEqual(workspace(book, '/book/s.crv', { line: 0, character: 11 }), ['s.crv 0:10'])
 })
 
-test('a BOM in a standalone spelling match is already counted (#773)', () => {
+test('a BOM in a saved file does not count in a standalone spelling match (#773)', () => {
   const book = { '/book/a.crv': '# x', '/book/b.crv': '\uFEFFSee </#x>.' }
-  assert.deepEqual(workspace(book, '/book/a.crv', { line: 0, character: 2 }), ['b.crv 0:8'])
+  assert.deepEqual(workspace(book, '/book/a.crv', { line: 0, character: 2 }), ['b.crv 0:7'])
 })
 
 test('inline code in an expanded implicit link is still verbatim (#773)', () => {

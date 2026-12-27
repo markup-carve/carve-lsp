@@ -133,6 +133,8 @@ export class WorkspaceIndex {
   }
 
   update(uri: string, source: string, version: number | string): void {
+    // Editors drop the byte order mark of a file they open, so positions in a saved file must not count it.
+    if (isDisk(version)) source = source.replace(/^\uFEFF/, '')
     const current = this.#documents.get(uri)
     // An unchanged reread still counts as the latest read of the file, without rescanning it.
     if (current?.version === version && current.source === source) {
@@ -198,7 +200,7 @@ export class WorkspaceIndex {
   /** `read` orders updates; `disk` marks a snapshot read from disk rather than an editor buffer. */
   sources(): Array<{ uri: string; source: string; read: number; disk: boolean }> {
     return [...this.#documents].map(([uri, document]) => ({
-      uri, source: document.source, read: document.read, disk: typeof document.version === 'string' && document.version.startsWith('disk:'),
+      uri, source: document.source, read: document.read, disk: isDisk(document.version),
     }))
   }
 
@@ -788,6 +790,10 @@ function dedupe(tokens: IndexedToken[]): IndexedToken[] {
     seen.add(id)
     return true
   })
+}
+
+function isDisk(version: number | string): boolean {
+  return typeof version === 'string' && version.startsWith('disk:')
 }
 
 function sameIdentity(token: IndexedToken, kind: IndexedKind, key: string, from?: string): boolean {
