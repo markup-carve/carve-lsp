@@ -90,16 +90,20 @@ test('Tab and Shift+Tab move a list item to the intended depth', () => {
   }
 })
 
-test('Tab keeps a continuation marker on the moved item\'s marker column', { skip: '0.2 C2-B-059 removed the + continuation marker; a + line is text' }, () => {
-  for (const [source, line, direction, expected] of [
-    ['- a\n- b\n+\n```\nx\n```\n', 1, 'indent', '- a\n  - b\n  +\n  ```\n  x\n  ```\n'],
-    ['> - a\n> - b\n> +\n> ```\n> x\n> ```\n', 1, 'indent', '> - a\n>   - b\n>   +\n>   ```\n>   x\n>   ```\n'],
-    ['- a\n- b\n+\nP1\n+\nP2\n', 1, 'indent', '- a\n  - b\n  +\n  P1\n  +\n  P2\n'],
-    ['- a\n  - b\n  +\n  P1\n', 1, 'outdent', '- a\n- b\n+\nP1\n'],
+test('Tab leaves a standalone plus and the block it attaches at column zero (C2-B-240)', () => {
+  for (const [source, line, expected] of [
+    ['- a\n- b\n+\n| one | < |\n', 1, '- a\n  - b\n+\n| one | < |\n'],
+    ['- a\n- b\n+\n```\n    x\n+\n```\n', 1, '- a\n  - b\n+\n```\n    x\n+\n```\n'],
+    ['- a\n- b\n+\n{.c}\n%% note\n| x |\n+\nP2\n\n  after\n', 1, '- a\n  - b\n+\n{.c}\n%% note\n| x |\n+\nP2\n\n    after\n'],
+    ['- a\n- b\n  - c\n+\nP1\n- d\n', 1, '- a\n  - b\n    - c\n+\nP1\n- d\n'],
+    ['> - a\n> - b\n+\n> q\n', 1, '> - a\n>   - b\n+\n> q\n'],
   ] as const) {
-    const edits = listIndentEdits(source, line, direction)
+    const edits = listIndentEdits(source, line, 'indent')
     assert.ok(edits, JSON.stringify(source))
     assert.equal(apply(source, edits), expected)
+    const back = listIndentEdits(expected, line, 'outdent')
+    assert.ok(back, JSON.stringify(expected))
+    assert.equal(apply(expected, back), source)
   }
 })
 

@@ -1,6 +1,7 @@
 import { type Position } from './engine.js'
 import { codepointColumnToUtf16, sourceLines } from './position.js'
 import { resolvedDocument } from './parse-cache.js'
+import { walkNodes } from './ast-walk.js'
 
 export interface ItemSite {
   /** UTF-16 offset of the item's marker in its line; the text before it is the container lead. */
@@ -202,3 +203,23 @@ export function listTree(source: string): Map<number, TreeItem> | null {
   visit(doc, 'doc')
   return byLine
 }
+
+/**
+ * Each column-zero `+` line that attaches a block to a list item or quote (C2-B-240), with that block's last line and
+ * the first line of its host. All lines are zero-based.
+ */
+export function attachedBlocks(source: string): Map<number, { endLine: number; host: string }> {
+  const attached = new Map<number, { endLine: number; host: string }>()
+  const lines = sourceLines(source)
+  if (!lines.some((line) => STANDALONE_PLUS.test(line))) return attached
+  walkNodes(resolvedDocument(source), (node, ancestors) => {
+    const host = ancestors.at(-1)
+    if (node.type === 'comment' || node.pos?.startColumn !== 1 || (host?.type !== 'list_item' && host?.type !== 'block_quote')) return
+    let line = node.pos.startLine! - 2
+    while (/^[ \t]*%%(?!%)/.test(lines[line] ?? '')) line--
+    if (STANDALONE_PLUS.test(lines[line] ?? '')) attached.set(line, { endLine: node.pos.endLine! - 1, host: `${host.type}:${host.pos?.startLine}` })
+  })
+  return attached
+}
+
+const STANDALONE_PLUS = /^\+[ \t]*$/
