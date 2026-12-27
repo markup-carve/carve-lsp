@@ -85,6 +85,7 @@ const rows: Array<[string, number, 'indent' | 'outdent', string, number]> = [
   ['1. a\n   1. b\n      1. x\n\n      more\n\n   2. c', 1, 'outdent', '1. a\n2. b\n   1. x\n\n   more\n\n   1. c', 0],
   ['1. a\n   1. b\n   2. c\n   . d\n   4. e', 1, 'outdent', '1. a\n2. b\n   1. c\n   . d\n   3. e', 0],
   ['- a\n  - \tb\n  - c', 1, 'outdent', '- a\n- \tb\n    - c', 0],
+  ['1. a\n   1. b\n   2. c\n\t\t- d', 1, 'outdent', '1. a\n2. b\n   1. c\n\t\t- d', 0],
   [' > 1. a\n >    1. b\n>    2. c', 1, 'outdent', ' > 1. a\n > 2. b\n>    1. c', 0],
   ['> 1. a\n>    1.   \tb\n>    2. c', 1, 'outdent', '> 1. a\n> 2.   \tb\n>       1. c', 0],
   ['> 1. a\n>    a. b\n>    b. c', 1, 'outdent', '> 1. a\n> 2. b\n>    a. c', 0],

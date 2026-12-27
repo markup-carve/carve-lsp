@@ -512,7 +512,9 @@ function adoptSiblings(
     const delta = column - indent.length
     if (delta === 0 && marker === parts[1]) continue
     // Spaces before a tab do not move the text behind it by as many columns.
-    for (let at = sibling.line + 1; at <= sibling.endLine; at++) if (/^[ >]*\t/.test(lines[at]!)) return null
+    if (delta !== 0 || marker.length !== parts[1]!.length) {
+      for (let at = sibling.line + 1; at <= sibling.endLine; at++) if (/^[ >]*\t/.test(lines[at]!)) return null
+    }
     shiftLines(next, edits, sibling, { ...shape, line: sibling.line, fixed, indent, marker: parts[1]!, separator: parts[2]! }, delta, marker, attached)
   }
   if (edits.length === moved.edits.length) return null

@@ -4,9 +4,6 @@ import { walkNodes } from './ast-walk.js'
 import { tableDisplayWidth } from './table-display-width.js'
 import { resolvedDocument } from './parse-cache.js'
 
-// The attributes of a whole row and a comment behind them. A quoted value may hold a pipe or `%%`.
-const ROW_TAIL = /^(?:\{(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^}"'|])*\})+(?:([ \t]+%%(?!%).*)|[ \t]*)$/
-
 export function splitRow(line: string): { marker: string, cells: string[], attrs: string } | null {
   const marker = line[0]
   if (marker !== '|' && marker !== '+') return null
@@ -36,16 +33,16 @@ export function splitRow(line: string): { marker: string, cells: string[], attrs
     if (slashes % 2 !== 0) continue
     cells.push(line.slice(start, index))
     start = index + 1
-    if (line[start] === '{' && ROW_TAIL.test(line.slice(start))) break
   }
   if (cells.length === 0) return null
   return { marker, cells, attrs: line.slice(start) }
 }
 
-/** The comment behind a row's own attributes, with the space before it. */
-function rowComment(row: string): string {
-  const attrs = splitRow(row)?.attrs ?? ''
-  return (ROW_TAIL.exec(attrs)?.[1] ?? /^[ \t]*%%(?!%).*$/.exec(attrs)?.[0]) ?? ''
+/** The comment behind each row, with the space before it. A quoted attribute value may hold a pipe or `%%`, so a table with one gets none. */
+function rowComments(rows: string[]): string[] {
+  const quoted = rows.some(row => /\{[^}]*["']/.test(row))
+  return rows.map(row => quoted ? '' :
+    /^(?:[ \t]*(?:\{[^{}]*\})+(?=[ \t]))?([ \t]*%%(?!%).*)$/.exec(splitRow(row.trimStart())?.attrs ?? '')?.[1] ?? '')
 }
 
 /** The start of the last backtick run of each length, so a closing run is found without rescanning the line. */
@@ -115,7 +112,7 @@ function findTableAlignmentEdits(source: string, firstLine: number, lastLine: nu
     const rows = original.map(line => line.text.slice(prefixLength))
     const written = rows.join('\n') + '\n'
     // The writer moves a comment behind a row to its own line, so it stays out until the cells are padded.
-    const comments = rows.map(row => rowComment(row.trimStart()))
+    const comments = rowComments(rows)
     const bare = rows.map((row, index) => row.slice(0, row.length - comments[index]!.length)).join('\n') + '\n'
     // Alignment pads cells; it does not rewrite a GFM separator row into `|=` cells (CARVE-P11-066).
     const canonical = format(bare)
