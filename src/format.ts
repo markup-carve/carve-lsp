@@ -26,8 +26,8 @@ export function formatDocument(source: string): string {
 }
 
 export function formatRange(source: string, startLine: number, endLine: number): string {
-  const eol = source.includes('\r\n') ? '\r\n' : '\n'
-  return source.split(/\r?\n/).slice(startLine, endLine + 1).join(eol)
+  const eol = source.includes('\r\n') ? '\r\n' : source.includes('\n') ? '\n' : '\r'
+  return source.split(/\r\n|\r|\n/).slice(startLine, endLine + 1).join(eol)
 }
 
 /**
