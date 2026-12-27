@@ -157,3 +157,9 @@ test('a file name that looks like other syntax stays an include', () => {
   assert.equal(updated('{{ guide.crv }}\n', 'page.crv', 'guide.crv', '$ver'), '{{ "$ver" }}\n')
   assert.equal(updated('{{ "guide\\.crv" }}\n', 'page.crv', 'guide.crv', 'foo.crv'), '{{ "foo.crv" }}\n')
 })
+
+test('destinations with escaped parentheses follow a rename', () => {
+  assert.equal(updated('[go](old\\(1\\).crv#a)\n\n[r]: old\\(1\\).crv\n', 'page.crv', 'old(1).crv', 'new.crv'), '[go](new.crv#a)\n\n[r]: new.crv\n')
+  assert.equal(updated('[go](old\\).crv)\n', 'page.crv', 'old).crv', 'new).crv'), '[go](new%29.crv)\n')
+  assert.equal(updated('[go](x\\(1\\)/a.crv?q=\\))\n', 'page.crv', 'x(1)', 'y'), '[go](y/a.crv?q=\\))\n')
+})

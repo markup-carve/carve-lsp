@@ -49,11 +49,12 @@ export function fileRenameEdits(
     for (const link of documentLinks(uri, source)) {
       const value = document.getText(link.range)
       // A fallback range covering the whole construct is not safe to replace.
-      if (link.tooltip !== `Open ${value}` || !relativePath(value)) continue
+      const destination = value.replace(/\\([()\\])/g, '$1')
+      if (link.tooltip !== `Open ${destination}` || !relativePath(destination)) continue
       const [pathname, suffix] = splitSuffix(value)
       if (!pathname) continue
       let decoded: string
-      try { decoded = decodeURIComponent(pathname) } catch { continue }
+      try { decoded = decodeURIComponent(splitSuffix(destination)[0]) } catch { continue }
       const replacement = rebased(decoded)
       if (replacement !== undefined) edits.push({ range: link.range, newText: encodePath(replacement, pathname, suffix) })
     }
@@ -99,7 +100,8 @@ function includePath(directive: string, path: string): { start: number, length: 
 function mentions(moves: Moves): (source: string) => boolean {
   const names = moves.map((move) => path.basename(move.oldPath))
   const escaped = names.some((name) => /["\\]/.test(name))
-  return (source) => escaped || source.includes('%') || (source.includes('{{') && source.includes('\\')) || names.some((name) => source.includes(name))
+  const parentheses = names.some((name) => /[()]/.test(name))
+  return (source) => escaped || (parentheses && source.includes('\\')) || source.includes('%') || (source.includes('{{') && source.includes('\\')) || names.some((name) => source.includes(name))
 }
 
 /** Percent-encode what would end or change a link destination; non-ASCII follows the authored spelling. An inline destination needs balanced parentheses. */
@@ -115,7 +117,7 @@ function encodePath(replacement: string, authored: string, suffix: string): stri
 
 function balanced(destination: string): boolean {
   let depth = 0
-  for (const char of destination) {
+  for (const char of destination.replace(/\\[()\\]/g, '')) {
     if (char === '(') depth += 1
     if (char === ')' && --depth < 0) return false
   }
