@@ -86,6 +86,11 @@ const rows: Array<[string, number, 'indent' | 'outdent', string, number]> = [
   ['1. a\n   1. b\n   2. c\n   . d\n   4. e', 1, 'outdent', '1. a\n2. b\n   1. c\n   . d\n   3. e', 0],
   ['- a\n  - \tb\n  - c', 1, 'outdent', '- a\n- \tb\n    - c', 0],
   ['1. a\n   1. b\n   2. c\n\t\t- d', 1, 'outdent', '1. a\n2. b\n   1. c\n\t\t- d', 0],
+  // Tabs stay where they reach the content column; spaces behind them make up what is missing.
+  ['1. a\n\t1. b\n\t2. c\n\t\tmore\n\t3. d', 1, 'outdent', '1. a\n2. b\n\t1. c\n\t\tmore\n\t2. d', 0],
+  ['99. a\n\t1. b\n\t2. c\n\t\t- d', 1, 'outdent', '99. a\n100. b\n\t 1. c\n\t\t - d', 0],
+  ['9. a\n   1. b\n   2. c\n\t  more', 1, 'outdent', '9. a\n10. b\n    1. c\n\t   more', 0],
+  ['> 1. a\n> \t1. b\n> \t2. c', 1, 'outdent', '> 1. a\n> 2. b\n> \t 1. c', 0],
   [' > 1. a\n >    1. b\n>    2. c', 1, 'outdent', ' > 1. a\n > 2. b\n>    1. c', 0],
   ['> 1. a\n>    1.   \tb\n>    2. c', 1, 'outdent', '> 1. a\n> 2.   \tb\n>       1. c', 0],
   ['> 1. a\n>    a. b\n>    b. c', 1, 'outdent', '> 1. a\n> 2. b\n>    a. c', 0],
@@ -186,4 +191,10 @@ test('Tab and Shift+Tab move an item whose marker carries attributes', () => {
   assert.equal(apply('- a\n-{.c} b\n', listIndentEdits('- a\n-{.c} b\n', 1, 'indent')!), '- a\n  -{.c} b\n')
   assert.equal(apply('- a\n  -{.c} b\n', listIndentEdits('- a\n  -{.c} b\n', 1, 'outdent')!), '- a\n-{.c} b\n')
   assert.equal(depth(apply('- a\n-{.c} b\n', listIndentEdits('- a\n-{.c} b\n', 1, 'indent')!), 1), 1)
+})
+
+test('siblings indented with tabs become items below an un-nested item', () => {
+  const source = '1. a\n\t1. b\n\t2. c\n\t\tmore\n\t3. d\n'
+  const result = apply(source, listIndentEdits(source, 1, 'outdent')!)
+  assert.deepEqual([2, 4].map((line) => depth(result, line)), [1, 1])
 })

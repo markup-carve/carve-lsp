@@ -485,8 +485,11 @@ function adoptSiblings(
   const next = moved.text.split('\n')
   const content = own.character + ITEM_MARKER.exec(next[item.line]!.slice(own.character))![0].length
   // Behind the container's prefix, though tabs stop at columns of the whole line.
-  const width = (end: number) => columns(next[item.line]!.slice(0, end).replace(/[^\t]/g, ' '))
-  const column = width(content) - width(shape.fixed)
+  const width = (line: string, from: number, to: number) =>
+    columns(line.slice(0, to).replace(/[^\t]/g, ' ')) - columns(line.slice(0, from).replace(/[^\t]/g, ' '))
+  const column = width(next[item.line]!, shape.fixed, content)
+  // Removing spaces around a tab does not move the text by as many columns, so nothing moves left.
+  const tabbed = siblings.some((sibling) => lines.slice(sibling.line, sibling.endLine + 1).some((line) => /^[ >]*\t/.test(line)))
   const child = item.lists.at(-1)
   const joined = child?.ordered && child.delim === item.list.delim && child.olType === item.list.olType &&
     child.items.at(-1)!.endLine === item.endLine ? child.items.at(-1) : undefined
@@ -499,7 +502,7 @@ function adoptSiblings(
     const parts = ITEM_MARKER.exec(line.slice(sibling.character))
     const fixed = CONTAINER_LEAD.exec(line.slice(0, sibling.character))![0].length
     const indent = line.slice(fixed, sibling.character)
-    if (!parts || /[^ ]/.test(indent)) return null
+    if (!parts || /[^ \t]/.test(indent)) return null
     let marker = parts[1]!
     if (!repeats && item.list.ordered) {
       const count = ordinal === undefined ? item.list.olType ?? '1' : increment(ordinal, item.list.olType)
@@ -509,13 +512,10 @@ function adoptSiblings(
       const written = ordinalOf(marker)
       if (written) marker = count + written.delim
     }
-    const delta = column - indent.length
+    const distance = column - width(line, fixed, sibling.character)
+    const delta = tabbed ? Math.max(0, distance) : distance
     if (delta === 0 && marker === parts[1]) continue
-    // Spaces before a tab do not move the text behind it by as many columns.
-    if (delta !== 0 || marker.length !== parts[1]!.length) {
-      for (let at = sibling.line + 1; at <= sibling.endLine; at++) if (/^[ >]*\t/.test(lines[at]!)) return null
-    }
-    shiftLines(next, edits, sibling, { ...shape, line: sibling.line, fixed, indent, marker: parts[1]!, separator: parts[2]! }, delta, marker, attached)
+    shiftLines(next, edits, sibling, { ...shape, line: sibling.line, fixed, indent, marker: parts[1]!, separator: parts[2]! }, delta, marker, attached, tabbed)
   }
   if (edits.length === moved.edits.length) return null
   const text = next.join('\n')
@@ -610,9 +610,10 @@ function shiftItem(
   return { edits, text: next.join('\n') }
 }
 
-/** `shiftItem` in place, for several items of one document. */
+/** `shiftItem` in place, for several items of one document. `tabbed` lines only move right, by spaces behind their tabs. */
 function shiftLines(
   next: string[], edits: ContinuationEdit[], item: TreeItem, shape: Shape, delta: number, marker: string, attached: ReturnType<typeof attachedBlocks>,
+  tabbed = false,
 ): void {
   const indent = delta > 0 ? shape.indent + ' '.repeat(delta) : shape.indent.slice(0, shape.indent.length + delta)
   const replacement = indent + marker + shape.separator
@@ -640,8 +641,9 @@ function shiftLines(
     if (level < shape.quotes || text.slice(at).trim() === '') continue
     // A lazy line left of the content column moves with the marker.
     const width = columns(/^[ \t]*/.exec(text.slice(at))![0]) < content ? delta : shift
-    if (width === 0) continue
+    if (width === 0 || (tabbed && width < 0)) continue
     if (width > 0) {
+      if (tabbed) at += /^[ \t]*/.exec(text.slice(at))![0].length
       edits.push({ range: { start: { line, character: at }, end: { line, character: at } }, newText: ' '.repeat(width) })
       next[line] = text.slice(0, at) + ' '.repeat(width) + text.slice(at)
     } else {
