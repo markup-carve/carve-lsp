@@ -198,3 +198,10 @@ test('siblings indented with tabs become items below an un-nested item', () => {
   const result = apply(source, listIndentEdits(source, 1, 'outdent')!)
   assert.deepEqual([2, 4].map((line) => depth(result, line)), [1, 1])
 })
+
+test('siblings stay as written where a tab in code or behind the marker would not move along', () => {
+  for (const [head, sibling] of [['9. a\n   1. b\n', '   2. c\n\n      ```\n      \tcode\n      ```\n'], ['99. a\n\t1. b\n', '\t2. \tc\n\t\t- child\n']] as const) {
+    const source = head + sibling
+    assert.ok(apply(source, listIndentEdits(source, 1, 'outdent')!).endsWith(sibling))
+  }
+})

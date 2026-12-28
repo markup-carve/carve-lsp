@@ -1,6 +1,9 @@
 import { type CodeLens } from 'vscode-languageserver-types'
-import { AnchorIdentity } from './anchor-identity.js'
+import { referenceModel } from './reference-sites.js'
+import { renderedReferences } from './references.js'
 import { anchorKind, scanDocument, type IndexedToken } from './workspace-index.js'
+
+const DOCUMENT = 'file:///document.crv'
 
 /**
  * A non-interactive code lens above each declaration showing how many times it
@@ -8,8 +11,8 @@ import { anchorKind, scanDocument, type IndexedToken } from './workspace-index.j
  * the renderer, so its count doubles as a dead-footnote hint.
  */
 export function codeLenses(source: string): CodeLens[] {
-  const tokens = scanDocument('file:///document.crv', source, true)
-  const count = referenceCounts(tokens)
+  const tokens = scanDocument(DOCUMENT, source)
+  const count = referenceCounts(source, tokens)
   const lenses: CodeLens[] = []
   for (const declaration of tokens) {
     if (!declaration.declaration) continue
@@ -26,23 +29,15 @@ export function codeLenses(source: string): CodeLens[] {
   return lenses
 }
 
-/** Counts usages by the declaration they resolve to: an anchor by identity, anything else by its name. */
-function referenceCounts(tokens: IndexedToken[]): (declaration: IndexedToken) => number {
-  const forms = new Map<string, IndexedToken[]>()
-  for (const token of tokens) {
-    if (!anchorKind(token.kind)) continue
-    const form = token.key.normalize()
-    const group = forms.get(form)
-    if (group) group.push(token)
-    else forms.set(form, [token])
-  }
-  const counts = new Map<IndexedToken | string, number>()
-  const add = (target: IndexedToken | string): void => { counts.set(target, (counts.get(target) ?? 0) + 1) }
-  for (const group of forms.values()) {
-    const identity = new AnchorIdentity(group, group[0]!.key)
-    for (const token of group) if (!token.declaration && !token.locallyHidden && !token.hiddenUsage) add(identity.resolve(token))
-  }
+/** Counts usages by the declaration they resolve to: an anchor by the host the render links, anything else by its name. */
+function referenceCounts(source: string, tokens: IndexedToken[]): (declaration: IndexedToken) => number {
+  const counts = new Map<string, number>()
+  const add = (target: string): void => { counts.set(target, (counts.get(target) ?? 0) + 1) }
+  const host = (line: number | undefined, kind: string | undefined): string => `${line}\0${kind}`
   const name = (token: IndexedToken): string => `${token.kind}\0${token.key}`
+  for (const { declaration, kind } of renderedReferences(DOCUMENT, referenceModel(source))) add(host(declaration.range.start.line, kind))
   for (const token of tokens) if (!token.declaration && !anchorKind(token.kind)) add(name(token))
-  return (declaration) => counts.get(anchorKind(declaration.kind) ? declaration : name(declaration)) ?? 0
+  return (declaration) => counts.get(anchorKind(declaration.kind)
+    ? host(declaration.hostLine, declaration.kind === 'heading' ? 'heading' : declaration.hostShape)
+    : name(declaration)) ?? 0
 }

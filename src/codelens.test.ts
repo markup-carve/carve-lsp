@@ -33,4 +33,8 @@ test('counts the references an anchor resolves to, whatever their spelling', () 
   assert.deepEqual(titles('{#tab}\n|= hi |\n| yo |\n^ Test\n\n[see](#tab)\n'), ['1 reference'])
   // A second host of one id gets none of the references the first one takes.
   assert.deepEqual(titles('{#a}\n# One\n\n{#a}\n# Two\n\n[x](#a)\n'), ['1 reference', '0 references'])
+  // As in Find References: a heading takes the link from an inline id, and the text comes before a footnote.
+  assert.deepEqual(titles('{#x}\n# Main\n\n[span]{#x} and [x](#x)\n'), ['1 reference'])
+  assert.deepEqual(titles('[span]{#x}\n\n{#x}\n# Main\n\n[x](#x)\n'), ['1 reference'])
+  assert.deepEqual(titles('Text[^n].\n\n[^n]: {#x}\n    # Note\n\n{#x}\n# Main\n\n[Main][]\n'), ['1 reference', '0 references', '1 reference'])
 })

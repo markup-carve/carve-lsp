@@ -6,12 +6,16 @@ import { resolvedDocument } from './parse-cache.js'
 
 interface Row { marker: string, cells: string[], attrs: string }
 
+const ATTRIBUTES = /\{(?![%{}])(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^}"'|])*\}/.source
+const COMMENT = /[ \t]*(?:(?<=[ \t])%%[^|]*)?$/.source
+const ROW_TAIL = new RegExp(`^ ?(?:${ATTRIBUTES})*${COMMENT}`)
 /** The first pipe with only attribute blocks and a comment behind it. A pipe in a quoted value ends no cell there. */
-const CLOSING_PIPE = /(?<=.)\| ?(?:\{(?![%{}])(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^}"'|])*\})+[ \t]*(?:(?<=[ \t])%%[^|]*)?$/
+const CLOSING_PIPE = new RegExp(`(?<=.)\\| ?(?:${ATTRIBUTES})+${COMMENT}`)
 
 export function splitRow(line: string): Row | null {
   const row = splitCells(line)
-  if (row?.marker !== '|' || !/["']/.test(row.attrs)) return row
+  // As in the engine, the last pipe closes the row if it can.
+  if (row?.marker !== '|' || !/["']/.test(row.attrs) || ROW_TAIL.test(row.attrs)) return row
   const end = line.search(CLOSING_PIPE) + 1
   const closed = end > 0 ? splitCells(line.slice(0, end)) : null
   return closed ? { ...closed, attrs: closed.attrs + line.slice(end) } : row

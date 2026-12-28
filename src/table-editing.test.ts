@@ -302,3 +302,7 @@ test('a pipe in a quoted row attribute does not stop the row and column actions'
   assert.equal(apply(source, 0, 2, 'Move table column right'), '| b | a |{title="p|q"}\n| d | c |\n')
   assert.equal(apply(source, 0, 2, 'Move table row down'), '| c | d |\n| a | b |{title="p|q"}\n')
 })
+
+test('a comment behind a pipe in quotes ends the row there', () => {
+  assert.match(apply('| a |{title="p| %% q"}\n| c | d |\n', 1, 2, 'Move table row up'), /^\| c \| d +\|\n\| a \| \{title="p \| %% q"\}\n$/)
+})

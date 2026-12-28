@@ -515,14 +515,24 @@ function adoptSiblings(
     const distance = column - width(line, fixed, sibling.character)
     const delta = tabbed ? Math.max(0, distance) : distance
     if (delta === 0 && marker === parts[1]) continue
+    // A tab behind the marker takes up the shift, so the text does not move as far as the lines below it.
+    if (tabbed && parts[2]!.includes('\t')) return null
     shiftLines(next, edits, sibling, { ...shape, line: sibling.line, fixed, indent, marker: parts[1]!, separator: parts[2]! }, delta, marker, attached, tabbed)
   }
   if (edits.length === moved.edits.length) return null
   const text = next.join('\n')
   const after = listTree(text)
   const parent = after?.get(item.line)
+  // Spaces behind the tabs of a line in a code block would become part of the code.
+  if (tabbed && verbatimText(text) !== verbatimText(lines.join('\n'))) return null
   return parent && keepsDescendants(before, after!, item) && siblings.every((sibling) =>
     after!.get(sibling.line)?.parent?.key === parent.key && keepsDescendants(before, after!, sibling)) ? { edits, text } : null
+}
+
+function verbatimText(source: string): string {
+  const values: unknown[] = []
+  walkNodes(parse(source), (node) => { if (node.type !== 'text' && typeof node.value === 'string') values.push([node.type, node.value]) })
+  return JSON.stringify(values)
 }
 
 function ordinalAt(lines: string[], item: TreeItem): string | undefined {
