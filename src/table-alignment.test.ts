@@ -148,3 +148,17 @@ test('keeps attribute values and row comments while it pads', () => {
     assert.equal(render(expected), render(source))
   }
 })
+
+test('a pipe in a quoted row attribute is no column', () => {
+  for (const [source, expected] of [
+    ['|a|{title="long text|b"}\n|ccc|d|\n', '| a   |{title="long text|b"}\n| ccc | d |\n'],
+    ['|a|{title="a|b"}\n|c|longer|\n|ddd|e|\n', '| a   |{title="a|b"}\n| c   | longer |\n| ddd | e      |\n'],
+    ["|a|x|{.k}{title='p|q'}\n|long|b|\n", '| a    | x |{.k title="p|q"}\n| long | b |\n'],
+    ['|a`|x|{title="a`|b"}\n|long|b|\n', '| a`   | x |{title="a`|b"}\n| long | b |\n'],
+    ['|a|{title="a|b"} c|\n|long|b|\n', '| a    | {title="a | b"} c |\n| long | b         |\n'],
+  ] as const) {
+    assert.equal(alignTablesInDocument(source), expected)
+    assert.equal(alignTablesInDocument(expected), expected)
+    assert.equal(render(expected), render(source))
+  }
+})

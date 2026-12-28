@@ -11,7 +11,8 @@ import {
 
 const full = { createFile: true, resolveEdit: true }
 const render = (format: ExportFormat) => `rendered ${format}`
-const missing = () => null
+const missing = () => ({ onDisk: false })
+const pastAnyText = { start: { line: 0, character: 0 }, end: { line: 1_000_000_000, character: 0 } }
 
 test('derives the sibling target from the source uri', () => {
   assert.equal(exportTarget('file:///docs/notes.crv', 'markdown'), 'file:///docs/notes.md')
@@ -59,7 +60,7 @@ test('defers rendering to resolve when the client supports it', () => {
       { kind: 'create', uri: 'file:///a.md' },
       {
         textDocument: { uri: 'file:///a.md', version: null },
-        edits: [{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, newText: 'file:///a.crv as markdown' }],
+        edits: [{ range: pastAnyText, newText: 'file:///a.crv as markdown' }],
       },
     ],
   })
@@ -87,13 +88,25 @@ test('leaves foreign actions and vanished documents untouched', () => {
 
 test('replaces an existing target instead of creating it again', () => {
   const [action] = exportCodeActions('file:///a.crv', full, undefined, render, missing)
-  const resolved = resolveExportAction(action!, () => 'new', () => 'old line\nsecond line\n')
+  const resolved = resolveExportAction(action!, () => 'new', () => ({ onDisk: true }))
   assert.deepEqual(resolved.edit, {
     documentChanges: [
       {
         textDocument: { uri: 'file:///a.md', version: null },
-        edits: [{ range: { start: { line: 0, character: 0 }, end: { line: 2, character: 0 } }, newText: 'new' }],
+        edits: [{ range: pastAnyText, newText: 'new' }],
       },
     ],
   })
+})
+
+test('replaces exactly the open text of a target the client sent', () => {
+  const [action] = exportCodeActions('file:///a.crv', full, undefined, render, missing)
+  const range = { start: { line: 0, character: 0 }, end: { line: 1, character: 4 } }
+  for (const onDisk of [true, false]) {
+    const edit = resolveExportAction(action!, () => 'new', () => ({ onDisk, openText: 'open\ntext' })).edit
+    const fill = edit?.documentChanges?.at(-1)
+    assert.ok(fill && 'edits' in fill)
+    assert.deepEqual(fill.edits, [{ range, newText: 'new' }])
+    assert.equal(edit?.documentChanges?.length, onDisk ? 1 : 2)
+  }
 })

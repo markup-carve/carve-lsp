@@ -391,7 +391,7 @@ class TableEditor {
   /** With the caret in the row attribute or comment, `column` is null and only row actions are offered. */
   constructor(readonly uri: string, readonly table: PipeTable, readonly row: number, private readonly caretColumn: number | null) {
     const shape = shapeOf(this.text(table.rows))
-    // The raw split must agree with the parse: a pipe inside a quoted row attribute is no separator for the engine.
+    // The raw split must agree with the parse, which decides which pipes are separators.
     const agrees = shape !== null && shape.rows.length === table.rows.length
       && shape.rows.every((parsed, index) => parsed.cells.length === table.rows[index]!.cells.length)
     this.shape = agrees ? shape : null

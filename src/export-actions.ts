@@ -18,9 +18,19 @@ const FORMATS: Record<ExportFormat, { title: string, extension: string }> = {
   html: { title: 'Export as HTML', extension: '.html' },
 }
 
+// Stays below the 32-bit limit so a client can add to it without an overflow.
+const PAST_ANY_TEXT = Position.create(1_000_000_000, 0)
+
 export interface ExportActionData {
   carveExport: ExportFormat
   uri: string
+}
+
+/** What the server knows about the file an export writes. */
+export interface ExportTarget {
+  onDisk: boolean
+  /** The open buffer, for clients that send documents of the target's language. */
+  openText?: string
 }
 
 /** What the client declared it can do with export actions. */
@@ -62,7 +72,7 @@ export function exportCodeActions(
   support: ExportSupport,
   only: string[] | undefined,
   render: (format: ExportFormat) => string,
-  existing: (target: string) => string | null,
+  existing: (target: string) => ExportTarget,
 ): CodeAction[] {
   if (!support.createFile) return []
   if (only && !only.some((kind) => EXPORT_KIND === kind || EXPORT_KIND.startsWith(`${kind}.`))) return []
@@ -100,7 +110,7 @@ export function isExportAction(data: unknown): data is ExportActionData {
 export function resolveExportAction(
   action: CodeAction,
   render: (uri: string, format: ExportFormat) => string | null,
-  existing: (target: string) => string | null,
+  existing: (target: string) => ExportTarget,
 ): CodeAction {
   if (!isExportAction(action.data)) return action
   const { uri, carveExport } = action.data
@@ -114,20 +124,23 @@ export function resolveExportAction(
  * Replace an existing target wholesale; create a missing one. `overwrite` on
  * `CreateFile` is not enough: Zed keeps the old content and the insert lands
  * in front of it.
+ *
+ * An open target can hold unsaved text the client never sent, so clients cut the range at the end of their text.
  */
 export function exportEdit(
   uri: string,
   format: ExportFormat,
   content: string,
-  existing: (target: string) => string | null,
+  existing: (target: string) => ExportTarget,
 ): WorkspaceEdit | null {
   const target = exportTarget(uri, format)
   if (!target) return null
-  const current = existing(target)
+  const { onDisk, openText } = existing(target)
+  const end = openText === undefined ? PAST_ANY_TEXT : endOf(openText)
   const fill = TextDocumentEdit.create({ uri: target, version: null }, [
-    TextEdit.replace(Range.create(Position.create(0, 0), endOf(current ?? '')), content),
+    TextEdit.replace(Range.create(Position.create(0, 0), end), content),
   ])
-  return { documentChanges: current === null ? [CreateFile.create(target), fill] : [fill] }
+  return { documentChanges: onDisk ? [fill] : [CreateFile.create(target), fill] }
 }
 
 function endOf(text: string): Position {

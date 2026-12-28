@@ -46,7 +46,7 @@ import { fixOptions, type Analysis } from './analyze.js'
 import { includesPossible, jobIncludeOptions, lazyIncludeOptions, newAnalysisCaches, type IncludeGate, type OpenDocument } from './analysis-job.js'
 import { AnalysisRunner, SupersededError } from './analysis-runner.js'
 import { previewHtml, previewMarkdown } from './preview.js'
-import { EXPORT_KIND, exportCodeActions, exportSupport, pdfCodeAction, resolveExportAction, type ExportFormat, type ExportSupport } from './export-actions.js'
+import { EXPORT_KIND, exportCodeActions, exportSupport, pdfCodeAction, resolveExportAction, type ExportFormat, type ExportSupport, type ExportTarget } from './export-actions.js'
 import { exportPdf, readPdfOptions, type PdfOptions } from './pdf-export.js'
 import {
   DEFAULT_INCLUDE_SETTINGS,
@@ -659,7 +659,7 @@ connection.onRequest(CodeActionRequest.type, async (params) => {
               ...tableEditingCodeActions(params.textDocument.uri, document.getText(), params.range.start, codeActionResolveEditSupport),
               ...listIndentCodeActions(params.textDocument.uri, document.getText(), params.range.start.line)].filter(action => action !== null)
           : []),
-        ...(carveSettings.exportActions ? exportCodeActions(params.textDocument.uri, exportClient, params.context.only, (format) => renderExport(document, format), readExportTarget) : []),
+        ...(carveSettings.exportActions ? exportCodeActions(params.textDocument.uri, exportClient, params.context.only, (format) => renderExport(document, format), exportTargetState) : []),
         ...(carveSettings.exportActions && pdfExportCommand ? [pdfCodeAction(params.textDocument.uri, params.context.only)].filter(action => action !== null) : []),
       ]
     : []
@@ -669,17 +669,12 @@ connection.onRequest(CodeActionResolveRequest.type, (action) =>
   resolveTableEditingAction(action, uri => documents.get(uri)?.getText() ?? null) ?? resolveExportAction(action, (uri, format) => {
     const document = documents.get(uri)
     return document ? renderExport(document, format) : null
-  }, readExportTarget),
+  }, exportTargetState),
 )
 
-function readExportTarget(target: string): string | null {
+function exportTargetState(target: string): ExportTarget {
   const path = fsPath(target)
-  if (!path) return null
-  try {
-    return readFileSync(path, 'utf8')
-  } catch {
-    return null
-  }
+  return { onDisk: path !== undefined && existsSync(path), openText: documents.get(target)?.getText() }
 }
 
 function renderExport(document: TextDocument, format: ExportFormat): string {
