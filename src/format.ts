@@ -516,7 +516,7 @@ function adoptSiblings(
     const delta = tabbed ? Math.max(0, distance) : distance
     if (delta === 0 && marker === parts[1]) continue
     // A tab behind the marker takes up the shift, so the text does not move as far as the lines below it.
-    if (tabbed && parts[2]!.includes('\t')) return null
+    if (tabbed && parts[2]!.includes('\t') && (delta !== 0 || marker.length !== parts[1]!.length)) return null
     shiftLines(next, edits, sibling, { ...shape, line: sibling.line, fixed, indent, marker: parts[1]!, separator: parts[2]! }, delta, marker, attached, tabbed)
   }
   if (edits.length === moved.edits.length) return null
