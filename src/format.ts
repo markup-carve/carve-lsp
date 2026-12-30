@@ -680,10 +680,13 @@ function nextMarker(written: string, item: ItemSite): string | null {
   const box = orderedTaskBox(written)
   if (box) return indent + next + delim + (delim === '.' && /^[A-Z]/.test(next) ? '  ' : ' ') + box
   // Keep the content column when the marker changes width (9. -> 10., iii. -> iv.),
-  // but never drop below the minimum: two spaces after a letter or roman `.`
-  // marker (carve#4811), one otherwise. A tab separator is copied as written.
+  // but never drop below the minimum: two spaces after an uppercase letter or roman
+  // `.` marker (C2-B-040), after a lowercase one if the line has two, one otherwise.
+  // A tab separator is copied as written.
   const width = ordinal.length + delim.length + separator.length
-  const minimum = delim === '.' && !/^[0-9]+$/.test(next) ? 2 : 1
+  const lettered = delim === '.' && !/^[0-9]+$/.test(next)
+  const wide = separator.length > 1 || /\}[ \t]{2,}$/.test(MARKER_ATTRS.exec(written)?.[0] ?? '')
+  const minimum = lettered && (/^[A-Z]/.test(next) || wide) ? 2 : 1
   const gap = /\t/.test(separator) ? separator : ' '.repeat(Math.max(minimum, width - next.length - delim.length))
   return indent + next + delim + gap
 }
