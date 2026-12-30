@@ -12,7 +12,7 @@ import path, { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { fileSystemResolver } from './include-path.js'
 import type { IncludeSourceCache } from './include-cache.js'
-import type { IncludeOptions } from './includes.js'
+import { effectiveLimit, ENGINE_MAX_BYTES, ENGINE_MAX_DEPTH, type IncludeOptions } from './includes.js'
 import { nodeIncludePaths } from './node-include-paths.js'
 
 export interface IncludeSettings {
@@ -75,13 +75,25 @@ export function readIncludeSettings(raw: unknown, log?: (message: string) => voi
       (host): host is string => typeof host === 'string',
     )
   }
-  if (typeof source['maxDepth'] === 'number') settings.maxDepth = source['maxDepth']
-  if (typeof source['maxBytes'] === 'number') settings.maxBytes = source['maxBytes']
-  if (typeof source['maxResolverCalls'] === 'number') {
-    settings.maxResolverCalls = source['maxResolverCalls']
+  for (const [name, ceiling] of LIMITS) {
+    const value = source[name]
+    if (value === undefined || value === null) continue
+    const limit = effectiveLimit(value, ceiling)
+    if (limit === undefined) {
+      log?.(`Carve: ignoring carve.includes.${name} because ${typeof value === 'number' ? value : JSON.stringify(value)} is not a whole number of 0 or more; using the default.`)
+      continue
+    }
+    if (limit !== value) log?.(`Carve: carve.includes.${name} is ${value}, above the maximum; using ${limit}.`)
+    settings[name] = limit
   }
   return settings
 }
+
+const LIMITS = [
+  ['maxDepth', ENGINE_MAX_DEPTH],
+  ['maxBytes', ENGINE_MAX_BYTES],
+  ['maxResolverCalls', undefined],
+] as const
 
 type IgnoredRoot = 'blank' | 'no-folder' | 'outside' | 'missing'
 

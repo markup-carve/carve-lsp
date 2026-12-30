@@ -5,7 +5,7 @@ import { declaredHostAt, hostKind, unrenderedUsages, citationKeyAt, documentRefe
 import { collapsedReferenceAt, crossrefUsageAt, inVerbatim, referenceModel, siteAt, type ReferenceModel } from './reference-sites.js'
 import { crossrefReaches, type IndexedToken, WorkspaceIndex } from './workspace-index.js'
 import { ResolverRecord, withResolver } from './snippet-gate.js'
-import { ENGINE_MAX_DEPTH, type IncludeOptions } from './includes.js'
+import { effectiveLimit, ENGINE_MAX_DEPTH, type IncludeOptions } from './includes.js'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { diskChanged, mayInclude, type Reader, diskIncludes, sameResolver, replayOptions, readerSnapshots, type ReaderSnapshot } from './reference-includes.js'
@@ -19,7 +19,7 @@ function readerModel(source: string, includes?: IncludeOptions): ReferenceModel 
   const record = new ResolverRecord(includes.resolver)
   const captured = withResolver(includes, record.recording)
   const model = referenceModel(source, captured)
-  recordings.set(model, { record, depth: Math.min(captured.maxDepth ?? ENGINE_MAX_DEPTH, ENGINE_MAX_DEPTH) })
+  recordings.set(model, { record, depth: effectiveLimit(captured.maxDepth, ENGINE_MAX_DEPTH) ?? ENGINE_MAX_DEPTH })
   return model
 }
 

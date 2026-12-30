@@ -12,6 +12,8 @@ export interface GrammarToken {
 
 interface LineState {
   equals(other: LineState): boolean
+  /** The state around the innermost open rule; null at the root. */
+  pop(): LineState | null
 }
 
 interface LineGrammar {
@@ -86,9 +88,9 @@ export async function warmGrammar(): Promise<void> {
 
 type LineTokens = { start: number; end: number; scopes: string[] }[]
 
-/** A tokenized source: per line its tokens and the grammar state after it. */
+/** A tokenized source: per line its key (see `lineKeys`), its tokens and the grammar state after it. */
 interface Tokenized {
-  lines: string[]
+  keys: string[]
   tokens: LineTokens[]
   states: LineState[]
 }
@@ -105,50 +107,129 @@ export function clearGrammarCache(): void {
 
 const sameState = (a: LineState | null, b: LineState | null) => a === b || (a !== null && b !== null && a.equals(b))
 
-function tokenize(lines: string[]): Tokenized {
+const isInclude = (token: LineTokens[number]) => token.scopes.some((scope) => scope.startsWith('meta.directive.include'))
+
+function tokenizeLine(text: string, state: LineState | null): { tokens: LineTokens; state: LineState } {
+  const result = carveGrammar().tokenizeLine(text, state)
+  // The last token of a line reaches one past its end, over the line feed.
+  const tokens = result.tokens
+    .map((token) => ({ start: token.startIndex, end: Math.min(token.endIndex, text.length), scopes: token.scopes }))
+    .filter((token) => token.end > token.start)
+  return { tokens, state: result.ruleStack }
+}
+
+/**
+ * A line that is no directive. The grammar takes an include only at the end of its line, so a letter there makes it text.
+ * It still closes an open list at the braces, so the state for the lines below is read with other punctuation in their place.
+ */
+function tokenizeText(text: string, state: LineState | null): { tokens: LineTokens; state: LineState } {
+  const read = tokenizeLine(text, state)
+  const include = read.tokens.find(isInclude)
+  if (!include) return read
+  const tokens = tokenizeLine(`${text}x`, state).tokens
+    .map((token) => ({ ...token, end: Math.min(token.end, text.length) }))
+    .filter((token) => token.end > token.start)
+  const open = text.indexOf('{{', include.start)
+  return { tokens, state: tokenizeLine(`${text.slice(0, open)}((${text.slice(open + 2)}x`, state).state }
+}
+
+const PATH = String.raw`(?:“[^”]+”|"(?:\\.|[^"\\])+"|[^ #@}"“]+)`
+const QUOTED = String.raw`"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'`
+// The two value forms exclude each other, so many options cannot backtrack exponentially.
+const OPTION = String.raw`(?: *@[A-Za-z_][A-Za-z0-9_-]*(?::(?:${QUOTED}|(?!${QUOTED})[^@} \t]+(?=[@} \t])))?)`
+/** A directive whose section follows an option (C2-B-206), which the grammar does not read. */
+const LATE_SECTION = new RegExp(String.raw`(\{\{ +${PATH}${OPTION}+ *)(#[A-Za-z0-9_][A-Za-z0-9_-]*)${OPTION}* +\}\}[ \t]*$`, 'y')
+
+/** Whether `tokens` are those of `fresh`, inside any further containers. */
+const readsAs = (tokens: LineTokens, fresh: LineTokens) => tokens.length === fresh.length &&
+  fresh.every((token, at) => token.start === tokens[at]!.start && token.scopes.every((scope) => tokens[at]!.scopes.includes(scope)))
+
+/** A directive line in the grammar's state. Where that is wrong, as in a comment the engine never opened, the innermost rules are closed until it fits. */
+function tokenizeInclude(text: string, state: LineState | null): { tokens: LineTokens; state: LineState } {
+  const read = tokenizeLine(text, state)
+  if (read.tokens.some(isInclude)) return read
+  const fresh = tokenizeLine(text, null)
+  if (!fresh.tokens.some(isInclude)) return read
+  for (let outer = state?.pop() ?? null; outer; outer = outer.pop()) {
+    const inner = tokenizeLine(text, outer)
+    if (readsAs(inner.tokens, fresh.tokens)) return inner
+  }
+  return fresh
+}
+
+/** A directive line. The grammar sees blanks for a late section, which then gets the scope of a section. */
+function tokenizeDirective(text: string, open: number, state: LineState | null): { tokens: LineTokens; state: LineState } {
+  LATE_SECTION.lastIndex = open
+  const late = LATE_SECTION.exec(text)
+  if (!late) return tokenizeInclude(text, state)
+  const start = late.index + late[1]!.length
+  const end = start + late[2]!.length
+  const read = tokenizeInclude(text.slice(0, start) + ' '.repeat(end - start) + text.slice(end), state)
+  const tokens = read.tokens.flatMap((token) => token.end <= start || token.start >= end ? [token] : [
+    { ...token, end: start },
+    { start: Math.max(token.start, start), end: Math.min(token.end, end), scopes: [...token.scopes, 'entity.name.section.include.carve'] },
+    { ...token, start: end },
+  ].filter((piece) => piece.end > piece.start))
+  return { tokens, state: read.state }
+}
+
+// A line feed cannot occur in a line, so what follows one keeps the readings of one text apart.
+const AS_TEXT = '\nt'
+const AS_DIRECTIVE = '\nd'
+
+/** The cache key of each line: its text, and how to read it where that depends on the tree. */
+function lineKeys(lines: readonly string[], directives: ReadonlyMap<number, number> | undefined): string[] {
+  if (!directives) return [...lines]
+  return lines.map((text, line) => {
+    const open = directives.get(line)
+    if (open !== undefined) return `${text}${AS_DIRECTIVE}${open}`
+    return text.includes('{{ ') ? text + AS_TEXT : text
+  })
+}
+
+function tokenizeKey(key: string, state: LineState | null): { tokens: LineTokens; state: LineState } {
+  const cut = key.indexOf('\n')
+  if (cut < 0) return tokenizeLine(key, state)
+  const text = key.slice(0, cut)
+  return key.startsWith(AS_DIRECTIVE, cut) ? tokenizeDirective(text, Number(key.slice(cut + AS_DIRECTIVE.length)), state) : tokenizeText(text, state)
+}
+
+function tokenize(keys: string[]): Tokenized {
   let previous: Tokenized | undefined
   let prefix = 0
   for (const candidate of recent) {
     let common = 0
-    const limit = Math.min(candidate.lines.length, lines.length)
-    while (common < limit && candidate.lines[common] === lines[common]) common++
+    const limit = Math.min(candidate.keys.length, keys.length)
+    while (common < limit && candidate.keys[common] === keys[common]) common++
     if (!previous || common > prefix) [previous, prefix] = [candidate, common]
   }
-  if (previous && prefix === lines.length && prefix === previous.lines.length) return previous
-  const grammar = carveGrammar()
-  const out: Tokenized = { lines, tokens: [], states: [] }
+  if (previous && prefix === keys.length && prefix === previous.keys.length) return previous
+  const out: Tokenized = { keys, tokens: [], states: [] }
   for (let line = 0; line < prefix; line++) {
     out.tokens.push(previous!.tokens[line]!)
     out.states.push(previous!.states[line]!)
   }
   let suffix = 0
   if (previous) {
-    const limit = Math.min(previous.lines.length, lines.length) - prefix
-    while (suffix < limit && previous.lines[previous.lines.length - 1 - suffix] === lines[lines.length - 1 - suffix]) suffix++
+    const limit = Math.min(previous.keys.length, keys.length) - prefix
+    while (suffix < limit && previous.keys[previous.keys.length - 1 - suffix] === keys[keys.length - 1 - suffix]) suffix++
   }
-  const shift = previous ? previous.lines.length - lines.length : 0
+  const shift = previous ? previous.keys.length - keys.length : 0
   let state: LineState | null = prefix > 0 ? out.states[prefix - 1]! : null
-  for (let line = prefix; line < lines.length; line++) {
-    if (previous && line >= lines.length - suffix) {
+  for (let line = prefix; line < keys.length; line++) {
+    if (previous && line >= keys.length - suffix) {
       const old = line + shift
       if (sameState(state, old > 0 ? previous.states[old - 1]! : null)) {
-        for (let rest = line; rest < lines.length; rest++) {
+        for (let rest = line; rest < keys.length; rest++) {
           out.tokens.push(previous.tokens[rest + shift]!)
           out.states.push(previous.states[rest + shift]!)
         }
         break
       }
     }
-    const result = grammar.tokenizeLine(lines[line]!, state)
-    state = result.ruleStack
-    // The last token of a line reaches one past its end, over the line feed.
-    const length = lines[line]!.length
-    const tokens: LineTokens = []
-    for (const token of result.tokens) {
-      const end = Math.min(token.endIndex, length)
-      if (end > token.startIndex) tokens.push({ start: token.startIndex, end, scopes: token.scopes })
-    }
-    out.tokens.push(tokens)
+    const result = tokenizeKey(keys[line]!, state)
+    state = result.state
+    out.tokens.push(result.tokens)
     out.states.push(state)
   }
   recent.unshift(out)
@@ -156,9 +237,38 @@ function tokenize(lines: string[]): Tokenized {
   return out
 }
 
-/** TextMate tokens of every line of `source`, from the carve-grammars grammar pinned in carve-grammar.ts. */
-export function grammarTokens(source: string): GrammarToken[] {
-  const { tokens } = tokenize(source.replace(/\r\n?/g, '\n').split('\n'))
+/** 0-based lines of an include: its span also covers attribute and comment lines above, and a caption from `caption` on. */
+export interface IncludeSpan {
+  first: number
+  /** UTF-16 offset of the node in its first line. */
+  start: number
+  last: number
+  caption?: number
+}
+
+// Below a directive only container prefixes of a continuation line can precede the comment.
+const COMMENT_LINE = /^[ \t>]*%%/
+
+/** The directive line of each include and where the directive opens: the last line before the caption that is no comment. */
+function directiveLines(lines: readonly string[], includes: readonly IncludeSpan[]): Map<number, number> {
+  const directives = new Map<number, number>()
+  for (const { first, start, last, caption } of includes) {
+    let line = caption === undefined ? last : caption - 1
+    while (line > first && (COMMENT_LINE.test(lines[line]!) || !lines[line]!.includes('{{ '))) line--
+    // A label or a list attribute before the directive may hold braces too; below attribute lines there is neither.
+    const open = lines[line]!.indexOf('{{ ', line === first ? start : 0)
+    if (open >= 0) directives.set(line, open)
+  }
+  return directives
+}
+
+/**
+ * TextMate tokens of every line of `source`, from the carve-grammars grammar pinned in carve-grammar.ts.
+ * With `includes`, only the directives of those includes get include scopes.
+ */
+export function grammarTokens(source: string, includes?: readonly IncludeSpan[]): GrammarToken[] {
+  const lines = source.replace(/\r\n?/g, '\n').split('\n')
+  const { tokens } = tokenize(lineKeys(lines, includes && directiveLines(lines, includes)))
   const out: GrammarToken[] = []
   for (let line = 0; line < tokens.length; line++) {
     for (const token of tokens[line]!) out.push({ line, start: token.start, end: token.end, scopes: token.scopes })

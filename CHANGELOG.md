@@ -32,6 +32,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A second Markdown or HTML export into an open, unsaved file replaces its text instead of adding to it (#815).
 - Hover explains alignment marks, span marks and attribute keys in a table, and citations. Hover help names the 0.2 forms of headings, underline, strikethrough and highlight (#810, #818).
 - Enter after a lowercase list marker such as `a. item` writes one space, not two (#818).
+- An include limit out of range no longer stops all diagnostics. `carve.includes.maxBytes` above 8 MiB counts as 8 MiB, a limit that is negative or not a whole number is ignored, and the log names the setting (#820).
+- Semantic tokens mark an include only where the engine reads one, not in a sentence, a heading, a table cell or a paragraph line (#819).
 
 ### Improvements
 
