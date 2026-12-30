@@ -187,7 +187,7 @@ test('a comment opened on a directive line that is text stays open across the li
   assert.deepEqual(pieces('- a\n{{ “a {% b” }}\n> *not bold*\n%} end'), [['-', 'operator'], ...comment])
   assert.deepEqual(pieces('- a\n{{ “a {% b” }}\n> *not bold*\n%} *c*\n- d'), [['-', 'operator'], ...comment, ['*c*', 'keyword'], ['-', 'operator']])
   assert.deepEqual(pieces('> - a\n*b*{{ “a {% b” }}\n> *not bold*\n%} end\n> - c'),
-    [['>', 'operator'], ['-', 'operator'], ['*b*', 'keyword'], ...comment, ['>', 'operator'], ['-', 'operator']])
+    [['>', 'operator'], ['-', 'operator'], ['*b*', 'keyword'], comment[0], ['>', 'operator'], ['*not bold*', 'comment'], comment[2], ['>', 'operator'], ['-', 'operator']])
   // One that never closes ends with its paragraph.
   assert.deepEqual(pieces('- a\n{{ “a {% b” }}\n- *c*').slice(-2), [['-', 'operator'], ['*c*', 'keyword']])
 })
