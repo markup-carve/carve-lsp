@@ -685,7 +685,8 @@ function nextMarker(written: string, item: ItemSite): string | null {
   // A tab separator is copied as written.
   const width = ordinal.length + delim.length + separator.length
   const lettered = delim === '.' && !/^[0-9]+$/.test(next)
-  const minimum = lettered && (/^[A-Z]/.test(next) || separator.length > 1) ? 2 : 1
+  const wide = separator.length > 1 || /\}[ \t]{2,}$/.test(MARKER_ATTRS.exec(written)?.[0] ?? '')
+  const minimum = lettered && (/^[A-Z]/.test(next) || wide) ? 2 : 1
   const gap = /\t/.test(separator) ? separator : ' '.repeat(Math.max(minimum, width - next.length - delim.length))
   return indent + next + delim + gap
 }

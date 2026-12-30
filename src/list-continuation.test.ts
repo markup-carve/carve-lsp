@@ -29,6 +29,8 @@ test('Enter after a list item writes the next marker', () => {
     ['1) item', '2) '],
     ['a.  item', 'b.  '],
     ['a. item', 'b. '],
+    ['a.{.c} item', 'b. '],
+    ['a.{.c}  item', 'b.  '],
     ['ii. item', 'iii. '],
     ['iii. item', 'iv.  '],
     ['H.  item', 'I.  '],

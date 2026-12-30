@@ -17,7 +17,12 @@ function help(marked: string): { title: string; text: string } | null {
 test('alignment marks, span marks and table keys get their own help inside a table', () => {
   for (const [marked, title, text] of [
     ['|={¦<} a |= b |\n| c | d |\n', 'Table alignment', '{<}'],
-    ['|={<} a |={~¦^ .x} b |\n', 'Table alignment', '{~^ .x}'],
+    ['|={<} a |={~¦^ .x} b |\n', 'Table alignment', '{~^'],
+    ['|{¦>.c} a | b |\n', 'Table alignment', '{>'],
+    ['| a |{.x} ¦< |\n', 'Table span', '<'],
+    ['| é𝒳 |{¦>} b |\n', 'Table alignment', '{>}'],
+    ['- | a | b |\n  | c |¦< |\n', 'Table span', '<'],
+    ['``` csv {table wid¦ths="50,50"}\na,b\n```\n', 'Table columns', 'widths'],
     ['|{?¦v} a | b |\n', 'Table alignment', '{?v}'],
     ['> | a | b |\n> | c | ¦< |\n', 'Table span', '<'],
     ['| a | b |\n|¦^| c |\n', 'Table span', '^'],
@@ -30,6 +35,11 @@ test('alignment marks, span marks and table keys get their own help inside a tab
 test('text that only looks like a table mark keeps the help of what it is', () => {
   for (const [marked, title] of [
     ['|=¦< a | b |\n', 'Table'],
+    ['| ¦< | b |\n', 'Table'],
+    ['|{>}¦a| b |\n', 'Table'],
+    ['| header-r¦ows=1 | b |\n', 'Table'],
+    ['{title="¦aligns=x"}\n| a |\n', 'Table'],
+    ['|{.c}{¦>} a | b |\n', 'Table'],
     ['| a \\|{¦<} | b |\n', 'Table'],
     ['| x `|{¦<}` | b |\n', 'Inline Code'],
     ['|{.x¦} a | b |\n', 'Table'],
@@ -39,8 +49,16 @@ test('text that only looks like a table mark keeps the help of what it is', () =
 
 test('a citation key is explained as a citation, a plain mention as a mention', () => {
   assert.deepEqual(help('See [@k¦nuth, p. 3].\n\n[@knuth]: x\n'), { title: 'Citation', text: '[@knuth, p. 3]' })
+  assert.deepEqual(help('See [@kn¦uth][@doe].\n'), { title: 'Citation', text: '[@knuth]' })
+  assert.equal(help('See [@kn¦uth [@other].\n')?.title, 'Mention')
+  assert.equal(help('[@foo]¦@hi\n')?.title, 'Mention')
   assert.equal(help('Ask @k¦nuth.\n')?.title, 'Mention')
   assert.equal(help('Ask [@k¦nuth](u).\n')?.title, 'Mention')
+})
+
+test('table words in prose get no table help', () => {
+  assert.equal(help('A body-r¦ows example\n'), null)
+  assert.equal(help('Text | ¦< | other\n'), null)
 })
 
 test('heading help names the marker 0.2 writes', () => {

@@ -14,6 +14,8 @@ import { walkNodes, type AstNode } from './ast-walk.js'
 import { anchorHeadingId, crossrefScopeNodes } from './crossref-scope.js'
 import { resolvedDocument } from './parse-cache.js'
 import { CrossrefModel } from './crossref-model.js'
+import { legacyCitationGroups } from './legacy-citation-groups.js'
+import { tableHelpAt, type LineHelp } from './table-hover.js'
 
 interface HoverRule {
   pattern: RegExp
@@ -21,43 +23,14 @@ interface HoverRule {
 }
 
 const HEADING_HELP = '**Heading**\n\n`=` through `======` create section headings. `#` through `######` are read the same way.'
-
-/** Table help the AST node, which spans the whole table, is too coarse for. */
-const tableRules: HoverRule[] = [
-  {
-    // C2-B-182: a horizontal mark or `?`, then an optional vertical mark, first in a cell's brace block.
-    pattern: /(?<=(?<!\\)\|=?)\{(?:[<>~][\^~v]?|\?[\^~v])(?=[\s}])[^{}\n]*\}/g,
-    contents: '**Table alignment**\n\n`{<}`, `{~}` and `{>}` align a cell left, center and right. A second mark sets the vertical axis: `^` top, `~` middle, `v` bottom, as in `{>^}`. `{?v}` sets the vertical axis alone. On a header cell the marks apply to the column.',
-  },
-  {
-    pattern: /[<^](?=[ \t]*\|)(?<=(?<!\\)\|=?[ \t]*[<^])/g,
-    contents: '**Table span**\n\nA cell that holds only `<` joins the cell to its left, and one that holds only `^` joins the cell above.',
-  },
-  {
-    pattern: /(?<=[{\s])(?:aligns|valigns|widths)(?==)/g,
-    contents: '**Table columns**\n\nA list with one entry per column, separated by commas. An empty or malformed entry makes the whole list invalid. Marks on a cell win over `aligns` and `valigns`.',
-  },
-  {
-    pattern: /(?<=[{\s])(?:header-rows|footer-rows|body-rows|body-header-rows|body-header-cols)(?=[=\s}])/g,
-    contents: '**Table groups**\n\n`header-rows` and `footer-rows` count the rows of the head and the foot. `body-rows` splits the rest into bodies, and `body-header-rows` and `body-header-cols` count the header rows and columns of each body.',
-  },
-]
-
-/** A citation reads as a mention in brackets while the Citations extension is off. */
-const citationRules: HoverRule[] = [
-  {
-    pattern: /\[@[^\]\n]+\](?![([])/g,
-    contents: '**Citation**\n\nCitation groups reference `[@key]: ...` bibliography entries when the Citations extension is enabled.',
-  },
-]
-
-/** Finer help for an AST node that would hide it. */
-const refinedRules: Record<string, HoverRule[]> = { table: tableRules, mention: citationRules }
+const CITATION_HELP = '**Citation**\n\nCitation groups reference `[@key]: ...` bibliography entries when the Citations extension is enabled.'
 
 /** Help the AST cannot place: citations, includes and attribute blocks. */
 const lexicalRules: HoverRule[] = [
-  ...tableRules,
-  ...citationRules,
+  {
+    pattern: /\[@[^\]\n]+\]/g,
+    contents: CITATION_HELP,
+  },
   {
     pattern: /\{\{[^}\n]+\}\}/g,
     contents: '**Include**\n\nProcessor-level file inclusion. The language server resolves it only in a trusted, explicitly enabled workspace.',
@@ -121,16 +94,12 @@ export function hoverAt(source: string, position: Position, includes?: IncludeOp
     const doc = resolvedDocument(source.replace(/\r\n?/g, '\n'))
     let model: CrossrefModel | undefined
     const hover = astHoverAt(doc, position, lines, () => (model ??= CrossrefModel.of(doc, source, includes)))
-    if (hover) return lexicalHover(lines, position, refinedRules[hover.type] ?? []) ?? hover.help
+    if (hover) return hover
   } catch {
     // Guess at markup only for documents that do not parse.
     rules = [...bracedRules, ...lexicalRules, ...markupRules]
   }
 
-  return lexicalHover(lines, position, rules)
-}
-
-function lexicalHover(lines: string[], position: Position, rules: readonly HoverRule[]): Hover | null {
   const line = lines[position.line]
   if (line === undefined) return null
 
@@ -157,7 +126,7 @@ function lexicalHover(lines: string[], position: Position, rules: readonly Hover
 }
 
 /** `crossref` gives the model crossrefs resolve in, the merged document when includes merge; built only for a crossref. */
-function astHoverAt(doc: Document, position: Position, lines: string[], crossref: () => CrossrefModel): { type: string; help: Hover } | null {
+function astHoverAt(doc: Document, position: Position, lines: string[], crossref: () => CrossrefModel): Hover | null {
   // The request counts UTF-16 code units and the AST may count codepoints, so
   // the cursor converts once here and every comparison below stays in the
   // parser's unit. The range converts back on the way out.
@@ -185,34 +154,49 @@ function astHoverAt(doc: Document, position: Position, lines: string[], crossref
     const pos = node.pos as SourcePosition | undefined
     if (!pos || !contains(pos, cursor)) return
     const contents = blockContents(node as unknown as BlockNode) ?? inlineContents(node as unknown as InlineNode, resolveRef)
-    addMatch(matches, node.type ?? '', pos, cursor, contents)
+    addMatch(matches, node, pos, cursor, contents)
   })
   matches.sort((a, b) => spanSize(a.pos) - spanSize(b.pos))
   const match = matches[0]
   if (!match) return null
+  const finer = finerHelp(match, matches, lines, position)
+  if (finer) {
+    return {
+      contents: { kind: MarkupKind.Markdown, value: finer.contents },
+      range: { start: { line: position.line, character: finer.start }, end: { line: position.line, character: finer.end } },
+    }
+  }
   return {
-    type: match.type,
-    help: {
-      contents: {
-        kind: MarkupKind.Markdown,
-        value: match.contents,
-      },
-      range: toRange(match.pos, lines),
+    contents: {
+      kind: MarkupKind.Markdown,
+      value: match.contents,
     },
+    range: toRange(match.pos, lines),
   }
 }
 
-interface AstMatch { type: string; pos: SourcePosition; contents: string }
+interface AstMatch { node: AstNode; pos: SourcePosition; contents: string }
+
+/** Help the node's own is too coarse for: marks and keys of a table, and a citation, which reads as a mention. */
+function finerHelp({ node }: AstMatch, matches: readonly AstMatch[], lines: string[], position: Position): LineHelp | undefined {
+  if (node.type === 'table') return tableHelpAt(node, lines, position.line, position.character)
+  if (node.type !== 'mention' || matches.some((match) => ['link', 'image', 'span'].includes(match.node.type ?? ''))) return undefined
+  for (const { index, body } of legacyCitationGroups(lines[position.line] ?? '')) {
+    const end = index + body.length + 2
+    if (position.character >= index && position.character < end) return { contents: CITATION_HELP, start: index, end }
+  }
+  return undefined
+}
 
 function addMatch(
   matches: AstMatch[],
-  type: string,
+  node: AstNode,
   pos: SourcePosition | undefined,
   position: Position,
   contents: string | null,
 ): void {
   if (!contents || !pos || !contains(pos, position)) return
-  matches.push({ type, pos, contents })
+  matches.push({ node, pos, contents })
 }
 
 function blockContents(node: BlockNode): string | null {
