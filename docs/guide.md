@@ -63,7 +63,7 @@ The server communicates over **stdio** (`--stdio` flag).
 |---|---|
 | Diagnostics | Push, document-pull, and workspace-pull diagnostics for syntax, migration hazards, silent failures, include failures, table metadata, dead references, duplicate declarations, and snippet expansion findings |
 | Symbols | Nested document outline (headings, composite figures, snippet definitions) plus queryable workspace symbols, including included files |
-| Hover | Markup, cross-reference, include, citation, and table-marker explanations, and a snippet use's value |
+| Hover | Markup, cross-reference, include, citation, table alignment and span explanations, and a snippet use's value |
 | Completion | Container kinds (admonitions, placement markers, extension containers), code fence languages, attributes, semantic spans, citations, references, heading titles as `[Heading][]` links, workspace anchors, snippet names, and contained include paths, sections and options |
 | Navigation | Document links, go-to-definition, highlights, and references for anchors, captions, footnotes, citations, link labels, and snippets |
 | Rename | Namespace-aware rename: anchors, captions, citation keys and snippet names across the workspace, footnote and link labels within their document; generated heading ids become explicit when renamed; a name that would redirect or break a reference is declined |
@@ -148,7 +148,8 @@ it only with `editor.formatOnType` on.
 | `::: note`, ```` ```js ```` | the matching closer below the cursor, unless the block is already closed |
 
 The new marker keeps the indent and, where the marker's width allows, the
-content column of the previous item (`9.  item` continues as `10. `). Lists
+content column of the previous item (`9.  item` continues as `10. `, `iii. item`
+as `iv.  `). An uppercase letter or roman marker with a dot always gets two spaces. Lists
 inside quotes, divs, footnote bodies and descriptions continue too, including
 nested combinations such as `> > - a` or a quote inside a list item; the quote
 prefix and the marker arrive as one edit. Ending a quoted list leaves a blank
@@ -569,7 +570,7 @@ code lenses.
 
 ## Development
 
-Contributor setup, testing, and maintenance notes are in the [development guide](../docs/development.md).
+Contributor setup, testing, and maintenance notes are in the [development guide](development.md).
 
 ### Renaming files and folders
 

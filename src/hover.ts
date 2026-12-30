@@ -20,20 +20,44 @@ interface HoverRule {
   contents: string
 }
 
-/** Help the AST cannot place: table metadata, citations, includes and attribute blocks. */
-const lexicalRules: HoverRule[] = [
+const HEADING_HELP = '**Heading**\n\n`=` through `======` create section headings. `#` through `######` are read the same way.'
+
+/** Table help the AST node, which spans the whole table, is too coarse for. */
+const tableRules: HoverRule[] = [
   {
-    pattern: /\|=?\s*[<>~^v]{1,2}(?=\{| )/g,
-    contents: '**Table alignment**\n\nA one- or two-character run sets horizontal and/or vertical cell alignment. Two-axis runs normalize to horizontal then vertical.',
+    // C2-B-182: a horizontal mark or `?`, then an optional vertical mark, first in a cell's brace block.
+    pattern: /(?<=(?<!\\)\|=?)\{(?:[<>~][\^~v]?|\?[\^~v])(?=[\s}])[^{}\n]*\}/g,
+    contents: '**Table alignment**\n\n`{<}`, `{~}` and `{>}` align a cell left, center and right. A second mark sets the vertical axis: `^` top, `~` middle, `v` bottom, as in `{>^}`. `{?v}` sets the vertical axis alone. On a header cell the marks apply to the column.',
   },
   {
-    pattern: /\b(?:aligns|valigns|widths|header-rows|header-cols|footer-rows)=/g,
-    contents: '**Table metadata**\n\nA positional table/ListTable field. Empty list entries leave that column unset; cell-local values win.',
+    pattern: /[<^](?=[ \t]*\|)(?<=(?<!\\)\|=?[ \t]*[<^])/g,
+    contents: '**Table span**\n\nA cell that holds only `<` joins the cell to its left, and one that holds only `^` joins the cell above.',
   },
   {
-    pattern: /\[@[^\]\n]+\]/g,
+    pattern: /(?<=[{\s])(?:aligns|valigns|widths)(?==)/g,
+    contents: '**Table columns**\n\nA list with one entry per column, separated by commas. An empty or malformed entry makes the whole list invalid. Marks on a cell win over `aligns` and `valigns`.',
+  },
+  {
+    pattern: /(?<=[{\s])(?:header-rows|footer-rows|body-rows|body-header-rows|body-header-cols)(?=[=\s}])/g,
+    contents: '**Table groups**\n\n`header-rows` and `footer-rows` count the rows of the head and the foot. `body-rows` splits the rest into bodies, and `body-header-rows` and `body-header-cols` count the header rows and columns of each body.',
+  },
+]
+
+/** A citation reads as a mention in brackets while the Citations extension is off. */
+const citationRules: HoverRule[] = [
+  {
+    pattern: /\[@[^\]\n]+\](?![([])/g,
     contents: '**Citation**\n\nCitation groups reference `[@key]: ...` bibliography entries when the Citations extension is enabled.',
   },
+]
+
+/** Finer help for an AST node that would hide it. */
+const refinedRules: Record<string, HoverRule[]> = { table: tableRules, mention: citationRules }
+
+/** Help the AST cannot place: citations, includes and attribute blocks. */
+const lexicalRules: HoverRule[] = [
+  ...tableRules,
+  ...citationRules,
   {
     pattern: /\{\{[^}\n]+\}\}/g,
     contents: '**Include**\n\nProcessor-level file inclusion. The language server resolves it only in a trusted, explicitly enabled workspace.',
@@ -59,8 +83,8 @@ const bracedRules: HoverRule[] = [
 /** Markup guesses, used only when the document does not parse. */
 const markupRules: HoverRule[] = [
   {
-    pattern: /#{1,6}/g,
-    contents: '**Heading**\n\n`#` through `######` create section headings.',
+    pattern: /(?<=^[ \t]*)={1,6}(?= )|#{1,6}/g,
+    contents: HEADING_HELP,
   },
   {
     pattern: /\*[^*\n]+\*/g,
@@ -97,12 +121,16 @@ export function hoverAt(source: string, position: Position, includes?: IncludeOp
     const doc = resolvedDocument(source.replace(/\r\n?/g, '\n'))
     let model: CrossrefModel | undefined
     const hover = astHoverAt(doc, position, lines, () => (model ??= CrossrefModel.of(doc, source, includes)))
-    if (hover) return hover
+    if (hover) return lexicalHover(lines, position, refinedRules[hover.type] ?? []) ?? hover.help
   } catch {
     // Guess at markup only for documents that do not parse.
     rules = [...bracedRules, ...lexicalRules, ...markupRules]
   }
 
+  return lexicalHover(lines, position, rules)
+}
+
+function lexicalHover(lines: string[], position: Position, rules: readonly HoverRule[]): Hover | null {
   const line = lines[position.line]
   if (line === undefined) return null
 
@@ -129,7 +157,7 @@ export function hoverAt(source: string, position: Position, includes?: IncludeOp
 }
 
 /** `crossref` gives the model crossrefs resolve in, the merged document when includes merge; built only for a crossref. */
-function astHoverAt(doc: Document, position: Position, lines: string[], crossref: () => CrossrefModel): Hover | null {
+function astHoverAt(doc: Document, position: Position, lines: string[], crossref: () => CrossrefModel): { type: string; help: Hover } | null {
   // The request counts UTF-16 code units and the AST may count codepoints, so
   // the cursor converts once here and every comparison below stays in the
   // parser's unit. The range converts back on the way out.
@@ -137,7 +165,7 @@ function astHoverAt(doc: Document, position: Position, lines: string[], crossref
     line: position.line,
     character: characterToAstColumn(lines[position.line] ?? '', position.character) - 1,
   }
-  const matches: Array<{ pos: SourcePosition; contents: string }> = []
+  const matches: AstMatch[] = []
   // A crossref's help depends on what the id NAMES, so the whole document is in
   // scope for it while every other rule reads one node. It is looked up through
   // this resolver rather than from inside the inline walk.
@@ -157,34 +185,40 @@ function astHoverAt(doc: Document, position: Position, lines: string[], crossref
     const pos = node.pos as SourcePosition | undefined
     if (!pos || !contains(pos, cursor)) return
     const contents = blockContents(node as unknown as BlockNode) ?? inlineContents(node as unknown as InlineNode, resolveRef)
-    addMatch(matches, pos, cursor, contents)
+    addMatch(matches, node.type ?? '', pos, cursor, contents)
   })
   matches.sort((a, b) => spanSize(a.pos) - spanSize(b.pos))
   const match = matches[0]
   if (!match) return null
   return {
-    contents: {
-      kind: MarkupKind.Markdown,
-      value: match.contents,
+    type: match.type,
+    help: {
+      contents: {
+        kind: MarkupKind.Markdown,
+        value: match.contents,
+      },
+      range: toRange(match.pos, lines),
     },
-    range: toRange(match.pos, lines),
   }
 }
 
+interface AstMatch { type: string; pos: SourcePosition; contents: string }
+
 function addMatch(
-  matches: Array<{ pos: SourcePosition; contents: string }>,
+  matches: AstMatch[],
+  type: string,
   pos: SourcePosition | undefined,
   position: Position,
   contents: string | null,
 ): void {
   if (!contents || !pos || !contains(pos, position)) return
-  matches.push({ pos, contents })
+  matches.push({ type, pos, contents })
 }
 
 function blockContents(node: BlockNode): string | null {
   switch (node.type) {
     case 'heading':
-      return '**Heading**\n\n`#` through `######` create section headings.'
+      return HEADING_HELP
     case 'code_block':
       return '**Code Block**\n\nTriple backtick fences create verbatim code blocks.'
     case 'raw_block':
