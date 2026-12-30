@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { DEF_SEPARATOR, REF_SEPARATOR, LIST_MARKER_ONLY, LIST_PREFIX, QUOTE_PREFIX, semanticTokens } from './semantic.js'
+import { carveGrammarSource } from './carve-grammar.js'
+import { DEF_SEPARATOR, REF_SEPARATOR, LIST_MARKER_ONLY, LIST_PREFIX, QUOTE_PREFIX, semanticTokens, tokenTypeOf } from './semantic.js'
 
 /*
  * A marker separator is a literal space.
@@ -237,7 +238,7 @@ test('the last line of an unclosed fence is still code', () => {
 
 test('fence metadata is not scanned as inline markup', () => {
   const source = '```js "price $x$"\nconst a = 1\n```\n'
-  assert.deepEqual(at(source, 0), ['0+3:operator', '3+2:type'])
+  assert.deepEqual(at(source, 0), ['0+3:operator', '3+2:type', '6+11:string'])
 })
 
 
@@ -304,8 +305,8 @@ test('an escaped pipe before braces is text, not braced alignment', () => {
 
 const spans = (source: string) => semanticTokens(source).map((t) => [t.line, t.character, t.length, t.type])
 
-test('a leaf extension line colors its marker, brackets and attributes (C2-B-238)', () => {
-  assert.deepEqual(spans('::youtube[ID]{width=640}'), [[0, 0, 2, 'keyword'], [0, 9, 1, 'keyword'], [0, 12, 1, 'keyword'], [0, 13, 11, 'property']])
+test('a leaf extension line colors its marker, name, brackets and attributes (C2-B-238)', () => {
+  assert.deepEqual(spans('::youtube[ID]{width=640}'), [[0, 0, 2, 'keyword'], [0, 2, 7, 'type'], [0, 9, 1, 'keyword'], [0, 12, 1, 'keyword'], [0, 13, 11, 'property']])
   assert.deepEqual(spans('::youtube[ID] trailing'), [])
   assert.deepEqual(spans('Para\n::youtube[ID]'), [])
 })
@@ -316,4 +317,52 @@ test('a glued div name opens the div like the spaced form (C2-B-119)', () => {
 
 test('no inline extension directly after a colon (C2-I-129)', () => {
   assert.deepEqual(spans('std::vec[0]'), [])
+})
+
+// Each token as `text:type`, so a row reads like the source.
+const colored = (source: string) => {
+  const lines = source.split('\n')
+  return semanticTokens(source).map((t) => `${lines[t.line]!.slice(t.character, t.character + t.length)}:${t.type}`)
+}
+
+test('every part of a construct carries a token', () => {
+  const cases: [string, string[]][] = [
+    ['x :kbd[Ctrl]', ['::keyword', 'kbd:type', '[:keyword', ']:keyword']],
+    ['[a][r]', ['[a][r]:string']],
+    ['![i][r]', ['![i][r]:string']],
+    ['[a](/u "T")', ['[a](/u:string', '"T"):string']],
+    ['[r]: /u {title="A B"}', ['[:operator', 'r:type', ']::operator', '/u:string', '{title="A B"}:property']],
+    ['::: note "A *b* c"\nx\n:::', ['::::operator', 'note:type', '"A:string', '*b*:keyword', 'c":string', '::::operator']],
+    ['[r]: /u "T" {.c}', ['[:operator', 'r:type', ']::operator', '/u "T":string', '{.c}:property']],
+    ['::: note "Title" {.c}\nx\n:::', ['::::operator', 'note:type', '"Title":string', '{.c}:property', '::::operator']],
+    ['::: note [Label]\nx\n:::', ['::::operator', 'note:type', '[Label]:string', '::::operator']],
+    ['``` js "Title" [L]\nx\n```', ['```:operator', 'js:type', '"Title":string', '[L]:string', '```:operator']],
+    ['[@smith2020, p. 3; @b]', ['[:keyword', '@smith2020:variable', ';:operator', '@b:variable', ']:keyword']],
+    ['{{ a.crv #sec @opt }}', ['{{:keyword', 'a.crv:string', '#sec:type', '@opt:variable', '}}:keyword']],
+    ['`x`{=html}', ['`x`{=:string', 'html:type', '}:string']],
+    ['a -- b... (tm)', ['--:operator', '...:operator', '(tm):operator']],
+  ]
+  for (const [source, expected] of cases) assert.deepEqual(colored(source), expected, source)
+})
+
+test('every grammar scope maps to a token type or is listed as text', () => {
+  // Scopes around a construct or its prose, whose markers have scopes of their own.
+  const text = [
+    'meta.', 'markup.heading', 'markup.quote', 'markup.caption', 'markup.citation', 'markup.callout', 'markup.fenced_code', 'markup.other.raw',
+    'markup.bold.table', 'string.unquoted.extension', 'invalid.illegal',
+    // The editor grammar colors code bodies.
+    'markup.raw.code',
+    // Always inside a scope that has a type.
+    'entity.other.attribute-name', 'string.unquoted.carve', 'support.constant.attribute', 'entity.name.abbreviation', 'string.unquoted.abbreviation',
+    // The document tree colors snippets.
+    'variable.other.snippet',
+  ]
+  const names = new Set<string>()
+  JSON.parse(carveGrammarSource, (key, value) => {
+    if ((key === 'name' || key === 'contentName') && typeof value === 'string') for (const name of value.split(' ')) names.add(name)
+    return value
+  })
+  const carve = [...names].filter((name) => name.endsWith('.carve'))
+  assert.ok(carve.length > 100)
+  assert.deepEqual(carve.filter((name) => !text.some((prefix) => name.startsWith(prefix)) && !tokenTypeOf([name], 'x')), [])
 })
