@@ -1,6 +1,6 @@
 import { SemanticTokensBuilder, type SemanticTokens } from 'vscode-languageserver/node.js'
 import { type Document, type Position } from './engine.js'
-import { grammarTokens, type GrammarToken, type IncludeSpan } from './grammar-tokens.js'
+import { grammarTokens, type GrammarToken, type IncludeSpan, type ParagraphSpan } from './grammar-tokens.js'
 import { resolvedDocument } from './parse-cache.js'
 import { astColumnToCharacter, astOffsetToIndex } from './position.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
@@ -80,7 +80,7 @@ export function semanticTokens(source: string, options: SemanticOptions = {}): T
   try {
     const doc = resolvedDocument(source)
     keywords = treeKeywords(doc, source, options)
-    tokens = withSnippets(fromGrammar(source, includeSpans(doc, source)), doc, source)
+    tokens = withSnippets(fromGrammar(source, treeSpans(doc, source)), doc, source)
   } catch {
     // A source the engine refuses still gets the grammar's tokens.
   }
@@ -178,30 +178,59 @@ function mappedType(scopes: string[], text: string): Mapped {
   return mapped
 }
 
-/** 0-based line spans of the tree's includes; a line grammar cannot see that a line continues a paragraph. */
-function includeSpans(doc: Document, source: string): IncludeSpan[] {
-  const spans: IncludeSpan[] = []
+interface TreeSpans {
+  includes: IncludeSpan[]
+  paragraphs: ParagraphSpan[]
+}
+
+/** The includes and paragraphs of the tree; a line grammar cannot see that a line continues a paragraph. */
+function treeSpans(doc: Document, source: string): TreeSpans {
+  const spans: TreeSpans = { includes: [], paragraphs: [] }
   if (!source.includes('{{')) return spans
   // A lone CR is text to the engine but a line break to the client and to the include pass.
   const tree = /\r(?!\n)/.test(source) ? resolvedDocument(source.replace(/\r\n?/g, '\n')) : doc
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
-  walkNodes(tree, (node) => {
-    if (node.type !== 'include' || node.pos?.startLine === undefined || node.pos.endLine === undefined) return
-    const caption = (node.caption as AstNode | undefined)?.pos?.startLine
+  // The engine does not count a byte order mark.
+  const character = (line: number, column: number) => {
+    const text = lines[line] ?? ''
+    const mark = line === 0 && text.startsWith('\uFEFF') ? 1 : 0
+    return mark + astColumnToCharacter(text.slice(mark), column)
+  }
+  walkNodes(tree, (node, ancestors) => {
+    if ((node.type !== 'include' && node.type !== 'paragraph') || node.pos?.startLine === undefined || node.pos.endLine === undefined) return
     const first = node.pos.startLine - 1
-    spans.push({
-      first,
-      start: astColumnToCharacter(lines[first] ?? '', node.pos.startColumn ?? 1),
-      last: node.pos.endLine - 1,
-      caption: caption === undefined ? undefined : caption - 1,
-    })
+    const span = { first, start: character(first, node.pos.startColumn ?? 1), last: node.pos.endLine - 1 }
+    if (node.type === 'paragraph') {
+      // A captioned one is an image or a formula, whose caption the grammar reads from its own state.
+      if (node.caption) return
+      const at = ancestors.findIndex(({ type }) => type === 'block_quote')
+      // The caption of a quote stands below it.
+      const pos = ancestors.at(-1)?.type === 'caption' ? undefined : ancestors[at]?.pos
+      const quote = pos?.startLine === undefined ? undefined : {
+        line: pos.startLine - 1,
+        start: character(pos.startLine - 1, pos.startColumn ?? 1),
+        inItem: ancestors.slice(0, at).some(({ type }) => type === 'list_item' || type === 'definition_description' || type === 'footnote'),
+      }
+      spans.paragraphs.push({ ...span, runs: inlineRuns(node), quote })
+      return
+    }
+    const caption = (node.caption as AstNode | undefined)?.pos?.startLine
+    spans.includes.push({ ...span, caption: caption === undefined ? undefined : caption - 1 })
   })
   return spans
 }
 
-function fromGrammar(source: string, includes?: readonly IncludeSpan[]): Token[] {
+/** The inline constructs of a paragraph that span several lines; those inside another are covered by it. */
+function inlineRuns(paragraph: AstNode): { first: number; last: number }[] {
+  const children = Array.isArray(paragraph.children) ? paragraph.children as AstNode[] : []
+  return children.flatMap(({ type, pos }) =>
+    type === 'text' || type === 'soft_break' || type === 'hard_break' || pos?.startLine === undefined || pos.endLine === undefined || pos.startLine === pos.endLine
+      ? [] : [{ first: pos.startLine - 1, last: pos.endLine - 1 }])
+}
+
+function fromGrammar(source: string, spans?: TreeSpans): Token[] {
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
-  const pieces = grammarTokens(source, includes)
+  const pieces = grammarTokens(source, spans?.includes, spans?.paragraphs)
   const runs: Token[] = []
   for (let index = 0; index < pieces.length; index++) {
     const token = pieces[index]!
