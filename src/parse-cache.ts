@@ -33,3 +33,8 @@ export function resolvedDocument(source: string): Parsed['document'] {
 export function clearParseCache(): void {
   entries.length = 0
 }
+
+/** Test seam: how many trees are cached. */
+export function cachedSources(): number {
+  return entries.length
+}

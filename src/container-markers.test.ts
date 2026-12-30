@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { containerMarkers } from './container-markers.js'
-import { resolvedDocument } from './parse-cache.js'
+import { cachedSources, clearParseCache, resolvedDocument } from './parse-cache.js'
 import { astColumnToCharacter } from './position.js'
 import { semanticTokens } from './semantic.js'
 
@@ -79,6 +79,81 @@ test('a `>` in a label over several lines is no marker, and one at the end of a 
 test('a `>` in a cell of a delimited table is no marker', () => {
   assert.deepEqual(markersOf('> ```csv {table}\n> a,b\n> > x,y\n> ```'), ['0:0 >', '1:0 >', '2:0 >', '3:0 >'])
   assert.deepEqual(markersOf('> ```csv {table}\n> > x,y'), ['0:0 >', '1:0 >'])
+})
+
+test('a `::: >` block has no marker on its lines, so a `>` in its code is code', () => {
+  for (const opener of ['::: >', '{.k}\n::: >', '{t="a > b"}\n%% > c\n::: >']) {
+    const at = opener.split('\n').length - 1
+    const last = opener.split('\n')[at]!.length - 1
+    assert.deepEqual(markersOf(`${opener}\n\`\`\`sh\n> log\n\`\`\`\n:::`), [`${at}:${last} >`], opener)
+    assert.deepEqual(markersOf(`${opener}\n> \`\`\`\n> > log\n> \`\`\`\n:::`), [`${at}:${last} >`, ...[1, 2, 3].map((line) => `${at + line}:0 >`)], opener)
+  }
+  assert.deepEqual(markersOf('> {.k}\n> ::: >\n> %%%\n> > a\n> %%%\n> :::'), ['0:0 >', '1:0 >', '1:6 >', '2:0 >', '3:0 >', '4:0 >', '5:0 >'])
+})
+
+test('a label keeps the marker of a line that holds only `>`, and of the line below an escaped bracket', () => {
+  for (const open of ['a[^x', '[t][x', '![t][x']) {
+    assert.deepEqual(markersOf(`> ${open}\n> >\n> > y]`), ['0:0 >', '1:0 >', '2:0 >'], open)
+    assert.deepEqual(markersOf(`> ${open}\n> a\\] > b\n> c]`), ['0:0 >', '1:0 >', '2:0 >'], open)
+    // A lazy line has no marker, whatever the lines around it hold.
+    assert.deepEqual(markersOf(`- > ${open}\n> >\n  > > y]`), ['0:0 -', '0:2 >', '2:2 >'], open)
+  }
+})
+
+test('a line of an image text keeps its marker before an escape', () => {
+  for (const text of ['\\\\> b', '\\> b', '\\\\\\> b', '> \\\\> b', '&gt; b']) assert.deepEqual(markersOf(`> ![a\n> ${text}](url)`), ['0:0 >', '1:0 >'], text)
+})
+
+test('a literal `>` behind the markers of two quotes is no part of their token', () => {
+  assert.deepEqual(markersOf('> > a\n> > > b'), ['0:0 >', '0:2 >', '1:0 >', '1:2 >'])
+})
+
+test('a `>` behind a list marker in a label or an image text is no marker', () => {
+  for (const [open, close] of [['a[^i', ']'], ['![i', '](u)'], ['[t][i', ']']]) for (const item of ['-', '1.']) {
+    assert.deepEqual(markersOf(`::: note\n${open}\n${item} > b${close}\n:::`).filter((marker) => marker.endsWith('>')), [], open)
+  }
+})
+
+test('only a `>` that may be the text of a label or an image needs a second tree', () => {
+  const parses = (source: string) => {
+    clearParseCache()
+    const tree = resolvedDocument(source)
+    const lines = source.split('\n')
+    containerMarkers(tree, lines, (line, column) => astColumnToCharacter(lines[line]!, column))
+    return cachedSources() - 1
+  }
+  for (const source of ['> [see the\n> details](url)', '> [a > b\n> > c](url)', '> a[^x\n> y]', '> ![x\n> y](u)']) assert.equal(parses(source), 0, source)
+  assert.equal(parses('> a[^x\n> > y]'), 1)
+})
+
+const WRAPPERS = [['> ', '> '], ['> > ', '> > '], ['- ', '  '], ['- > ', '  > '], ['> - ', '>   '], ['[^n]: > ', '  > '], ['', '']]
+const TEXTS = ['x', '>', '> >', '> > y', 'a\\] > b', '> a\\] > b', '\\> c', '\\\\> d', '> \\\\> e', '\u{1F600} > f']
+const CODE = ['> log', '> > x', '>', 'a > b', '- a', '> - [ ] b']
+
+/** Where the `>` before the text of each line are, as `line:character`. */
+const leadingQuotes = (lines: readonly string[]) =>
+  lines.flatMap((text, line) => [.../^[ \t>]*/.exec(text)![0]].flatMap((char, at) => char === '>' ? [`${line}:${at}`] : []))
+
+test('labels and image texts over several lines have the markers they were written with', () => {
+  for (const [first, further] of WRAPPERS) for (const [open, close] of [['a[^x', ']'], ['[t][x', ']'], ['![x', '](u)'], ['![x', '][k]']]) {
+    for (const one of TEXTS) for (const two of ['x', '> >', '> a\\] > b', '\\\\> d']) {
+      const source = `${first}${open}\n${further}${one}\n${further}${two}${close} z`
+      const operators = new Set(semanticTokens(source).flatMap(({ line, character, length, type }) =>
+        type === 'operator' ? Array.from({ length }, (_, at) => `${line}:${character + at}`) : []))
+      assert.deepEqual(leadingQuotes(source.split('\n')).filter((at) => operators.has(at)), leadingQuotes([first!, further!, further!]), JSON.stringify(source))
+    }
+  }
+})
+
+test('the body of a code block in a `::: >` block has the tokens it has alone', () => {
+  const bodyTokens = (source: string, first: number, shift: number) =>
+    semanticTokens(source).filter(({ line, character }) => line >= first && line < first + 2 && character >= shift)
+      .map(({ line, character, length, type }) => `${line - first}:${character - shift}+${length} ${type}`)
+  for (const [first, further] of WRAPPERS) for (const quote of ['', '> ']) for (const language of ['', 'sh', 'js', '=html']) for (const one of CODE) for (const two of CODE) {
+    const fenced = ['```' + language, one, two, '```']
+    const source = [`${first}::: >`, ...fenced.map((line) => further + quote + line), `${further}:::`].join('\n')
+    assert.deepEqual(bodyTokens(source, 2, (further + quote).length), bodyTokens(fenced.join('\n'), 1, 0), JSON.stringify(source))
+  }
 })
 
 const CONTAINERS = ['> ', '>  ', '- ', '-   ', '1. ', '- [>] ', '- [ ]   ', '-{t="> "} ', '[^n]: ']
