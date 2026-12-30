@@ -120,7 +120,10 @@ class ContentColumns {
   addRewritten(): void {
     const further = new Set<number>()
     for (const { pos } of this.rewritten) {
-      for (let line = pos!.startLine!; line < pos!.endLine!; line++) if (/^[ \t]*>/.test(this.lines[line]!)) further.add(line)
+      for (let line = pos!.startLine!; line < pos!.endLine!; line++) {
+        if (/^[ \t]*>/.test(this.lines[line]!)) further.add(line)
+        else this.set(line, prefixEnd(this.lines[line]!, 0))
+      }
     }
     if (further.size === 0) return
     walkNodes(resolvedDocument(withPlainText(this.rewritten, this.lines, this.character).join('\n')), ({ type, pos }) => {

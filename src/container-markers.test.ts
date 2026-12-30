@@ -108,6 +108,12 @@ test('a literal `>` behind the markers of two quotes is no part of their token',
   assert.deepEqual(markersOf('> > a\n> > > b'), ['0:0 >', '0:2 >', '1:0 >', '1:2 >'])
 })
 
+test('a `>` behind a list marker in a label or an image text is no marker', () => {
+  for (const [open, close] of [['a[^i', ']'], ['![i', '](u)'], ['[t][i', ']']]) for (const item of ['-', '1.']) {
+    assert.deepEqual(markersOf(`::: note\n${open}\n${item} > b${close}\n:::`).filter((marker) => marker.endsWith('>')), [], open)
+  }
+})
+
 const WRAPPERS = [['> ', '> '], ['> > ', '> > '], ['- ', '  '], ['- > ', '  > '], ['> - ', '>   '], ['[^n]: > ', '  > '], ['', '']]
 const TEXTS = ['x', '>', '> >', '> > y', 'a\\] > b', '> a\\] > b', '\\> c', '\\\\> d', '> \\\\> e', '\u{1F600} > f']
 const CODE = ['> log', '> > x', '>', 'a > b', '- a', '> - [ ] b']
