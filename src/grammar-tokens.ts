@@ -153,32 +153,35 @@ let prose: LineState | undefined
 /** The state inside a paragraph outside any container, with nothing open. */
 const proseState = () => prose ??= tokenizeLine('x', null).state
 
+/** Text that opens no paragraph for the grammar, so the state after it holds the containers alone. */
+const NO_PROSE = '{{x y}}'
+
 /** The first line of a paragraph, whose text starts at `start`. */
 function tokenizeParagraphStart(text: string, { start, open }: ParagraphLine, state: LineState | null): { tokens: LineTokens; state: ParagraphState } {
-  const containers = tokenizeLine(`${text.slice(0, start)}x`, state).state
+  const containers = tokenizeLine(text.slice(0, start) + NO_PROSE, state).state
   return { tokens: tokenizeText(text, state).tokens, state: new ParagraphState(containers, open ? tokenizeText(text.slice(start), proseState()).state : proseState()) }
 }
 
 const MARKERS = /^[ \t]*(?:>(?:[ \t]+|$))*/
 
 /**
- * A further line of a paragraph: its inline text decides, and a quote around it adds its markers where it reads that text alike.
- * A lazy line leaves the containers as they are; a `repeated` one, which has the markers of the quote, moves them on as the grammar
- * does, unless an open comment covers those markers.
+ * A further line of a paragraph: its text is read outside the containers, and a quote around it adds its markers.
+ * A lazy line leaves the containers as they are; a `repeated` one, which has the markers of the quote, moves them on as the grammar does.
+ * An open comment covers the markers as well, and then the line does neither.
  */
 function tokenizeParagraphLine(text: string, line: ParagraphLine, state: ParagraphState): { tokens: LineTokens; state: ParagraphState } {
   const prefix = MARKERS.exec(text)![0].length
-  const marked = line.quote !== 'none' && text.slice(0, prefix).includes('>')
-  const plain = sameRules(state.inline, proseState())
+  const marked = line.quote !== 'none' && text.slice(0, prefix).includes('>') && sameRules(state.inline, proseState())
   // The grammar takes a comment line only at the start of its line.
-  const comment = plain && marked && text.startsWith('%%', prefix)
+  const comment = marked && text.startsWith('%%', prefix)
   const inline = tokenizeText(comment ? ' '.repeat(prefix) + text.slice(prefix) : text, state.inline)
   const below = line.open ? inline.state : proseState()
   if (!marked) return { tokens: inline.tokens, state: new ParagraphState(state.containers, below) }
-  const contained = tokenizeText(text, state.containers).tokens
-  const agree = readsAs(clip(contained, prefix, text.length), clip(inline.tokens, prefix, text.length))
-  const containers = plain && line.quote === 'repeated' ? tokenizeLine(`${text.slice(0, prefix)}x`, state.containers).state : state.containers
-  return { tokens: agree ? contained : inline.tokens, state: new ParagraphState(containers, below) }
+  const contained = tokenizeLine(comment ? text : `${text.slice(0, prefix)}x`, state.containers)
+  return {
+    tokens: [...clip(contained.tokens, 0, prefix), ...clip(inline.tokens, prefix, text.length)],
+    state: new ParagraphState(line.quote === 'repeated' ? contained.state : state.containers, below),
+  }
 }
 
 const PATH = String.raw`(?:“[^”]+”|"(?:\\.|[^"\\])+"|[^ #@}"“]+)`
@@ -233,17 +236,30 @@ interface ParagraphLine {
   start: number
   /** Whether an inline construct reaches the next line. */
   open: boolean
-  /** Whether a quote surrounds the paragraph, and whether this line repeats a quote that opens the first line. */
+  /** Whether the line has the marker of a quote around the paragraph, and whether that quote opens the first line. */
   quote: 'none' | 'around' | 'repeated'
+}
+
+/** The column of the first `>`, with tabs to every fourth column. */
+function markerColumn(text: string): number {
+  let column = 0
+  for (const char of text.replace('\uFEFF', '')) {
+    if (char === '>') break
+    column += char === '\t' ? 4 - column % 4 : 1
+  }
+  return column
 }
 
 function paragraphKeys(lines: readonly string[], { first, start, last, runs }: ParagraphSpan): string[] {
   const open = new Set<number>()
   for (const run of runs) for (let line = run.first; line < run.last; line++) open.add(line)
   const prefix = lines[first]!.slice(0, start)
-  const repeats = /^[ \t]*>/
+  const opens = /^\uFEFF?[ \t]*>/.test(prefix)
+  const quoteAt = /(?:^\uFEFF?|[ \t])>/.test(prefix) ? markerColumn(prefix) : Infinity
   return lines.slice(first, last + 1).map((text, at) => {
-    const quote = !/(?:^|[ \t])>/.test(prefix) ? 'none' : at > 0 && repeats.test(prefix) && repeats.test(text) ? 'repeated' : 'around'
+    const repeats = at > 0 && /^[ \t]*>/.test(text)
+    // A quote behind a list marker goes on only at its own column; further left a `>` is text.
+    const quote = !repeats || quoteAt === Infinity ? 'none' : opens ? 'repeated' : markerColumn(text) >= quoteAt ? 'around' : 'none'
     const line: ParagraphLine = { start: at === 0 ? start : 0, open: open.has(first + at), quote }
     return text + (at === 0 ? AS_PARAGRAPH_START : AS_PARAGRAPH_LINE) + JSON.stringify(line)
   })

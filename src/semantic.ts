@@ -193,8 +193,12 @@ function treeSpans(doc: Document, source: string): TreeSpans {
   walkNodes(tree, (node) => {
     if ((node.type !== 'include' && node.type !== 'paragraph') || node.pos?.startLine === undefined || node.pos.endLine === undefined) return
     const first = node.pos.startLine - 1
-    const span = { first, start: astColumnToCharacter(lines[first] ?? '', node.pos.startColumn ?? 1), last: node.pos.endLine - 1 }
+    // The engine does not count a byte order mark.
+    const mark = first === 0 && lines[0]!.startsWith('\uFEFF') ? 1 : 0
+    const span = { first, start: mark + astColumnToCharacter((lines[first] ?? '').slice(mark), node.pos.startColumn ?? 1), last: node.pos.endLine - 1 }
     if (node.type === 'paragraph') {
+      // A captioned one is an image or a formula, whose caption the grammar reads from its own state.
+      if (node.caption) return
       spans.paragraphs.push({ ...span, runs: inlineRuns(node) })
       return
     }

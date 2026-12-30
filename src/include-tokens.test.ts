@@ -245,3 +245,17 @@ test('an opener that nothing closes ends at its line', () => {
     assert.deepEqual(semanticTokens(source).filter((token) => token.line >= line), [], source)
   }
 })
+
+test('blocks around a paragraph with a directive line keep their tokens', () => {
+  const mark = ['>', 'operator']
+  const item = [mark, ['-', 'operator']]
+  assert.deepEqual(pieces('> - a {{ f }}\n> %% c\n> - [x] b').slice(-3), [...item, ['[x]', 'keyword']])
+  assert.deepEqual(pieces('> - a\n> # b\n> {{ f }}'), [...item, mark, mark])
+  assert.deepEqual(pieces('![pic](u)\n^ Example\n  {{ f }}'), [['![pic](u)', 'string'], ['^', 'operator']])
+  const div = [[':::', 'operator'], ['note', 'type'], [':::', 'operator']]
+  assert.deepEqual(pieces('{{ two words }}\n::: note\ntext\n:::'), div)
+  assert.deepEqual(pieces('p\n{{ f }}\n::: note\ntext\n:::'), div)
+  // A byte order mark is no part of the line.
+  assert.deepEqual(pieces('\uFEFF- a\n{{ f }}\n- b'), [['-', 'operator'], ['-', 'operator']])
+  assert.deepEqual(pieces('\uFEFF> a\n> {{ f }}\n> *b*'), [mark, mark, mark, ['*b*', 'keyword']])
+})
