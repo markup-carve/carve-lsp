@@ -72,6 +72,9 @@ function markersOfFurtherLines(node: AstNode, lines: readonly string[], depth: n
 /** Nodes whose value does not keep the text of their lines: a label has its lines joined, an image text its escapes read. */
 const REWRITTEN = new Set(['footnote_ref', 'image', 'link'])
 
+/** Whether a node itself, its children aside, keeps a `>`; without one, each `>` before its lines is a marker. */
+const holdsQuoteSign = (node: AstNode) => JSON.stringify({ ...node, children: undefined }).includes('>')
+
 /** `lines` with the text of `nodes` as plain words, which leaves the containers and the line breaks as they are. */
 function withPlainText(nodes: readonly AstNode[], lines: readonly string[], character: Character): string[] {
   const plain = [...lines]
@@ -92,6 +95,8 @@ class ContentColumns {
   /** The quotes written as a `::: >` block. */
   readonly fenced = new Set<AstNode>()
   private readonly rewritten: AstNode[] = []
+  /** The lines whose start a break in the tree gives. */
+  private readonly broken = new Set<number>()
 
   constructor(private readonly lines: readonly string[], private readonly character: Character) {}
 
@@ -99,6 +104,7 @@ class ContentColumns {
     const { type, pos } = node
     if (pos?.startLine === undefined || pos.endLine === undefined) return
     if (type === 'soft_break' || type === 'hard_break') {
+      this.broken.add(pos.endLine - 1)
       this.set(pos.endLine - 1, this.character(pos.endLine - 1, pos.endColumn ?? 1))
       return
     }
@@ -116,13 +122,15 @@ class ContentColumns {
     })
   }
 
-  /** Adds the lines of labels and image texts, which only a tree without them tells. */
+  /** Adds the lines of labels and image texts; where `>` may be their text, only a tree without that text tells. */
   addRewritten(): void {
     const further = new Set<number>()
-    for (const { pos } of this.rewritten) {
-      for (let line = pos!.startLine!; line < pos!.endLine!; line++) {
-        if (/^[ \t]*>/.test(this.lines[line]!)) further.add(line)
-        else this.set(line, prefixEnd(this.lines[line]!, 0))
+    for (const node of this.rewritten) {
+      const ambiguous = holdsQuoteSign(node)
+      for (let line = node.pos!.startLine!; line < node.pos!.endLine!; line++) {
+        if (this.broken.has(line)) continue
+        if (ambiguous && /^[ \t]*>/.test(this.lines[line]!)) further.add(line)
+        else this.set(line, prefixEnd(this.lines[line]!, Infinity))
       }
     }
     if (further.size === 0) return

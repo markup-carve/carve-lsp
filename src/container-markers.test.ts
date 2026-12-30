@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { containerMarkers } from './container-markers.js'
-import { resolvedDocument } from './parse-cache.js'
+import { cachedSources, clearParseCache, resolvedDocument } from './parse-cache.js'
 import { astColumnToCharacter } from './position.js'
 import { semanticTokens } from './semantic.js'
 
@@ -112,6 +112,18 @@ test('a `>` behind a list marker in a label or an image text is no marker', () =
   for (const [open, close] of [['a[^i', ']'], ['![i', '](u)'], ['[t][i', ']']]) for (const item of ['-', '1.']) {
     assert.deepEqual(markersOf(`::: note\n${open}\n${item} > b${close}\n:::`).filter((marker) => marker.endsWith('>')), [], open)
   }
+})
+
+test('only a `>` that may be the text of a label or an image needs a second tree', () => {
+  const parses = (source: string) => {
+    clearParseCache()
+    const tree = resolvedDocument(source)
+    const lines = source.split('\n')
+    containerMarkers(tree, lines, (line, column) => astColumnToCharacter(lines[line]!, column))
+    return cachedSources() - 1
+  }
+  for (const source of ['> [see the\n> details](url)', '> [a > b\n> > c](url)', '> a[^x\n> y]', '> ![x\n> y](u)']) assert.equal(parses(source), 0, source)
+  assert.equal(parses('> a[^x\n> > y]'), 1)
 })
 
 const WRAPPERS = [['> ', '> '], ['> > ', '> > '], ['- ', '  '], ['- > ', '  > '], ['> - ', '>   '], ['[^n]: > ', '  > '], ['', '']]
