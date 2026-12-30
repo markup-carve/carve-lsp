@@ -33,6 +33,16 @@ test('a directive line that continues a paragraph is text', () => {
   assert.deepEqual(pieces('> p\n> {{ f.crv }}'), [['>', 'operator'], ['>', 'operator']])
 })
 
+test('a directive line that is text keeps the tokens of its inline markup', () => {
+  for (const [body, text, type] of [
+    ['f.crv #tag', '#tag', 'variable'], ['f.crv @lines:1-2', '@lines', 'variable'], ['*a*', '*a*', 'keyword'],
+    ['[x](u)', '[x](u)', 'string'], ['`c`', '`c`', 'string'],
+  ]) {
+    assert.deepEqual(pieces(`p\n{{ ${body} }}`), [[text, type]], body)
+    assert.deepEqual(pieces(`p\n{{ ${body} }}  \nq`), [[text, type]], body)
+  }
+})
+
 test('line breaks of every kind keep the include on its line', () => {
   for (const eol of ['\n', '\r\n', '\r']) {
     assert.deepEqual(pieces(['a', 'b', '', '{{ f.crv }}'].join(eol)), DIRECTIVE, JSON.stringify(eol))

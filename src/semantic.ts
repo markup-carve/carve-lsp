@@ -181,14 +181,9 @@ function includeLines(doc: Document, source: string): Set<number> {
   return lines
 }
 
-function withoutInclude(scopes: string[]): string[] {
-  const at = scopes.findIndex((scope) => scope.startsWith('meta.directive.include'))
-  return at === -1 ? scopes : scopes.slice(0, at)
-}
-
 function fromGrammar(source: string, includes?: ReadonlySet<number>): Token[] {
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
-  const pieces = grammarTokens(source)
+  const pieces = grammarTokens(source, includes)
   const runs: Token[] = []
   for (let index = 0; index < pieces.length; index++) {
     const token = pieces[index]!
@@ -201,7 +196,7 @@ function fromGrammar(source: string, includes?: ReadonlySet<number>): Token[] {
       index = definition.next - 1
       continue
     }
-    const mapped = mappedType(includes?.has(token.line) === false ? withoutInclude(token.scopes) : token.scopes, text)
+    const mapped = mappedType(token.scopes, text)
     if (!mapped) continue
     const previous = runs[runs.length - 1]
     // Adjacent pieces of one construct merge into one token, also across a space the construct owns.

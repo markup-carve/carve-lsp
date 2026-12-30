@@ -27,6 +27,8 @@ test('the ceilings are the ones the engine enforces', () => {
 })
 
 test('a limit above its ceiling counts as the ceiling and is logged', () => {
+  assert.deepEqual(read(JSON.parse('{"maxBytes":1e999}')).logged,
+    ['Carve: carve.includes.maxBytes is Infinity, above the maximum; using 8388608.'])
   assert.deepEqual(read({ maxBytes: 8388609, maxDepth: 100 }), {
     settings: { enabled: 'auto', maxBytes: 8388608, maxDepth: 16 },
     logged: [
@@ -66,6 +68,8 @@ test('limits given to the library directly cannot stop the analysis either', () 
     assert.deepEqual(resolveIncludes(SOURCE, includes).documents.map((child) => child.id), ['/child.crv'], JSON.stringify(limits))
   }
   assert.equal(v2IncludeConfig({ resolver, maxBytes: 10 })?.bytes, 10)
+  const many = '{{ child.crv }}\n\n'.repeat(1005)
+  assert.equal(resolveIncludes(many, { resolver, sourcePath: '/main.crv', maxResolverCalls: Infinity }).warnings.length, 0)
 })
 
 test('the server publishes diagnostics and logs the limit it did not take', async () => {

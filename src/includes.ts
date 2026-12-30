@@ -246,7 +246,8 @@ export const ENGINE_MAX_BYTES = 8 * 1024 * 1024
 
 /** The limit in force for a configured one; undefined leaves the default. The engine throws for a value outside this range. */
 export function effectiveLimit(value: unknown, ceiling = Infinity): number | undefined {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? Math.min(value, ceiling) : undefined
+  if (typeof value !== 'number' || !(value >= 0)) return undefined
+  return Number.isInteger(value) || value === Infinity ? Math.min(value, ceiling) : undefined
 }
 
 // What the engine refuses as non-text (C2-N-011): a NUL or a lone surrogate. It is charged nothing.
