@@ -78,7 +78,11 @@ let indexedLine: string | undefined
 let indexed: LineIndex = {}
 
 function lineIndex(lineText: string): LineIndex {
-  if (lineText === indexedLine) return indexed
+  if (lineText === indexedLine) {
+    // An equal line from another split compares in full; the same string compares by reference.
+    indexedLine = lineText
+    return indexed
+  }
   indexedLine = lineText
   indexed = {}
   if (!/[\uD800-\uDFFF]/.test(lineText)) return indexed
