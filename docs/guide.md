@@ -365,9 +365,13 @@ re-publishes diagnostics for every open document.
 | `includeRoot` | workspace root | Containment root override. A relative path is resolved against the document's workspace folder; one that leaves that folder or names no directory there is ignored with a warning in the log. With no workspace, the document's own directory is used - never the server's working directory. Setting it also makes the preview expand includes, see below. |
 | `allowAbsolute` | `false` | Allow absolute include paths. They still have to canonicalize inside the root. |
 | `allowedRemoteHosts` | `[]` | Hosts a remote include may name. This server has no fetcher, so a remote target is refused either way; the list exists so the gate is explicit. |
-| `maxDepth` | `16` | Maximum transitive include depth. |
-| `maxBytes` | `max(1 MiB, 8x document)` | Total byte budget across the whole include graph, charged per occurrence. |
+| `maxDepth` | `16` | Maximum transitive include depth. 16 is also the highest value. |
+| `maxBytes` | `8388608` | Total byte budget (8 MiB) across the whole include graph, charged per occurrence. The default is also the highest value. |
 | `maxResolverCalls` | `1000` | Resolver calls one walk may make. Bounds the work the byte budget cannot: a target is resolved before its size is known, and a target that fails to resolve is never charged. |
+
+A `maxDepth` or `maxBytes` above the highest value counts as the highest value. A limit that is
+negative or not a whole number is ignored, and the default applies. Both cases write a warning to
+the log.
 
 Client trust is read from `initializationOptions.workspaceTrusted`.
 

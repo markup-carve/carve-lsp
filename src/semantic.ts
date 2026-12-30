@@ -75,17 +75,17 @@ export interface SemanticOptions {
  * enabled extensions. Those become `keyword` inside the grammar's `property` run.
  */
 export function semanticTokens(source: string, options: SemanticOptions = {}): Token[] {
-  let tokens = fromGrammar(source)
+  let tokens: Token[] | undefined
   let keywords: Token[] = []
   try {
     const doc = resolvedDocument(source)
     keywords = treeKeywords(doc, source, options)
-    tokens = withSnippets(tokens, doc, source)
+    tokens = withSnippets(fromGrammar(source, includeLines(doc, source)), doc, source)
   } catch {
     // A source the engine refuses still gets the grammar's tokens.
   }
   return withoutOverlaps(
-    splitProperties(tokens, keywords).sort((a, b) => a.line - b.line || a.character - b.character || b.length - a.length),
+    splitProperties(tokens ?? fromGrammar(source), keywords).sort((a, b) => a.line - b.line || a.character - b.character || b.length - a.length),
   )
 }
 
@@ -169,7 +169,24 @@ function mappedType(scopes: string[], text: string): Mapped {
   return mapped
 }
 
-function fromGrammar(source: string): Token[] {
+/** 0-based lines the tree reads as an include; a line grammar cannot see that a line continues a paragraph. */
+function includeLines(doc: Document, source: string): Set<number> {
+  const lines = new Set<number>()
+  if (!source.includes('{{')) return lines
+  // A lone CR is text to the engine but a line break to the client and to the include pass.
+  const tree = /\r(?!\n)/.test(source) ? resolvedDocument(source.replace(/\r\n?/g, '\n')) : doc
+  walkNodes(tree, (node) => {
+    if (node.type === 'include' && node.pos?.endLine !== undefined) lines.add(node.pos.endLine - 1)
+  })
+  return lines
+}
+
+function withoutInclude(scopes: string[]): string[] {
+  const at = scopes.findIndex((scope) => scope.startsWith('meta.directive.include'))
+  return at === -1 ? scopes : scopes.slice(0, at)
+}
+
+function fromGrammar(source: string, includes?: ReadonlySet<number>): Token[] {
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
   const pieces = grammarTokens(source)
   const runs: Token[] = []
@@ -184,7 +201,7 @@ function fromGrammar(source: string): Token[] {
       index = definition.next - 1
       continue
     }
-    const mapped = mappedType(token.scopes, text)
+    const mapped = mappedType(includes?.has(token.line) === false ? withoutInclude(token.scopes) : token.scopes, text)
     if (!mapped) continue
     const previous = runs[runs.length - 1]
     // Adjacent pieces of one construct merge into one token, also across a space the construct owns.
