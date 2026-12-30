@@ -109,14 +109,15 @@ test('an include below an open comment keeps the container around it', () => {
 })
 
 test('a directive in the caption of an include is text', () => {
-  const directive = [['{{', 'keyword'], ['a', 'string'], ['#S', 'type'], ['}}', 'keyword']]
+  const directive = [['{{', 'keyword'], ['a', 'string'], ['@code', 'variable'], ['#S', 'type'], ['}}', 'keyword']]
   const caption = '^ Example\n  {{ “b c” }}'
   assert.deepEqual(pieces(`{{ a @code #S }}\n${caption}`), [...directive, ['^', 'operator']])
   assert.deepEqual(pieces(`{{ a @code #S }}\n%% {{ z }}\n${caption}`), [...directive, ['%% {{ z }}', 'comment'], ['^', 'operator']])
 })
 
 test('a section may follow an option (C2-B-206)', () => {
-  const tokens = (source: string) => pieces(source).map((piece) => piece.join(' '))
+  // Options that stand next to each other share a token; a section between them splits it.
+  const tokens = (source: string) => pieces(source).flatMap(([text, type]) => (type === 'variable' ? text!.split(/ +/) : [text]).map((part) => `${part} ${type}`))
   const options = ['@code', '@code:js', '@shift:1', '@lines:"1-2"', "@cols:'x #T'", '@x:a"b', '@cols:"a,b" @shift:-1']
   for (const path of ['a', '"a b"', '“a {% b”']) for (const option of options) for (const [open, close] of [[' ', ' '], [' ', '  @region:r '], ['  ', ' @region:r  ']]) {
     const late = `{{ ${path} ${option}${open}#S${close}}}\n*b*`
@@ -130,10 +131,10 @@ test('a section may follow an option (C2-B-206)', () => {
 })
 
 test('percent signs and braces before the directive do not hide it', () => {
-  const late = [['{{', 'keyword'], ['f.crv', 'string'], ['#S', 'type'], ['}}', 'keyword']]
+  const late = [['{{', 'keyword'], ['f.crv', 'string'], ['@code', 'variable'], ['#S', 'type'], ['}}', 'keyword']]
   for (const prefix of ['[^a%%b]: ', '-{t="%%"} ', '-{t="{{ x"} ', '-{t="{{ 😀 @code #T }}"} ']) {
     assert.deepEqual(pieces(`${prefix}{{ f.crv }}`).slice(-3), DIRECTIVE, prefix)
-    assert.deepEqual(pieces(`${prefix}{{ f.crv @code #S }}`).slice(-4), late, prefix)
+    assert.deepEqual(pieces(`${prefix}{{ f.crv @code #S }}`).slice(-5), late, prefix)
   }
 })
 

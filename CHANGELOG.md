@@ -34,6 +34,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Enter after a lowercase list marker such as `a. item` writes one space, not two (#818).
 - An include limit out of range no longer stops all diagnostics. `carve.includes.maxBytes` above 8 MiB counts as 8 MiB, a limit that is negative or not a whole number is ignored, and the log names the setting (#820).
 - Semantic tokens mark an include only where the engine reads one, not in a sentence, a heading, a table cell or a paragraph line (#819).
+- Semantic tokens cover parts of constructs that had none: extension names, raw formats, reference labels, citation keys, titles of definitions, divs and code fences, and smart typography. The quotes around a link title have the type of the link again (#816).
 
 ### Improvements
 
