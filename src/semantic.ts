@@ -104,6 +104,7 @@ export function tokenTypeOf(scopes: string[], text = ''): Mapped {
   if (has(scopes, 'markup.raw.code') || (has(scopes, 'markup.fenced_code') && has(scopes, 'meta.embedded'))) return null
   if (has(scopes, 'meta.frontmatter')) return { type: 'string' }
   if (has(scopes, 'comment.') || has(scopes, 'markup.deleted')) return { type: 'comment' }
+  if (has(scopes, 'constant.other.raw.format') || has(scopes, 'entity.name.function.extension')) return { type: 'type' }
   if (has(scopes, 'markup.raw.inline') || has(scopes, 'markup.math') || has(scopes, 'punctuation.definition.raw') ||
     has(scopes, 'punctuation.definition.literal') || has(scopes, 'punctuation.definition.math')) {
     return { type: 'string' }
@@ -112,7 +113,8 @@ export function tokenTypeOf(scopes: string[], text = ''): Mapped {
   if (has(scopes, 'keyword.operator.table.alignment')) return { type: 'keyword' }
   if (has(scopes, 'meta.link.reference.def')) {
     if (has(scopes, 'constant.other.reference')) return { type: 'type' }
-    if (has(scopes, 'markup.underline.link')) return { type: 'string' }
+    if (has(scopes, 'meta.attributes')) return { type: 'property' }
+    if (has(scopes, 'markup.underline.link') || has(scopes, 'string.quoted')) return { type: 'string' }
     if (has(scopes, 'punctuation.')) return { type: 'operator' }
     return null
   }
@@ -127,19 +129,24 @@ export function tokenTypeOf(scopes: string[], text = ''): Mapped {
     return { type: 'property' }
   }
   if (has(scopes, 'variable.other.mention') || has(scopes, 'variable.other.tag') ||
+    has(scopes, 'variable.other.citation') || has(scopes, 'variable.parameter.include') ||
     has(scopes, 'punctuation.definition.mention') || has(scopes, 'punctuation.definition.tag') ||
     has(scopes, 'constant.other.footnote') || has(scopes, 'punctuation.definition.footnote') || has(scopes, 'string.other.footnote') ||
     has(scopes, 'constant.language.symbol') || has(scopes, 'punctuation.definition.symbol')) {
     return { type: 'variable', modifiers: ['readonly'] }
   }
   if (has(scopes, 'markup.underline.link') || has(scopes, 'string.other.link') || has(scopes, 'string.other.image') ||
-    has(scopes, 'punctuation.definition.link') || has(scopes, 'punctuation.definition.image')) {
+    has(scopes, 'constant.other.include') ||
+    has(scopes, 'punctuation.definition.link') || has(scopes, 'punctuation.definition.image') ||
+    has(scopes, 'constant.other.reference') || has(scopes, 'punctuation.definition.string') ||
+    has(scopes, 'punctuation.definition.label')) {
     return { type: 'string' }
   }
   if (has(scopes, 'entity.name.section')) return { type: 'type', modifiers: ['definition'] }
   if (has(scopes, 'fenced_code.block.language') || has(scopes, 'entity.name.tag') || has(scopes, 'entity.name.type')) return { type: 'type' }
   if (has(scopes, 'constant.language.checkbox') || has(scopes, 'punctuation.definition.checkbox')) return { type: 'keyword' }
   if (has(scopes, 'keyword.operator') || has(scopes, 'constant.character.escape') || has(scopes, 'meta.separator') ||
+    has(scopes, 'constant.other.smart_typography') ||
     has(scopes, 'punctuation.separator') || has(scopes, 'punctuation.definition.heading') ||
     has(scopes, 'punctuation.definition.fenced') || has(scopes, 'punctuation.definition.admonition') ||
     has(scopes, 'punctuation.definition.list') || has(scopes, 'punctuation.definition.quote') ||
@@ -154,6 +161,8 @@ export function tokenTypeOf(scopes: string[], text = ''): Mapped {
   }
   if (has(scopes, 'constant.numeric')) return { type: 'number' }
   if (has(scopes, 'keyword.')) return { type: 'keyword' }
+  // Last, so markup in a div title keeps its own type.
+  if (has(scopes, 'string.quoted') || has(scopes, 'constant.other.label')) return { type: 'string' }
   return null
 }
 
