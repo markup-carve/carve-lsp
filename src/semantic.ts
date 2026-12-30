@@ -174,9 +174,17 @@ function includeLines(doc: Document, source: string): Set<number> {
   const lines = new Set<number>()
   if (!source.includes('{{')) return lines
   // A lone CR is text to the engine but a line break to the client and to the include pass.
-  const tree = /\r(?!\n)/.test(source) ? resolvedDocument(source.replace(/\r\n?/g, '\n')) : doc
+  const normalized = source.replace(/\r\n?/g, '\n')
+  const tree = /\r(?!\n)/.test(source) ? resolvedDocument(normalized) : doc
+  const text = normalized.split('\n')
   walkNodes(tree, (node) => {
-    if (node.type === 'include' && node.pos?.endLine !== undefined) lines.add(node.pos.endLine - 1)
+    if (node.type !== 'include' || node.pos?.startLine === undefined || node.pos.endLine === undefined) return
+    // The node also covers attribute lines above the directive and a caption below it.
+    for (let line = node.pos.startLine - 1; line < node.pos.endLine; line++) {
+      if (!/\}\}[ \t]*$/.test(text[line] ?? '')) continue
+      lines.add(line)
+      return
+    }
   })
   return lines
 }
