@@ -164,7 +164,7 @@ export function completionAt(source: string, position: Position, context: Comple
   // The partial is the token after the block's last space, so `{.cl` replaces `.cl`.
   if ((match = /\{(?:[^}\n]*\s)?([#.]?[\w-]*)$/.exec(prefix))) {
     const attributes = ['#id', '.class', 'align=', 'valign=', 'width=', 'aligns=', 'valigns=', 'widths=',
-      'header-rows=', 'header-cols=', 'footer-rows=', 'start=', 'type=', 'title=', 'label=']
+      'header-rows=', 'header-cols=', 'footer-rows=', 'body-rows=', 'body-header-rows=', 'body-header-cols=', 'start=', 'type=', 'title=', 'label=']
     // A semantic span is a span's attribute block, `[Tab]{kbd}`.
     const span = prefix[prefix.lastIndexOf('{') - 1] === ']' && !/^[#.]/.test(match[1]!)
     return [
