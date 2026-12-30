@@ -175,10 +175,17 @@ function includeSpans(doc: Document, source: string): IncludeSpan[] {
   if (!source.includes('{{')) return spans
   // A lone CR is text to the engine but a line break to the client and to the include pass.
   const tree = /\r(?!\n)/.test(source) ? resolvedDocument(source.replace(/\r\n?/g, '\n')) : doc
+  const lines = source.replace(/\r\n?/g, '\n').split('\n')
   walkNodes(tree, (node) => {
     if (node.type !== 'include' || node.pos?.startLine === undefined || node.pos.endLine === undefined) return
     const caption = (node.caption as AstNode | undefined)?.pos?.startLine
-    spans.push({ first: node.pos.startLine - 1, last: node.pos.endLine - 1, caption: caption === undefined ? undefined : caption - 1 })
+    const first = node.pos.startLine - 1
+    spans.push({
+      first,
+      start: astColumnToCharacter(lines[first] ?? '', node.pos.startColumn ?? 1),
+      last: node.pos.endLine - 1,
+      caption: caption === undefined ? undefined : caption - 1,
+    })
   })
   return spans
 }

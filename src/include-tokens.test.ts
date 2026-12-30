@@ -71,7 +71,7 @@ test('a directive line that is text hands its own state to the lines below', () 
 })
 
 test('an include keeps its tokens where the grammar still sees an open comment', () => {
-  assert.deepEqual(pieces('> p {% x\n>\n> {{ f.crv }}\n> *b*').slice(-5), [['>', 'operator'], ...DIRECTIVE, ['>', 'operator'], ['*b*', 'keyword']].slice(-5))
+  assert.deepEqual(pieces('> p {% x\n>\n> {{ f.crv }}\n> *b*').slice(-5), [...DIRECTIVE, ['>', 'operator'], ['*b*', 'keyword']])
 })
 
 test('a directive in the caption of an include is text', () => {
@@ -93,6 +93,14 @@ test('a section may follow an option (C2-B-206)', () => {
   // The value of an option may hold a `#`; two sections make the line text.
   assert.ok(!tokens('{{ a @code:c#S }}').some((token) => token.startsWith('#S')))
   assert.ok(!tokens('{{ a @code #S #T }}').includes('{{ keyword'))
+})
+
+test('percent signs and braces before the directive do not hide it', () => {
+  const late = [['{{', 'keyword'], ['f.crv', 'string'], ['#S', 'type'], ['}}', 'keyword']]
+  for (const prefix of ['[^a%%b]: ', '-{t="%%"} ', '-{t="{{ x"} ', '-{t="{{ 😀 @code #T }}"} ']) {
+    assert.deepEqual(pieces(`${prefix}{{ f.crv }}`).slice(-3), DIRECTIVE, prefix)
+    assert.deepEqual(pieces(`${prefix}{{ f.crv @code #S }}`).slice(-4), late, prefix)
+  }
 })
 
 test('a directive with many options is read in linear time', () => {

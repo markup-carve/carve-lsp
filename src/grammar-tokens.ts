@@ -143,8 +143,8 @@ function tokenizeInclude(text: string, state: LineState | null): { tokens: LineT
 }
 
 /** A directive line. The grammar sees blanks for a late section, which then gets the scope of a section. */
-function tokenizeDirective(text: string, state: LineState | null): { tokens: LineTokens; state: LineState } {
-  LATE_SECTION.lastIndex = Math.max(0, text.indexOf('{{ '))
+function tokenizeDirective(text: string, open: number, state: LineState | null): { tokens: LineTokens; state: LineState } {
+  LATE_SECTION.lastIndex = open
   const late = LATE_SECTION.exec(text)
   if (!late) return tokenizeInclude(text, state)
   const start = late.index + late[1]!.length
@@ -158,20 +158,25 @@ function tokenizeDirective(text: string, state: LineState | null): { tokens: Lin
   return { tokens, state: read.state }
 }
 
-// A line feed cannot occur in a line, so these endings keep the readings of one text apart.
-const AS_DIRECTIVE = '\nd'
+// A line feed cannot occur in a line, so what follows one keeps the readings of one text apart.
 const AS_TEXT = '\nt'
+const AS_DIRECTIVE = '\nd'
 
 /** The cache key of each line: its text, and how to read it where that depends on the tree. */
-function lineKeys(lines: readonly string[], directives: ReadonlySet<number> | undefined): string[] {
+function lineKeys(lines: readonly string[], directives: ReadonlyMap<number, number> | undefined): string[] {
   if (!directives) return [...lines]
-  return lines.map((text, line) => directives.has(line) ? text + AS_DIRECTIVE : text.includes('{{ ') ? text + AS_TEXT : text)
+  return lines.map((text, line) => {
+    const open = directives.get(line)
+    if (open !== undefined) return `${text}${AS_DIRECTIVE}${open}`
+    return text.includes('{{ ') ? text + AS_TEXT : text
+  })
 }
 
 function tokenizeKey(key: string, state: LineState | null): { tokens: LineTokens; state: LineState } {
-  if (key.endsWith(AS_DIRECTIVE)) return tokenizeDirective(key.slice(0, -AS_DIRECTIVE.length), state)
-  if (key.endsWith(AS_TEXT)) return tokenizeText(key.slice(0, -AS_TEXT.length), state)
-  return tokenizeLine(key, state)
+  const cut = key.indexOf('\n')
+  if (cut < 0) return tokenizeLine(key, state)
+  const text = key.slice(0, cut)
+  return key.startsWith(AS_DIRECTIVE, cut) ? tokenizeDirective(text, Number(key.slice(cut + AS_DIRECTIVE.length)), state) : tokenizeText(text, state)
 }
 
 function tokenize(keys: string[]): Tokenized {
@@ -220,20 +225,24 @@ function tokenize(keys: string[]): Tokenized {
 /** 0-based lines of an include: its span also covers attribute and comment lines above, and a caption from `caption` on. */
 export interface IncludeSpan {
   first: number
+  /** UTF-16 offset of the node in its first line. */
+  start: number
   last: number
   caption?: number
 }
 
-/** The directive line of each include: the last one before the caption; only comment lines stand between the two. */
-function directiveLines(lines: readonly string[], includes: readonly IncludeSpan[]): Set<number> {
-  const directives = new Set<number>()
-  for (const { first, last, caption } of includes) {
-    for (let line = caption === undefined ? last : caption - 1; line >= first; line--) {
-      const open = lines[line]!.indexOf('{{ ')
-      if (open < 0 || lines[line]!.lastIndexOf('%%', open) >= 0) continue
-      directives.add(line)
-      break
-    }
+// Below a directive only container prefixes of a continuation line can precede the comment.
+const COMMENT_LINE = /^[ \t>]*%%/
+
+/** The directive line of each include and where the directive opens: the last line before the caption that is no comment. */
+function directiveLines(lines: readonly string[], includes: readonly IncludeSpan[]): Map<number, number> {
+  const directives = new Map<number, number>()
+  for (const { first, start, last, caption } of includes) {
+    let line = caption === undefined ? last : caption - 1
+    while (line > first && (COMMENT_LINE.test(lines[line]!) || !lines[line]!.includes('{{ '))) line--
+    // A label or a list attribute before the directive may hold braces too; below attribute lines there is neither.
+    const open = lines[line]!.indexOf('{{ ', line === first ? start : 0)
+    if (open >= 0) directives.set(line, open)
   }
   return directives
 }
