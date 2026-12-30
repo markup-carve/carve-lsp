@@ -118,13 +118,19 @@ function tokenizeLine(text: string, state: LineState | null): { tokens: LineToke
   return { tokens, state: result.ruleStack }
 }
 
-/** A line that is no directive. Letters in place of its braces make the grammar read a text line, which also leaves a list open. */
+/**
+ * A line that is no directive. The grammar takes an include only at the end of its line, so a letter there makes it text.
+ * It still closes an open list at the braces, so the state for the lines below is read with other punctuation in their place.
+ */
 function tokenizeText(text: string, state: LineState | null): { tokens: LineTokens; state: LineState } {
   const read = tokenizeLine(text, state)
   const include = read.tokens.find(isInclude)
   if (!include) return read
+  const tokens = tokenizeLine(`${text}x`, state).tokens
+    .map((token) => ({ ...token, end: Math.min(token.end, text.length) }))
+    .filter((token) => token.end > token.start)
   const open = text.indexOf('{{', include.start)
-  return tokenizeLine(`${text.slice(0, open)}xx${text.slice(open + 2)}`, state)
+  return { tokens, state: tokenizeLine(`${text.slice(0, open)}((${text.slice(open + 2)}`, state).state }
 }
 
 const PATH = String.raw`(?:“[^”]+”|"(?:\\.|[^"\\])+"|[^ #@}"“]+)`

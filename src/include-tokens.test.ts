@@ -89,6 +89,14 @@ test('a directive line that is text leaves the markers below it in place', () =>
   }
 })
 
+test('inline markup right before a directive line that is text keeps its own tokens', () => {
+  for (const [source, expected] of [
+    ['*b*{{ f }}', [['*b*', 'keyword']]], ['/i/{{ f }}', [['/i/', 'keyword']]], ['*b*{{{ f }}', [['*b*', 'keyword']]],
+    ['#tag{{ f }}', [['#tag', 'variable']]], ['x @user{{ f }}', [['@user', 'variable']]], ['a\n{{ f #S }}', []],
+    ['a\n*b\nc*{{ f }}\nd e\n- g', [['*b', 'keyword'], ['c*', 'keyword']]],
+  ] as const) assert.deepEqual(pieces(source), expected, source)
+})
+
 test('an include below an open comment keeps the container around it', () => {
   assert.deepEqual(pieces('::: note\n> p {% x\n>\n> {{ f.crv }}\n\nq\n:::').slice(-4), [...DIRECTIVE, [':::', 'operator']])
   assert.deepEqual(pieces(':::: figure\n> p {% x\n>\n> {{ f.crv }}\n\n^ c\n::::').at(-1), ['::::', 'type'])
