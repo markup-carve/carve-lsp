@@ -153,26 +153,32 @@ let prose: LineState | undefined
 /** The state inside a paragraph outside any container, with nothing open. */
 const proseState = () => prose ??= tokenizeLine('x', null).state
 
-/** The first line of a paragraph, which starts at `start`. */
-function tokenizeParagraphStart(text: string, start: number, state: LineState | null): { tokens: LineTokens; state: ParagraphState } {
+/** The first line of a paragraph, whose text starts at `start`. */
+function tokenizeParagraphStart(text: string, { start, open }: ParagraphLine, state: LineState | null): { tokens: LineTokens; state: ParagraphState } {
   const containers = tokenizeLine(`${text.slice(0, start)}x`, state).state
-  return { tokens: tokenizeText(text, state).tokens, state: new ParagraphState(containers, tokenizeText(text.slice(start), proseState()).state) }
+  return { tokens: tokenizeText(text, state).tokens, state: new ParagraphState(containers, open ? tokenizeText(text.slice(start), proseState()).state : proseState()) }
 }
 
+const MARKERS = /^[ \t]*(?:>(?:[ \t]+|$))*/
+
 /**
- * A further line of a paragraph: its inline text decides, and the containers add the quote markers where they read that text alike.
- * A lazy line leaves the containers as they are; a `quoted` one, which repeats their quote markers, moves them on as the grammar does,
- * unless an open comment covers those markers.
+ * A further line of a paragraph: its inline text decides, and a quote around it adds its markers where it reads that text alike.
+ * A lazy line leaves the containers as they are; a `repeated` one, which has the markers of the quote, moves them on as the grammar
+ * does, unless an open comment covers those markers.
  */
-function tokenizeParagraphLine(text: string, quoted: boolean, state: ParagraphState): { tokens: LineTokens; state: ParagraphState } {
-  const prefix = /^[ \t>]*/.exec(text)![0].length
-  // An open comment covers the markers as well; otherwise they are no part of the text.
-  const open = !sameRules(state.inline, proseState())
-  const inline = tokenizeText(open ? text : ' '.repeat(prefix) + text.slice(prefix), state.inline)
+function tokenizeParagraphLine(text: string, line: ParagraphLine, state: ParagraphState): { tokens: LineTokens; state: ParagraphState } {
+  const prefix = MARKERS.exec(text)![0].length
+  const marked = line.quote !== 'none' && text.slice(0, prefix).includes('>')
+  const plain = sameRules(state.inline, proseState())
+  // The grammar takes a comment line only at the start of its line.
+  const comment = plain && marked && text.startsWith('%%', prefix)
+  const inline = tokenizeText(comment ? ' '.repeat(prefix) + text.slice(prefix) : text, state.inline)
+  const below = line.open ? inline.state : proseState()
+  if (!marked) return { tokens: inline.tokens, state: new ParagraphState(state.containers, below) }
   const contained = tokenizeText(text, state.containers).tokens
   const agree = readsAs(clip(contained, prefix, text.length), clip(inline.tokens, prefix, text.length))
-  const containers = quoted && !open ? tokenizeLine(`${text.slice(0, prefix)}x`, state.containers).state : state.containers
-  return { tokens: agree ? contained : inline.tokens, state: new ParagraphState(containers, inline.state) }
+  const containers = plain && line.quote === 'repeated' ? tokenizeLine(`${text.slice(0, prefix)}x`, state.containers).state : state.containers
+  return { tokens: agree ? contained : inline.tokens, state: new ParagraphState(containers, below) }
 }
 
 const PATH = String.raw`(?:“[^”]+”|"(?:\\.|[^"\\])+"|[^ #@}"“]+)`
@@ -219,19 +225,38 @@ function tokenizeDirective(text: string, open: number, state: LineState | null):
 const AS_TEXT = '\nt'
 const AS_DIRECTIVE = '\nd'
 const AS_PARAGRAPH_START = '\np'
-const AS_LAZY_LINE = '\nl'
-const AS_QUOTED_LINE = '\nq'
-const QUOTE_PREFIX = /^[ \t]*>/
+const AS_PARAGRAPH_LINE = '\nc'
+
+/** How to read one line of a paragraph that holds a directive line. */
+interface ParagraphLine {
+  /** Where the text of the paragraph starts; 0 below its first line. */
+  start: number
+  /** Whether an inline construct reaches the next line. */
+  open: boolean
+  /** Whether a quote surrounds the paragraph, and whether this line repeats a quote that opens the first line. */
+  quote: 'none' | 'around' | 'repeated'
+}
+
+function paragraphKeys(lines: readonly string[], { first, start, last, runs }: ParagraphSpan): string[] {
+  const open = new Set<number>()
+  for (const run of runs) for (let line = run.first; line < run.last; line++) open.add(line)
+  const prefix = lines[first]!.slice(0, start)
+  const repeats = /^[ \t]*>/
+  return lines.slice(first, last + 1).map((text, at) => {
+    const quote = !/(?:^|[ \t])>/.test(prefix) ? 'none' : at > 0 && repeats.test(prefix) && repeats.test(text) ? 'repeated' : 'around'
+    const line: ParagraphLine = { start: at === 0 ? start : 0, open: open.has(first + at), quote }
+    return text + (at === 0 ? AS_PARAGRAPH_START : AS_PARAGRAPH_LINE) + JSON.stringify(line)
+  })
+}
 
 /** The cache key of each line: its text, and how to read it where that depends on the tree. */
 function lineKeys(lines: readonly string[], includes: readonly IncludeSpan[] | undefined, paragraphs: readonly ParagraphSpan[]): string[] {
   if (!includes) return [...lines]
   const keys = lines.map((text) => text.includes('{{ ') ? text + AS_TEXT : text)
-  for (const { first, start, last } of paragraphs) {
+  for (const paragraph of paragraphs) {
+    const { first, last } = paragraph
     if (!lines.slice(first, last + 1).some((text) => text.includes('{{ '))) continue
-    keys[first] = `${lines[first]}${AS_PARAGRAPH_START}${start}`
-    const inQuote = QUOTE_PREFIX.test(lines[first]!.slice(0, start))
-    for (let line = first + 1; line <= last; line++) keys[line] = lines[line] + (inQuote && QUOTE_PREFIX.test(lines[line]!) ? AS_QUOTED_LINE : AS_LAZY_LINE)
+    paragraphKeys(lines, paragraph).forEach((key, at) => { keys[first + at] = key })
   }
   for (const [line, open] of directiveLines(lines, includes)) keys[line] = `${lines[line]}${AS_DIRECTIVE}${open}`
   return keys
@@ -240,13 +265,13 @@ function lineKeys(lines: readonly string[], includes: readonly IncludeSpan[] | u
 function tokenizeKey(key: string, state: State): { tokens: LineTokens; state: LineState | ParagraphState } {
   const cut = key.indexOf('\n')
   const text = cut < 0 ? key : key.slice(0, cut)
-  const quoted = key.startsWith(AS_QUOTED_LINE, cut)
-  if (state instanceof ParagraphState && (quoted || key.startsWith(AS_LAZY_LINE, cut))) return tokenizeParagraphLine(text, quoted, state)
+  const how = key.slice(cut + AS_TEXT.length)
+  if (state instanceof ParagraphState && key.startsWith(AS_PARAGRAPH_LINE, cut)) return tokenizeParagraphLine(text, JSON.parse(how) as ParagraphLine, state)
   const rules = state instanceof ParagraphState ? state.containers : state
   if (cut < 0) return tokenizeLine(text, rules)
-  const at = Number(key.slice(cut + AS_DIRECTIVE.length))
-  if (key.startsWith(AS_DIRECTIVE, cut)) return tokenizeDirective(text, at, rules)
-  return key.startsWith(AS_PARAGRAPH_START, cut) ? tokenizeParagraphStart(text, at, rules) : tokenizeText(text, rules)
+  if (key.startsWith(AS_DIRECTIVE, cut)) return tokenizeDirective(text, Number(how), rules)
+  if (key.startsWith(AS_PARAGRAPH_START, cut)) return tokenizeParagraphStart(text, JSON.parse(how) as ParagraphLine, rules)
+  return tokenizeText(text, rules)
 }
 
 function tokenize(keys: string[]): Tokenized {
@@ -306,6 +331,8 @@ export interface ParagraphSpan {
   first: number
   start: number
   last: number
+  /** The lines of the inline constructs that span more than one. */
+  runs: readonly { first: number; last: number }[]
 }
 
 // Below a directive only container prefixes of a continuation line can precede the comment.

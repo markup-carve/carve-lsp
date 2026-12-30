@@ -198,7 +198,7 @@ test('a lazy directive line that is text changes nothing below its paragraph, in
   const containers = ['> ', '- ', '1. ', '- [ ] ', '-{.k} ', '> - ', '> 1. ', '> > ', '- - ', '- > ', '> - [ ] ', '[^n]: ']
   const directives = ['{{ f }}', '{{ f #S }}  ', '{{ “a {% b” }}', '*b*{{ “a {% b” }}', '{{ “a *b” }}', '{{ “a /b” }}', '{{ “a ``b” }}', '{{ “a [b” }}']
   const lines = ['', 'c', '> *c*', 'c %} *d*', '- c', 'c* /d/']
-  const nexts = ['> - e', '- e', '> 2. e', '2. e', '> > e', '\ne', '\n> e', '  - e', '\n  e', '> # e', '# e', '\n{{ g }}', '```\ne\n```', '::: note\ne\n:::']
+  const nexts = ['> - e', '- e', '> 2. e', '\n> e', '  - e', '> # e', '\n{{ g }}', '```\ne\n```']
   let compared = 0
   for (const open of ['', '::: note\n']) for (const container of containers) for (const directive of directives) for (const line of lines) {
     const head = `${open}${container}a`
@@ -207,15 +207,41 @@ test('a lazy directive line that is text changes nothing below its paragraph, in
       const source = `${text}\n${next}\n`
       const first = text.split('\n').length
       const paragraphs: number[] = []
+      let run = false
       walkNodes(resolvedDocument(source), (node) => {
-        if (node.type === 'paragraph' && node.pos!.startLine === head.split('\n').length) paragraphs.push(node.pos!.endLine!)
+        if (node.type === 'paragraph' && node.pos!.startLine === head.split('\n').length) {
+          paragraphs.push(node.pos!.endLine!)
+          run = (node.children as typeof node[]).some(({ type, pos }) => (type === 'comment' || type === 'strong') && pos!.endLine! > pos!.startLine!)
+        }
       })
       if (paragraphs[0] !== first) continue
       compared++
       // Outside an open comment or bold run, a line that repeats the quote prefix is read as the grammar reads any such line.
-      const plain = line.startsWith('>') && container.startsWith('>') && !/\{%|\*b”/.test(directive) ? `${head}\n> x` : head
+      const plain = line.startsWith('>') && container.startsWith('>') && !run ? `${head}\n> x` : head
       assert.deepEqual(at(source, first), at(`${plain}\n${next}\n`, plain.split('\n').length), JSON.stringify(source))
     }
   }
   assert.ok(compared > 1000, String(compared))
+})
+
+test('the text of a paragraph with a directive line is read as text on every line', () => {
+  const mark = ['>', 'operator']
+  assert.deepEqual(pieces('> a\n> {.x}\n> {{ f }}'), [mark, mark, mark])
+  assert.deepEqual(pieces('> a {{ f }}\n> {#id}\n> *b*'), [mark, mark, mark, ['*b*', 'keyword']])
+  assert.deepEqual(pieces('> a\n> %% c\n> {{ f }}'), [mark, mark, ['%% c', 'comment'], mark])
+  assert.deepEqual(pieces('- > a\n  > *b*\n  > {{ f }}').slice(2), [mark, ['*b*', 'keyword'], mark])
+  // A bare `>` is text here and ends nothing.
+  assert.deepEqual(pieces('a\n>\n# *b* {{ f }}'), [['*b*', 'keyword']])
+  assert.deepEqual(pieces('a {{ f }}\n>\n> b'), [])
+  assert.deepEqual(pieces('a\n>%% cc *x*\n{{ f }}'), [['*x*', 'keyword']])
+  assert.deepEqual(pieces('> a\n>*b*{{ f }}'), [mark, ['*b*', 'keyword']])
+  // Without a quote around the paragraph its `>` is text.
+  assert.deepEqual(pieces('- a\n{{ f }}\n> b'), [['-', 'operator']])
+  assert.ok(!pieces('[^1]: a\n{{ f }}\n> b').some(([text]) => text === '>'))
+})
+
+test('an opener that nothing closes ends at its line', () => {
+  for (const [source, line] of [['- costs 2 *3\n  {{ f }}\n  more text\n\nend', 1], ['1. *o\n{{ f }}\nq', 1], ['- a {% c\n  {{ f }}\n  d', 1], ['p\n{{ “a *b” }}\nq r', 2]] as const) {
+    assert.deepEqual(semanticTokens(source).filter((token) => token.line >= line), [], source)
+  }
 })

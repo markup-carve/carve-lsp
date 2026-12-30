@@ -195,13 +195,21 @@ function treeSpans(doc: Document, source: string): TreeSpans {
     const first = node.pos.startLine - 1
     const span = { first, start: astColumnToCharacter(lines[first] ?? '', node.pos.startColumn ?? 1), last: node.pos.endLine - 1 }
     if (node.type === 'paragraph') {
-      spans.paragraphs.push(span)
+      spans.paragraphs.push({ ...span, runs: inlineRuns(node) })
       return
     }
     const caption = (node.caption as AstNode | undefined)?.pos?.startLine
     spans.includes.push({ ...span, caption: caption === undefined ? undefined : caption - 1 })
   })
   return spans
+}
+
+/** The inline constructs of a paragraph that span several lines; those inside another are covered by it. */
+function inlineRuns(paragraph: AstNode): { first: number; last: number }[] {
+  const children = Array.isArray(paragraph.children) ? paragraph.children as AstNode[] : []
+  return children.flatMap(({ type, pos }) =>
+    type === 'text' || type === 'soft_break' || type === 'hard_break' || pos?.startLine === undefined || pos.endLine === undefined || pos.startLine === pos.endLine
+      ? [] : [{ first: pos.startLine - 1, last: pos.endLine - 1 }])
 }
 
 function fromGrammar(source: string, spans?: TreeSpans): Token[] {
