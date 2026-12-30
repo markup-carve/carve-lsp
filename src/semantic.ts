@@ -113,8 +113,8 @@ export function tokenTypeOf(scopes: string[], text = ''): Mapped {
   if (has(scopes, 'keyword.operator.table.alignment')) return { type: 'keyword' }
   if (has(scopes, 'meta.link.reference.def')) {
     if (has(scopes, 'constant.other.reference')) return { type: 'type' }
-    if (has(scopes, 'markup.underline.link') || has(scopes, 'string.quoted')) return { type: 'string' }
     if (has(scopes, 'meta.attributes')) return { type: 'property' }
+    if (has(scopes, 'markup.underline.link') || has(scopes, 'string.quoted')) return { type: 'string' }
     if (has(scopes, 'punctuation.')) return { type: 'operator' }
     return null
   }
@@ -139,7 +139,7 @@ export function tokenTypeOf(scopes: string[], text = ''): Mapped {
     has(scopes, 'constant.other.include') ||
     has(scopes, 'punctuation.definition.link') || has(scopes, 'punctuation.definition.image') ||
     has(scopes, 'constant.other.reference') || has(scopes, 'punctuation.definition.string') ||
-    has(scopes, 'string.quoted') || has(scopes, 'constant.other.label')) {
+    has(scopes, 'punctuation.definition.label')) {
     return { type: 'string' }
   }
   if (has(scopes, 'entity.name.section')) return { type: 'type', modifiers: ['definition'] }
@@ -161,6 +161,8 @@ export function tokenTypeOf(scopes: string[], text = ''): Mapped {
   }
   if (has(scopes, 'constant.numeric')) return { type: 'number' }
   if (has(scopes, 'keyword.')) return { type: 'keyword' }
+  // Last, so markup in a div title keeps its own type.
+  if (has(scopes, 'string.quoted') || has(scopes, 'constant.other.label')) return { type: 'string' }
   return null
 }
 

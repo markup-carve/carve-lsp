@@ -331,6 +331,8 @@ test('every part of a construct carries a token', () => {
     ['[a][r]', ['[a][r]:string']],
     ['![i][r]', ['![i][r]:string']],
     ['[a](/u "T")', ['[a](/u:string', '"T"):string']],
+    ['[r]: /u {title="A B"}', ['[:operator', 'r:type', ']::operator', '/u:string', '{title="A B"}:property']],
+    ['::: note "A *b* c"\nx\n:::', ['::::operator', 'note:type', '"A:string', '*b*:keyword', 'c":string', '::::operator']],
     ['[r]: /u "T" {.c}', ['[:operator', 'r:type', ']::operator', '/u "T":string', '{.c}:property']],
     ['::: note "Title" {.c}\nx\n:::', ['::::operator', 'note:type', '"Title":string', '{.c}:property', '::::operator']],
     ['::: note [Label]\nx\n:::', ['::::operator', 'note:type', '[Label]:string', '::::operator']],
