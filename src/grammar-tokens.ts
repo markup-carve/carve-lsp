@@ -236,30 +236,25 @@ interface ParagraphLine {
   start: number
   /** Whether an inline construct reaches the next line. */
   open: boolean
-  /** Whether the line has the marker of a quote around the paragraph, and whether that quote opens the first line. */
+  /** Whether the line has the marker of a quote around the paragraph, and whether that quote stands outside any list item. */
   quote: 'none' | 'around' | 'repeated'
 }
 
-/** The column of the first `>`, with tabs to every fourth column. */
-function markerColumn(text: string): number {
+/** The column after `text`, with tabs to every fourth column. */
+function columnAfter(text: string): number {
   let column = 0
-  for (const char of text.replace('\uFEFF', '')) {
-    if (char === '>') break
-    column += char === '\t' ? 4 - column % 4 : 1
-  }
+  for (const char of text.replace('\uFEFF', '')) column += char === '\t' ? 4 - column % 4 : 1
   return column
 }
 
-function paragraphKeys(lines: readonly string[], { first, start, last, runs }: ParagraphSpan): string[] {
+function paragraphKeys(lines: readonly string[], { first, start, last, runs, quote: around }: ParagraphSpan): string[] {
   const open = new Set<number>()
   for (const run of runs) for (let line = run.first; line < run.last; line++) open.add(line)
-  const prefix = lines[first]!.slice(0, start)
-  const opens = /^\uFEFF?[ \t]*>/.test(prefix)
-  const quoteAt = /(?:^\uFEFF?|[ \t])>/.test(prefix) ? markerColumn(prefix) : Infinity
+  const quoteAt = around ? columnAfter(lines[around.line]!.slice(0, around.start)) : Infinity
   return lines.slice(first, last + 1).map((text, at) => {
-    const repeats = at > 0 && /^[ \t]*>/.test(text)
-    // A quote behind a list marker goes on only at its own column; further left a `>` is text.
-    const quote = !repeats || quoteAt === Infinity ? 'none' : opens ? 'repeated' : markerColumn(text) >= quoteAt ? 'around' : 'none'
+    const marker = at > 0 ? /^[ \t]*(?=>)/.exec(text) : null
+    // A quote in a list item goes on only at its own column; further left a `>` is text.
+    const quote = !around || !marker ? 'none' : !around.inItem ? 'repeated' : columnAfter(marker[0]) >= quoteAt ? 'around' : 'none'
     const line: ParagraphLine = { start: at === 0 ? start : 0, open: open.has(first + at), quote }
     return text + (at === 0 ? AS_PARAGRAPH_START : AS_PARAGRAPH_LINE) + JSON.stringify(line)
   })
@@ -349,6 +344,8 @@ export interface ParagraphSpan {
   last: number
   /** The lines of the inline constructs that span more than one. */
   runs: readonly { first: number; last: number }[]
+  /** The outermost quote around it: where its first marker is, and whether a list item or the like holds the quote. */
+  quote?: { line: number; start: number; inItem: boolean }
 }
 
 // Below a directive only container prefixes of a continuation line can precede the comment.

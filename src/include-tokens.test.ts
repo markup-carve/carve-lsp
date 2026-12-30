@@ -255,6 +255,11 @@ test('blocks around a paragraph with a directive line keep their tokens', () => 
   const div = [[':::', 'operator'], ['note', 'type'], [':::', 'operator']]
   assert.deepEqual(pieces('{{ two words }}\n::: note\ntext\n:::'), div)
   assert.deepEqual(pieces('p\n{{ f }}\n::: note\ntext\n:::'), div)
+  // A lazy `>` ends no quote in an item, also below the line that holds the list marker.
+  assert.deepEqual(pieces('- > a\n  >\n  > b\n> - {{ f }}\n- [ ] c\n- d').slice(-3), [['-', 'operator'], ['[ ]', 'keyword'], ['-', 'operator']])
+  assert.deepEqual(pieces('1. > # h\n   > b {{ f }}\n> - x\n2. c').slice(-1), [['2.', 'operator']])
+  assert.deepEqual(pieces('  > a\n> b {{ f }}'), [mark, mark])
+  assert.deepEqual(pieces('> q\n^ Cap {{ f }}\n  > x'), [mark, ['^', 'operator']])
   // A byte order mark is no part of the line.
   assert.deepEqual(pieces('\uFEFF- a\n{{ f }}\n- b'), [['-', 'operator'], ['-', 'operator']])
   assert.deepEqual(pieces('\uFEFF> a\n> {{ f }}\n> *b*'), [mark, mark, mark, ['*b*', 'keyword']])

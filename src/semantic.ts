@@ -190,16 +190,28 @@ function treeSpans(doc: Document, source: string): TreeSpans {
   // A lone CR is text to the engine but a line break to the client and to the include pass.
   const tree = /\r(?!\n)/.test(source) ? resolvedDocument(source.replace(/\r\n?/g, '\n')) : doc
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
-  walkNodes(tree, (node) => {
+  // The engine does not count a byte order mark.
+  const character = (line: number, column: number) => {
+    const text = lines[line] ?? ''
+    const mark = line === 0 && text.startsWith('\uFEFF') ? 1 : 0
+    return mark + astColumnToCharacter(text.slice(mark), column)
+  }
+  walkNodes(tree, (node, ancestors) => {
     if ((node.type !== 'include' && node.type !== 'paragraph') || node.pos?.startLine === undefined || node.pos.endLine === undefined) return
     const first = node.pos.startLine - 1
-    // The engine does not count a byte order mark.
-    const mark = first === 0 && lines[0]!.startsWith('\uFEFF') ? 1 : 0
-    const span = { first, start: mark + astColumnToCharacter((lines[first] ?? '').slice(mark), node.pos.startColumn ?? 1), last: node.pos.endLine - 1 }
+    const span = { first, start: character(first, node.pos.startColumn ?? 1), last: node.pos.endLine - 1 }
     if (node.type === 'paragraph') {
       // A captioned one is an image or a formula, whose caption the grammar reads from its own state.
       if (node.caption) return
-      spans.paragraphs.push({ ...span, runs: inlineRuns(node) })
+      const at = ancestors.findIndex(({ type }) => type === 'block_quote')
+      // The caption of a quote stands below it.
+      const pos = ancestors.at(-1)?.type === 'caption' ? undefined : ancestors[at]?.pos
+      const quote = pos?.startLine === undefined ? undefined : {
+        line: pos.startLine - 1,
+        start: character(pos.startLine - 1, pos.startColumn ?? 1),
+        inItem: ancestors.slice(0, at).some(({ type }) => type === 'list_item' || type === 'definition_description' || type === 'footnote'),
+      }
+      spans.paragraphs.push({ ...span, runs: inlineRuns(node), quote })
       return
     }
     const caption = (node.caption as AstNode | undefined)?.pos?.startLine
