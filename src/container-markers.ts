@@ -1,5 +1,5 @@
 import { walkNodes, type AstNode } from './ast-walk.js'
-import { ownStartLine } from './tree.js'
+import { delimitedTableFormat } from './tree.js'
 
 /** A list marker or a quote's `>` (`operator`), or a task box (`keyword`). */
 export interface ContainerMarker {
@@ -21,28 +21,11 @@ export interface ContainerMarkers {
 
 const LIST_MARKER = /(?:[-*]|\.(?= |$)|\(?[0-9A-Za-z]+[.)])/y
 const TASK_BOX = /\[[^\]]\](?=[ \t]*$)/
-/** Only whitespace and quote markers: what may precede the content of a continuation line. */
-const PREFIX = /^[ \t]*(?:>(?:[ \t]+|$))*$/
-const INLINE_VERBATIM = new Set(['code', 'comment', 'critic_comment', 'math', 'raw_inline'])
-/** Inline nodes whose further lines the tree holds only in parts, or not at all. */
-const OPAQUE = new Set(['image', 'footnote_ref', 'abbreviation_def'])
+const LEADING = /^(?:[ \t]|\\?>)*/
+/** Inline nodes that keep the text of each of their lines. */
+const INLINE_VERBATIM = new Set(['code', 'comment', 'critic_comment', 'image', 'literal_inline', 'math', 'raw_inline'])
 /** Nodes that start on a marker, or before their first line, say nothing about the content of that line. */
 const CONTAINERS = new Set(['document', 'list', 'list_item', 'block_quote', 'footnote', 'definition_list'])
-
-/** `text` without the closer of a verbatim inline node. */
-function withoutCloser(text: string, type: string): string {
-  if (type === 'comment' || type === 'critic_comment') return text.endsWith('}') ? text.slice(0, -2) : text
-  let end = type === 'raw_inline' ? text.lastIndexOf('`{=') + 1 : text.length
-  while (end > 0 && text[end - 1] === '`') end--
-  return text.slice(0, end)
-}
-
-/** Where `value`, one line of a verbatim node, starts in `text`; undefined where more than a container prefix precedes it. */
-function verbatimStart(text: string, value: string): number | undefined {
-  const [line, content] = [text.trimEnd(), value.trim()]
-  const start = line.length - content.length
-  return start >= 0 && line.endsWith(content) && PREFIX.test(line.slice(0, start)) ? start : undefined
-}
 
 type Character = (line: number, column: number) => number
 
@@ -59,6 +42,47 @@ function prefixEnd(text: string, depth: number): number {
 const quoteDepth = (ancestors: readonly AstNode[]) =>
   ancestors.filter(({ type }, at) => type === 'block_quote' && ancestors[at + 1]?.type !== 'caption').length
 
+/** How many `>` a text starts with, escaped ones included. */
+const leadingCount = (text: string) => LEADING.exec(text)![0].split('>').length - 1
+
+/** Each line may start with `>` of its own, which the node keeps in `values`; the others are markers. */
+const beyondValues = (lines: readonly string[], values: readonly string[], depth: number) =>
+  lines.map((text, at) => Math.min(depth, Math.max(0, leadingCount(text) - leadingCount(values[at]!))))
+
+/** As `beyondValues`, for a label whose lines the node joins with a space: read from its end, where line and label meet. */
+function beyondLabel(lines: readonly string[], label: string, depth: number): number[] {
+  const words = label.trim().split(/\s+/)
+  let end = words.length
+  return [...lines].reverse().map((text) => {
+    const own = text.trim().split(/\s+/)
+    let markers = own.findIndex((word) => word !== '>')
+    if (markers < 0) markers = own.length
+    end -= own.length - markers
+    for (; markers > 0 && words[end - 1] === '>'; end--) markers--
+    return Math.min(depth, markers)
+  }).reverse()
+}
+
+/** How many quote markers precede each line of a node below its first, where its children do not tell; `depth` quotes hold the node. */
+function markersOfFurtherLines(node: AstNode, lines: readonly string[], depth: number): number[] {
+  const { type, value, pos } = node
+  if (Array.isArray(node.children) && !delimitedTableFormat(node as never, lines)) return []
+  const further = lines.slice(pos!.startLine, pos!.endLine)
+  if (type === 'footnote_ref' && typeof node.key === 'string') {
+    // The label ends at its bracket.
+    return beyondLabel(further.map((text) => text.split(']', 1)[0]!), node.key, depth)
+  }
+  if (type === 'abbreviation_def' && typeof node.expansion === 'string') return beyondLabel(further, node.expansion, depth)
+  const inline = INLINE_VERBATIM.has(type!) && !(type === 'comment' && node.form !== 'braced')
+  if (inline) {
+    const text = type === 'image' ? node.alt : value
+    const values = typeof text === 'string' ? text.split('\n').slice(1) : []
+    return values.length === further.length ? beyondValues(further, values, depth) : further.map(() => depth)
+  }
+  // No line of a fenced block is lazy, so each has the markers of all quotes.
+  return typeof value === 'string' || type === 'table' ? further.map(() => depth) : []
+}
+
 /** Collects the content column of each line. */
 class ContentColumns {
   readonly content = new Map<number, number>()
@@ -66,7 +90,7 @@ class ContentColumns {
   constructor(private readonly lines: readonly string[], private readonly character: Character) {}
 
   add(node: AstNode, ancestors: readonly AstNode[]): void {
-    const { type, pos, value } = node
+    const { type, pos } = node
     if (pos?.startLine === undefined || pos.endLine === undefined) return
     if (type === 'soft_break' || type === 'hard_break') {
       this.set(pos.endLine - 1, this.character(pos.endLine - 1, pos.endColumn ?? 1))
@@ -74,21 +98,10 @@ class ContentColumns {
     }
     if (!CONTAINERS.has(type!)) this.set(pos.startLine - 1, this.character(pos.startLine - 1, pos.startColumn ?? 1))
     if (pos.endLine === pos.startLine) return
-    if (typeof value === 'string') this.addVerbatim(node, value, quoteDepth(ancestors))
-    else if (OPAQUE.has(type!)) for (let line = pos.startLine; line < pos.endLine; line++) this.set(line, prefixEnd(this.lines[line] ?? '', quoteDepth(ancestors)))
-  }
-
-  private addVerbatim({ type, pos }: AstNode, value: string, depth: number): void {
-    const last = pos!.endLine! - 1
-    const inline = INLINE_VERBATIM.has(type!) && value.split('\n').length === last - pos!.startLine! + 2
-    // The value of a fenced block starts below its fence; a line past the value is the closer.
-    const first = inline ? pos!.startLine! - 1 : ownStartLine(pos!, this.lines) + 1
-    const values = (inline ? value : value.replace(/\n$/, '')).split('\n')
-    for (let line = Math.max(first, pos!.startLine!); line <= last && line - first < values.length; line++) {
-      const text = this.lines[line] ?? ''
-      const own = inline && line === last ? withoutCloser(text.slice(0, this.character(line, pos!.endColumn ?? 1)), type!) : text
-      this.set(line, verbatimStart(own, values[line - first]!) ?? prefixEnd(text, depth))
-    }
+    markersOfFurtherLines(node, this.lines, quoteDepth(ancestors)).forEach((count, at) => {
+      const line = pos.startLine! + at
+      this.set(line, prefixEnd(this.lines[line] ?? '', count))
+    })
   }
 
   private set(line: number, start: number): void {

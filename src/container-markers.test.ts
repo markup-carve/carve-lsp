@@ -57,6 +57,20 @@ test('a `>` in an unclosed block or an image text is no marker', () => {
   assert.deepEqual(markersOf('> a[^f\n> g] {{ f }}\n\n[^f g]: n'), ['0:0 >', '1:0 >'])
 })
 
+test('a lazy `>` in a construct over several lines is its text', () => {
+  const item = ['0:0 -', '0:2 >']
+  for (const [open, close] of [['![x', 'y](u)'], ['a[^f', 'g]'], ['`x', 'y`'], ['`x', 'y`{#i}'], ['!`x', 'y`'], ['$`x', 'y`'], ['{% x', 'y %}'], ['{# x', 'y #}']]) {
+    assert.deepEqual(markersOf(`- > ${open}\n> ${close} {{ f }}`), item, open)
+    assert.deepEqual(markersOf(`- > ${open}\n  > ${close} {{ f }}`), [...item, '1:2 >'], open)
+    assert.deepEqual(markersOf(`> ${open}\n> > b\n> ${close} {{ f }}`), ['0:0 >', '1:0 >', '2:0 >'], open)
+  }
+})
+
+test('a `>` in a cell of a delimited table is no marker', () => {
+  assert.deepEqual(markersOf('> ```csv {table}\n> a,b\n> > x,y\n> ```'), ['0:0 >', '1:0 >', '2:0 >', '3:0 >'])
+  assert.deepEqual(markersOf('> ```csv {table}\n> > x,y'), ['0:0 >', '1:0 >'])
+})
+
 const CONTAINERS = ['> ', '>  ', '- ', '-   ', '1. ', '- [>] ', '- [ ]   ', '-{t="> "} ', '[^n]: ']
 const INDENT: Record<string, string[]> = { '> ': ['> ', '>', ''], '>  ': ['>  ', '> ', ''], '[^n]: ': ['  ', '    ', ''] }
 const BODIES = [
