@@ -23,7 +23,7 @@ const LIST_MARKER = /(?:[-*]|\.(?= |$)|\(?[0-9A-Za-z]+[.)])/y
 const TASK_BOX = /\[[^\]]\](?=[ \t]*$)/
 const LEADING = /^(?:[ \t]|\\?>)*/
 /** Inline nodes that keep the text of each of their lines. */
-const INLINE_VERBATIM = new Set(['code', 'comment', 'critic_comment', 'image', 'literal_inline', 'math', 'raw_inline'])
+const INLINE_VERBATIM = new Set(['code', 'comment', 'critic_comment', 'literal_inline', 'math', 'raw_inline'])
 /** Nodes that start on a marker, or before their first line, say nothing about the content of that line. */
 const CONTAINERS = new Set(['document', 'list', 'list_item', 'block_quote', 'footnote', 'definition_list'])
 
@@ -49,38 +49,46 @@ const leadingCount = (text: string) => LEADING.exec(text)![0].split('>').length 
 const beyondValues = (lines: readonly string[], values: readonly string[], depth: number) =>
   lines.map((text, at) => Math.min(depth, Math.max(0, leadingCount(text) - leadingCount(values[at]!))))
 
-/** As `beyondValues`, for a label whose lines the node joins with a space: read from its end, where line and label meet. */
-function beyondLabel(lines: readonly string[], label: string, depth: number): number[] {
-  const words = label.trim().split(/\s+/)
-  let end = words.length
-  return [...lines].reverse().map((text) => {
-    const own = text.trim().split(/\s+/)
-    let markers = own.findIndex((word) => word !== '>')
-    if (markers < 0) markers = own.length
-    end -= own.length - markers
-    for (; markers > 0 && words[end - 1] === '>'; end--) markers--
-    return Math.min(depth, markers)
-  }).reverse()
+const words = (text: string) => text.split(/\s+/).filter(Boolean)
+
+/** As `beyondValues`, for the label in brackets that opens last on the first of `lines`; the node joins its lines with a space. */
+function beyondLabel([opening, ...further]: readonly string[], opener: string, label: string, depth: number): number[] {
+  const own = words(label)
+  let next = words(opening!.slice(opening!.lastIndexOf(opener) + opener.length)).length
+  return further.map((text) => {
+    const line = words(text.split(']', 1)[0]!)
+    let leading = line.findIndex((word) => word !== '>')
+    if (leading < 0) leading = line.length
+    let kept = 0
+    while (kept < leading && own[next + kept] === '>') kept++
+    next += line.length - leading + kept
+    return Math.min(depth, leading - kept)
+  })
 }
 
-/** How many quote markers precede each line of a node below its first, where its children do not tell; `depth` quotes hold the node. */
-function markersOfFurtherLines(node: AstNode, lines: readonly string[], depth: number): number[] {
-  const { type, value, pos } = node
-  if (Array.isArray(node.children) && !delimitedTableFormat(node as never, lines)) return []
+/** The lines of a link or an image, whose reference label may go on below its text. */
+function markersOfReference({ type, pos, key, alt, children }: AstNode, lines: readonly string[], depth: number): (number | undefined)[] {
   const further = lines.slice(pos!.startLine, pos!.endLine)
-  if (type === 'footnote_ref' && typeof node.key === 'string') {
-    // The label ends at its bracket.
-    return beyondLabel(further.map((text) => text.split(']', 1)[0]!), node.key, depth)
-  }
-  if (type === 'abbreviation_def' && typeof node.expansion === 'string') return beyondLabel(further, node.expansion, depth)
-  const inline = INLINE_VERBATIM.has(type!) && !(type === 'comment' && node.form !== 'braced')
-  if (inline) {
-    const text = type === 'image' ? node.alt : value
-    const values = typeof text === 'string' ? text.split('\n').slice(1) : []
-    return values.length === further.length ? beyondValues(further, values, depth) : further.map(() => depth)
-  }
+  const values = typeof alt === 'string' ? alt.split('\n').slice(1) : []
+  const textEnd = type === 'image' ? pos!.startLine! + values.length : (children as AstNode[] | undefined)?.at(-1)?.pos?.endLine ?? pos!.startLine!
+  // The breaks in the text of a link tell its lines.
+  const text = further.slice(0, textEnd - pos!.startLine!).map((line, at) => type === 'image' ? beyondValues([line], [values[at]!], depth)[0] : undefined)
+  if (textEnd >= pos!.endLine!) return text
+  const label = lines.slice(textEnd - 1, pos!.endLine)
+  return [...text, ...typeof key === 'string' ? beyondLabel(label, '][', key, depth) : label.slice(1).map(() => depth)]
+}
+
+/** How many quote markers precede each line of a node below its first, undefined where its children tell; `depth` quotes hold the node. */
+function markersOfFurtherLines(node: AstNode, lines: readonly string[], depth: number): (number | undefined)[] {
+  const { type, value, pos } = node
+  if (type === 'link' || type === 'image') return markersOfReference(node, lines, depth)
+  if (Array.isArray(node.children) && !delimitedTableFormat(node as never, lines)) return []
+  if (type === 'footnote_ref' && typeof node.key === 'string') return beyondLabel(lines.slice(pos!.startLine! - 1, pos!.endLine), '[^', node.key, depth)
   // No line of a fenced block is lazy, so each has the markers of all quotes.
-  return typeof value === 'string' || type === 'table' ? further.map(() => depth) : []
+  if (typeof value !== 'string' && type !== 'table') return []
+  const further = lines.slice(pos!.startLine, pos!.endLine)
+  const values = INLINE_VERBATIM.has(type!) && !(type === 'comment' && node.form !== 'braced') ? (value as string).split('\n').slice(1) : []
+  return values.length === further.length ? beyondValues(further, values, depth) : further.map(() => depth)
 }
 
 /** Collects the content column of each line. */
@@ -99,6 +107,7 @@ class ContentColumns {
     if (!CONTAINERS.has(type!)) this.set(pos.startLine - 1, this.character(pos.startLine - 1, pos.startColumn ?? 1))
     if (pos.endLine === pos.startLine) return
     markersOfFurtherLines(node, this.lines, quoteDepth(ancestors)).forEach((count, at) => {
+      if (count === undefined) return
       const line = pos.startLine! + at
       this.set(line, prefixEnd(this.lines[line] ?? '', count))
     })

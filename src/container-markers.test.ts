@@ -66,6 +66,16 @@ test('a lazy `>` in a construct over several lines is its text', () => {
   }
 })
 
+test('a `>` in a label over several lines is no marker, and one at the end of a line hides none', () => {
+  assert.deepEqual(markersOf('> a[^see also >\n> page 4] {{ f }}\n> z'), ['0:0 >', '1:0 >', '2:0 >'])
+  assert.deepEqual(markersOf('> a[^x >\n> > y] b'), ['0:0 >', '1:0 >'])
+  for (const open of ['[x][a', '![x][a', '[*x*][a']) {
+    assert.deepEqual(markersOf(`> see ${open}\n> > b] {{ f }}`), ['0:0 >', '1:0 >'], open)
+    assert.deepEqual(markersOf(`- > see ${open}\n> b] c`), ['0:0 -', '0:2 >'], open)
+  }
+  assert.deepEqual(markersOf('> [x\n> > y][a\n> > b]\n> ![x\n> > y][a\n> > b]'), [0, 1, 2, 3, 4, 5].map((line) => `${line}:0 >`))
+})
+
 test('a `>` in a cell of a delimited table is no marker', () => {
   assert.deepEqual(markersOf('> ```csv {table}\n> a,b\n> > x,y\n> ```'), ['0:0 >', '1:0 >', '2:0 >', '3:0 >'])
   assert.deepEqual(markersOf('> ```csv {table}\n> > x,y'), ['0:0 >', '1:0 >'])
