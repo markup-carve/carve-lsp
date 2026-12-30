@@ -74,6 +74,26 @@ test('an include keeps its tokens where the grammar still sees an open comment',
   assert.deepEqual(pieces('> p {% x\n>\n> {{ f.crv }}\n> *b*').slice(-5), [...DIRECTIVE, ['>', 'operator'], ['*b*', 'keyword']])
 })
 
+test('a directive line that is text leaves the markers below it in place', () => {
+  const at = (source: string, line: number) => {
+    const text = source.split('\n')[line]!
+    return semanticTokens(source).filter((token) => token.line === line)
+      .map((token) => [text.slice(token.character, token.character + token.length), token.type])
+  }
+  for (const [above, below] of [['- a', '- b\n- c'], ['1. a', '2. b\n3. c'], ['- [ ] a', '- [x] b'], ['- a', '::: note\nx\n:::'], ['> - a', '> - b'], ['p', '```\nx\n```']]) {
+    const quote = above!.startsWith('>') ? '> ' : ''
+    const source = `${above}\n${quote}{{ f }}\n${below}`
+    const plain = `${above}\n${quote}yes no\n${below}`
+    assert.ok(at(source, 2).length > 0, source)
+    for (let line = 2; line < source.split('\n').length; line++) assert.deepEqual(at(source, line), at(plain, line), source)
+  }
+})
+
+test('an include below an open comment keeps the container around it', () => {
+  assert.deepEqual(pieces('::: note\n> p {% x\n>\n> {{ f.crv }}\n\nq\n:::').slice(-4), [...DIRECTIVE, [':::', 'operator']])
+  assert.deepEqual(pieces(':::: figure\n> p {% x\n>\n> {{ f.crv }}\n\n^ c\n::::').at(-1), ['::::', 'type'])
+})
+
 test('a directive in the caption of an include is text', () => {
   const directive = [['{{', 'keyword'], ['a', 'string'], ['#S', 'type'], ['}}', 'keyword']]
   const caption = '^ Example\n  {{ “b c” }}'

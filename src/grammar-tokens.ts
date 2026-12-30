@@ -12,6 +12,8 @@ export interface GrammarToken {
 
 interface LineState {
   equals(other: LineState): boolean
+  /** The state around the innermost open rule; null at the root. */
+  pop(): LineState | null
 }
 
 interface LineGrammar {
@@ -116,15 +118,13 @@ function tokenizeLine(text: string, state: LineState | null): { tokens: LineToke
   return { tokens, state: result.ruleStack }
 }
 
-/** A line that is no directive: the grammar takes an include only at the end of its line, so a letter there makes it text. */
+/** A line that is no directive. Letters in place of its braces make the grammar read a text line, which also leaves a list open. */
 function tokenizeText(text: string, state: LineState | null): { tokens: LineTokens; state: LineState } {
   const read = tokenizeLine(text, state)
-  if (!read.tokens.some(isInclude)) return read
-  const inline = tokenizeLine(`${text}x`, state)
-  const tokens = inline.tokens
-    .map((token) => ({ ...token, end: Math.min(token.end, text.length) }))
-    .filter((token) => token.end > token.start)
-  return { tokens, state: inline.state }
+  const include = read.tokens.find(isInclude)
+  if (!include) return read
+  const open = text.indexOf('{{', include.start)
+  return tokenizeLine(`${text.slice(0, open)}xx${text.slice(open + 2)}`, state)
 }
 
 const PATH = String.raw`(?:“[^”]+”|"(?:\\.|[^"\\])+"|[^ #@}"“]+)`
@@ -134,12 +134,17 @@ const OPTION = String.raw`(?: *@[A-Za-z_][A-Za-z0-9_-]*(?::(?:${QUOTED}|(?!${QUO
 /** A directive whose section follows an option (C2-B-206), which the grammar does not read. */
 const LATE_SECTION = new RegExp(String.raw`(\{\{ +${PATH}${OPTION}+ *)(#[A-Za-z0-9_][A-Za-z0-9_-]*)${OPTION}* +\}\}[ \t]*$`, 'y')
 
-/** A directive line in the grammar's state, or from a fresh one where that state is wrong, as in a comment the engine never opened. */
+/** A directive line in the grammar's state. Where that is wrong, as in a comment the engine never opened, the innermost rules are closed until it fits. */
 function tokenizeInclude(text: string, state: LineState | null): { tokens: LineTokens; state: LineState } {
   const read = tokenizeLine(text, state)
   if (read.tokens.some(isInclude)) return read
   const fresh = tokenizeLine(text, null)
-  return fresh.tokens.some(isInclude) ? fresh : read
+  if (!fresh.tokens.some(isInclude)) return read
+  for (let outer = state?.pop() ?? null; outer; outer = outer.pop()) {
+    const inner = tokenizeLine(text, outer)
+    if (inner.tokens.some(isInclude)) return inner
+  }
+  return fresh
 }
 
 /** A directive line. The grammar sees blanks for a late section, which then gets the scope of a section. */
