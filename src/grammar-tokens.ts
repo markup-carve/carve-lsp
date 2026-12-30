@@ -166,14 +166,33 @@ function asInline({ lines, states }: Tokenized, line: number): LineTokens {
     .filter((token) => token.end > token.start)
 }
 
+/** First and last 0-based line of a node. */
+export type LineSpan = readonly [first: number, last: number]
+
+/** The directive of each include: its span also covers attribute and comment lines above and a caption below. */
+function directiveLines(tokens: readonly LineTokens[], includes: readonly LineSpan[]): Set<number> {
+  const lines = new Set<number>()
+  for (const [first, last] of includes) {
+    for (let line = first; line <= last; line++) {
+      if (!tokens[line]?.some(isInclude)) continue
+      lines.add(line)
+      break
+    }
+  }
+  return lines
+}
+
 /**
  * TextMate tokens of every line of `source`, from the carve-grammars grammar pinned in carve-grammar.ts.
- * With `includes`, only those 0-based lines may hold an include.
+ * With `includes`, only the directives of those includes keep their include scopes.
  */
-export function grammarTokens(source: string, includes?: ReadonlySet<number>): GrammarToken[] {
+export function grammarTokens(source: string, includes?: readonly LineSpan[]): GrammarToken[] {
   const tokenized = tokenize(source.replace(/\r\n?/g, '\n').split('\n'))
-  const tokens = includes === undefined ? tokenized.tokens
-    : tokenized.tokens.map((pieces, line) => !includes.has(line) && pieces.some(isInclude) ? asInline(tokenized, line) : pieces)
+  let tokens = tokenized.tokens
+  if (includes) {
+    const directives = directiveLines(tokens, includes)
+    tokens = tokens.map((pieces, line) => !directives.has(line) && pieces.some(isInclude) ? asInline(tokenized, line) : pieces)
+  }
   const out: GrammarToken[] = []
   for (let line = 0; line < tokens.length; line++) {
     for (const token of tokens[line]!) out.push({ line, start: token.start, end: token.end, scopes: token.scopes })

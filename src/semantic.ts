@@ -1,6 +1,6 @@
 import { SemanticTokensBuilder, type SemanticTokens } from 'vscode-languageserver/node.js'
 import { type Document, type Position } from './engine.js'
-import { grammarTokens, type GrammarToken } from './grammar-tokens.js'
+import { grammarTokens, type GrammarToken, type LineSpan } from './grammar-tokens.js'
 import { resolvedDocument } from './parse-cache.js'
 import { astColumnToCharacter, astOffsetToIndex } from './position.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
@@ -80,7 +80,7 @@ export function semanticTokens(source: string, options: SemanticOptions = {}): T
   try {
     const doc = resolvedDocument(source)
     keywords = treeKeywords(doc, source, options)
-    tokens = withSnippets(fromGrammar(source, includeLines(doc, source)), doc, source)
+    tokens = withSnippets(fromGrammar(source, includeSpans(doc, source)), doc, source)
   } catch {
     // A source the engine refuses still gets the grammar's tokens.
   }
@@ -169,27 +169,20 @@ function mappedType(scopes: string[], text: string): Mapped {
   return mapped
 }
 
-/** 0-based lines the tree reads as an include; a line grammar cannot see that a line continues a paragraph. */
-function includeLines(doc: Document, source: string): Set<number> {
-  const lines = new Set<number>()
-  if (!source.includes('{{')) return lines
+/** 0-based line spans of the tree's includes; a line grammar cannot see that a line continues a paragraph. */
+function includeSpans(doc: Document, source: string): LineSpan[] {
+  const spans: LineSpan[] = []
+  if (!source.includes('{{')) return spans
   // A lone CR is text to the engine but a line break to the client and to the include pass.
-  const normalized = source.replace(/\r\n?/g, '\n')
-  const tree = /\r(?!\n)/.test(source) ? resolvedDocument(normalized) : doc
-  const text = normalized.split('\n')
+  const tree = /\r(?!\n)/.test(source) ? resolvedDocument(source.replace(/\r\n?/g, '\n')) : doc
   walkNodes(tree, (node) => {
     if (node.type !== 'include' || node.pos?.startLine === undefined || node.pos.endLine === undefined) return
-    // The node also covers attribute lines above the directive and a caption below it.
-    for (let line = node.pos.startLine - 1; line < node.pos.endLine; line++) {
-      if (!/\}\}[ \t]*$/.test(text[line] ?? '')) continue
-      lines.add(line)
-      return
-    }
+    spans.push([node.pos.startLine - 1, node.pos.endLine - 1])
   })
-  return lines
+  return spans
 }
 
-function fromGrammar(source: string, includes?: ReadonlySet<number>): Token[] {
+function fromGrammar(source: string, includes?: readonly LineSpan[]): Token[] {
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
   const pieces = grammarTokens(source, includes)
   const runs: Token[] = []

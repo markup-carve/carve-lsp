@@ -35,8 +35,9 @@ test('attributes above and a caption below leave the directive line in place', (
     return semanticTokens(source).filter((token) => token.line === at)
       .map((token) => [lines[at]!.slice(token.character, token.character + token.length), token.type])
   }
-  for (const source of ['{{ f.crv @code }}\n^ Example', '{{ f.crv @code }}\n\n^ Example', '{.a}\n{#b}\n{{ f.crv @code }}\n^ Example', '> {{ f.crv @code }}\n> ^ Example']) {
-    assert.deepEqual(directive(source).filter(([text]) => text !== '>'), code, source)
+  for (const source of ['{{ f.crv @code }}\n^ Example', '{{ f.crv @code }}\n\n^ Example', '{.a}\n{#b}\n{{ f.crv @code }}\n^ Example', '> {{ f.crv @code }}\n> ^ Example',
+    '{.a}\n%% c }}\n{{ f.crv @code }}', '{.a}\n%% {{ f.crv }}\n{{ f.crv @code }}\n^ see {{ x }}', '{t="}}"}\n{{ f.crv @code }}\n^ Example']) {
+    assert.deepEqual(directive(source).filter(([text]) => text !== '>' && text !== '@code'), code, source)
   }
   assert.equal(pieces('{{ f.crv @code }}\n^ Example\n{{ g.crv }}').filter(([text]) => text === '{{').length, 2)
 })
@@ -67,7 +68,7 @@ test('line breaks of every kind keep the include on its line', () => {
 test('include tokens appear exactly where the engine reads an include', () => {
   const directives = ['{{ f.crv }}', '{{ f.crv#S }}', '{{ "a b.crv" }}', '{{ f.crv @lines:1-2 }}', '{{ f.crv @code }}', '{{f.crv}}', '{{ f.crv @1 }}']
   const hosts = ['X', 'x X', 'X y', 'X{.a}', 'X %% c', '# X', '| X |', '^ X', ': X', ':: X', '*X*', '[X](u)', 'X X', '{.a}\nX',
-    'p\nX', 'X\np', 'p\n\nX', 'X\nX', '```\nX\n```', '::: note\nX\n:::', '- a\n  X', '[^a]: X', '- [ ] X', '# h\nX', 'T\n: d\n\n  X', 'X\n^ c', '{.a}\nX\n^ c\nX', 'X\n\n^ c']
+    'p\nX', 'X\np', 'p\n\nX', 'X\nX', '```\nX\n```', '::: note\nX\n:::', '- a\n  X', '[^a]: X', '- [ ] X', '# h\nX', 'T\n: d\n\n  X', 'X\n^ c', '{.a}\nX\n^ c\nX', 'X\n\n^ c', '{.a}\n%% X\nX']
   const prefixes = ['', '  ', '\t', '> ', '>', '- ', '1. ', '> - ', '+ ']
   for (const directive of directives) for (const host of hosts) for (const prefix of prefixes) {
     const source = host.replaceAll('X', directive).split('\n').map((line) => prefix + line).join('\n')
