@@ -247,7 +247,13 @@ function fromGrammar(source: string, spans?: TreeSpans): Token[] {
       index = definition.next - 1
       continue
     }
-    if (has(token.scopes, 'punctuation.definition.quote') && spans?.containers.placed(token.line) && !markers.has(`${token.line}:${token.start + text.search(/\S|$/)}`)) continue
+    if (has(token.scopes, 'punctuation.definition.quote') && spans?.containers.placed(token.line)) {
+      // The grammar takes `>` that are text into one token with the markers before them.
+      let end = token.end
+      while (end > token.start && !markers.has(`${token.line}:${end - 1}`)) end--
+      if (end > token.start) push(runs, token.line, token.start, end - token.start, 'operator')
+      continue
+    }
     const mapped = mappedType(token.scopes, text)
     if (!mapped) continue
     const previous = runs[runs.length - 1]

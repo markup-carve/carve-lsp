@@ -1,4 +1,5 @@
 import { walkNodes, type AstNode } from './ast-walk.js'
+import { resolvedDocument } from './parse-cache.js'
 import { delimitedTableFormat } from './tree.js'
 
 /** A list marker or a quote's `>` (`operator`), or a task box (`keyword`). */
@@ -38,9 +39,17 @@ function prefixEnd(text: string, depth: number): number {
   return at
 }
 
-/** How many quotes hold a node; the caption of a quote stands outside it. */
-const quoteDepth = (ancestors: readonly AstNode[]) =>
-  ancestors.filter(({ type }, at) => type === 'block_quote' && ancestors[at + 1]?.type !== 'caption').length
+/** Whether a quote is a `::: >` block, whose lines have no marker; attribute and comment lines may precede its opener. */
+function isFenced({ pos, children }: AstNode, lines: readonly string[], character: Character, depth: number): boolean {
+  if (pos?.startLine === undefined) return false
+  const child = (children as AstNode[] | undefined)?.[0]?.pos?.startLine ?? pos.endLine ?? pos.startLine
+  for (let line = pos.startLine - 1; line < child; line++) {
+    const text = lines[line] ?? ''
+    const own = text.slice(line === pos.startLine - 1 ? character(line, pos.startColumn ?? 1) : prefixEnd(text, depth))
+    if (/^[>:]/.test(own)) return own.startsWith(':')
+  }
+  return false
+}
 
 /** How many `>` a text starts with, escaped ones included. */
 const leadingCount = (text: string) => LEADING.exec(text)![0].split('>').length - 1
@@ -49,41 +58,10 @@ const leadingCount = (text: string) => LEADING.exec(text)![0].split('>').length 
 const beyondValues = (lines: readonly string[], values: readonly string[], depth: number) =>
   lines.map((text, at) => Math.min(depth, Math.max(0, leadingCount(text) - leadingCount(values[at]!))))
 
-const words = (text: string) => text.split(/\s+/).filter(Boolean)
-
-/** As `beyondValues`, for the label in brackets that opens last on the first of `lines`; the node joins its lines with a space. */
-function beyondLabel([opening, ...further]: readonly string[], opener: string, label: string, depth: number): number[] {
-  const own = words(label)
-  let next = words(opening!.slice(opening!.lastIndexOf(opener) + opener.length)).length
-  return further.map((text) => {
-    const line = words(text.split(']', 1)[0]!)
-    let leading = line.findIndex((word) => word !== '>')
-    if (leading < 0) leading = line.length
-    let kept = 0
-    while (kept < leading && own[next + kept] === '>') kept++
-    next += line.length - leading + kept
-    return Math.min(depth, leading - kept)
-  })
-}
-
-/** The lines of a link or an image, whose reference label may go on below its text. */
-function markersOfReference({ type, pos, key, alt, children }: AstNode, lines: readonly string[], depth: number): (number | undefined)[] {
-  const further = lines.slice(pos!.startLine, pos!.endLine)
-  const values = typeof alt === 'string' ? alt.split('\n').slice(1) : []
-  const textEnd = type === 'image' ? pos!.startLine! + values.length : (children as AstNode[] | undefined)?.at(-1)?.pos?.endLine ?? pos!.startLine!
-  // The breaks in the text of a link tell its lines.
-  const text = further.slice(0, textEnd - pos!.startLine!).map((line, at) => type === 'image' ? beyondValues([line], [values[at]!], depth)[0] : undefined)
-  if (textEnd >= pos!.endLine!) return text
-  const label = lines.slice(textEnd - 1, pos!.endLine)
-  return [...text, ...typeof key === 'string' ? beyondLabel(label, '][', key, depth) : label.slice(1).map(() => depth)]
-}
-
 /** How many quote markers precede each line of a node below its first, undefined where its children tell; `depth` quotes hold the node. */
 function markersOfFurtherLines(node: AstNode, lines: readonly string[], depth: number): (number | undefined)[] {
   const { type, value, pos } = node
-  if (type === 'link' || type === 'image') return markersOfReference(node, lines, depth)
   if (Array.isArray(node.children) && !delimitedTableFormat(node as never, lines)) return []
-  if (type === 'footnote_ref' && typeof node.key === 'string') return beyondLabel(lines.slice(pos!.startLine! - 1, pos!.endLine), '[^', node.key, depth)
   // No line of a fenced block is lazy, so each has the markers of all quotes.
   if (typeof value !== 'string' && type !== 'table') return []
   const further = lines.slice(pos!.startLine, pos!.endLine)
@@ -91,9 +69,29 @@ function markersOfFurtherLines(node: AstNode, lines: readonly string[], depth: n
   return values.length === further.length ? beyondValues(further, values, depth) : further.map(() => depth)
 }
 
+/** Nodes whose value does not keep the text of their lines: a label has its lines joined, an image text its escapes read. */
+const REWRITTEN = new Set(['footnote_ref', 'image', 'link'])
+
+/** `lines` with the text of `nodes` as plain words, which leaves the containers and the line breaks as they are. */
+function withPlainText(nodes: readonly AstNode[], lines: readonly string[], character: Character): string[] {
+  const plain = [...lines]
+  for (const { pos } of nodes) {
+    for (let line = pos!.startLine! - 1; line < pos!.endLine!; line++) {
+      const text = plain[line]!
+      const from = line === pos!.startLine! - 1 ? character(line, pos!.startColumn ?? 1) : 0
+      const to = line === pos!.endLine! - 1 ? character(line, pos!.endColumn ?? 1) : text.length
+      plain[line] = text.slice(0, from) + text.slice(from, to).replace(/[^\s>]/g, 'x') + text.slice(to)
+    }
+  }
+  return plain
+}
+
 /** Collects the content column of each line. */
 class ContentColumns {
   readonly content = new Map<number, number>()
+  /** The quotes written as a `::: >` block. */
+  readonly fenced = new Set<AstNode>()
+  private readonly rewritten: AstNode[] = []
 
   constructor(private readonly lines: readonly string[], private readonly character: Character) {}
 
@@ -105,12 +103,35 @@ class ContentColumns {
       return
     }
     if (!CONTAINERS.has(type!)) this.set(pos.startLine - 1, this.character(pos.startLine - 1, pos.startColumn ?? 1))
+    if (type === 'block_quote' && isFenced(node, this.lines, this.character, this.quoteDepth(ancestors))) this.fenced.add(node)
     if (pos.endLine === pos.startLine) return
-    markersOfFurtherLines(node, this.lines, quoteDepth(ancestors)).forEach((count, at) => {
+    if (REWRITTEN.has(type!)) {
+      this.rewritten.push(node)
+      return
+    }
+    markersOfFurtherLines(node, this.lines, this.quoteDepth(ancestors)).forEach((count, at) => {
       if (count === undefined) return
       const line = pos.startLine! + at
       this.set(line, prefixEnd(this.lines[line] ?? '', count))
     })
+  }
+
+  /** Adds the lines of labels and image texts, which only a tree without them tells. */
+  addRewritten(): void {
+    const further = new Set<number>()
+    for (const { pos } of this.rewritten) {
+      for (let line = pos!.startLine!; line < pos!.endLine!; line++) if (/^[ \t]*>/.test(this.lines[line]!)) further.add(line)
+    }
+    if (further.size === 0) return
+    walkNodes(resolvedDocument(withPlainText(this.rewritten, this.lines, this.character).join('\n')), ({ type, pos }) => {
+      if ((type !== 'soft_break' && type !== 'hard_break') || pos?.endLine === undefined || !further.has(pos.endLine - 1)) return
+      this.set(pos.endLine - 1, this.character(pos.endLine - 1, pos.endColumn ?? 1))
+    })
+  }
+
+  /** How many quotes with a marker per line hold a node; the caption of a quote stands outside it. */
+  private quoteDepth(ancestors: readonly AstNode[]): number {
+    return ancestors.filter((node, at) => node.type === 'block_quote' && !this.fenced.has(node) && ancestors[at + 1]?.type !== 'caption').length
   }
 
   private set(line: number, start: number): void {
@@ -145,10 +166,11 @@ export function containerMarkers(tree: unknown, lines: readonly string[], charac
   walkNodes(tree, (node, ancestors) => {
     columns.add(node, ancestors)
     if (node.type === 'list_item') for (const marker of itemMarkers(node, lines, character)) markers.push(marker)
-    if (node.type === 'block_quote' && node.pos?.startLine !== undefined && node.pos.endLine !== undefined) {
+    if (node.type === 'block_quote' && !columns.fenced.has(node) && node.pos?.startLine !== undefined && node.pos.endLine !== undefined) {
       quotes.push({ first: node.pos.startLine - 1, start: character(node.pos.startLine - 1, node.pos.startColumn ?? 1), last: node.pos.endLine - 1 })
     }
   })
+  columns.addRewritten()
   const { content } = columns
   quotes.sort((a, b) => a.first - b.first || a.start - b.start)
   const quoted = new Set<number>()
