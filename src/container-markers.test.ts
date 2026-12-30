@@ -122,6 +122,19 @@ test('text before a label or an image text opens no block when their lines are r
   assert.deepEqual(markersOf('> :::![x\n> > y](u) ![a\n> > b](v) ![c\n> > d](w)'), [0, 1, 2, 3].map((line) => `${line}:0 >`))
 })
 
+test('a backtick in a label or an image text closes no code before it', () => {
+  for (const [open, close] of [['![a', '](u)'], ['[^a', ']'], ['[t][a', ']']]) for (const [before, inside] of [['`', '``'], ['``', '`'], ['$`', '``'], ['`', '`` c ``']]) {
+    assert.deepEqual(markersOf(`> ${before} ${open}\n> > b${inside}${close}`), ['0:0 >', '1:0 >'], before + open + inside)
+  }
+})
+
+test('a backslash at the end of the paragraph leaves the `>` of a label or an image text as text', () => {
+  assert.deepEqual(markersOf('> [^a\n> > b] c\\\n\nz'), ['0:0 >', '1:0 >'])
+  assert.deepEqual(markersOf('> ![a\n> > b](u)\\'), ['0:0 >', '1:0 >'])
+  assert.deepEqual(markersOf('- > ![\n> > ](u)\\'), ['0:0 -', '0:2 >'])
+  assert.deepEqual(markersOf('> a\\\n> > ![b\n> > c](u)'), ['0:0 >', '1:0 >', '2:0 >'])
+})
+
 test('a line with only markers below the content of a quote keeps them behind an unclosed construct', () => {
   assert.deepEqual(markersOf('::: >\n> *abc\n>\n:::'), ['0:4 >', '1:0 >', '2:0 >'])
   assert.deepEqual(markersOf('::: note\n> > *abc\n> >\n>\n:::'), ['1:0 >', '1:2 >', '2:0 >', '2:2 >', '3:0 >'])
@@ -162,12 +175,12 @@ test('labels and image texts over several lines have the markers they were writt
   }
 })
 
-const OPENERS = [':::', '::: note', '# h', '- y', '1. y', '| y |', '```', '^ y', '%% y', '---', '{.k}', ': y', '+']
+const OPENERS = [':::', '::: note', '# h', '- y', '1. y', '| y |', '```', '^ y', '%% y', '---', '{.k}', ': y', '+', 'a`', '`` b', '`c``']
 
 test('block openers around the text of a label or an image do not move its markers', () => {
   let compared = 0
   for (const [first, further] of WRAPPERS) for (const [open, close] of [['[^x', ']'], ['[t][x', ']'], ['![x', '](u)']]) {
-    for (const before of [':::', '#', '-', '|', '```', '{', '::: ', '- ']) for (const one of OPENERS) {
+    for (const before of [':::', '#', '-', '|', '```', '{', '::: ', '- ', '` ', '`` ']) for (const one of OPENERS) {
       const source = `${first}${before}${open}\n${further}> ${one}\n${further}> y${close} z`
       let whole = false
       walkNodes(resolvedDocument(source), ({ type, pos }) => {

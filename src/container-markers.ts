@@ -93,9 +93,10 @@ function withEscapedText(nodes: readonly AstNode[], lines: readonly string[], ch
       const text = lines[line]!
       const from = line === range.first ? range.start : QUOTE_SIGNS.exec(text)![0].length
       const to = line === range.last ? range.end : text.length
+      // A code span ignores escapes, so a backtick could still close an earlier one.
       // An earlier range on the line has made it longer.
       const before = escaped[line]!.slice(0, escaped[line]!.length - text.length + from)
-      escaped[line] = before + text.slice(from, to).replace(/[!-/:-@[-`{-~]/g, '\\$&') + text.slice(to)
+      escaped[line] = before + text.slice(from, to).replace(/`/g, "'").replace(/[!-/:-@[-`{-~]/g, '\\$&') + text.slice(to)
     }
   }
   return escaped
@@ -116,6 +117,8 @@ class ContentColumns {
     const { type, pos } = node
     if (pos?.startLine === undefined || pos.endLine === undefined) return
     if (type === 'soft_break' || type === 'hard_break') {
+      // A backslash at the end of a paragraph is a break without a next line.
+      if (pos.endLine === pos.startLine) return
       this.broken.add(pos.endLine - 1)
       this.set(pos.endLine - 1, this.character(pos.endLine - 1, pos.endColumn ?? 1))
       return
@@ -147,7 +150,7 @@ class ContentColumns {
     }
     if (further.size === 0) return
     walkNodes(resolvedDocument(withEscapedText(this.rewritten, this.lines, this.character).join('\n')), ({ type, pos }) => {
-      if ((type !== 'soft_break' && type !== 'hard_break') || pos?.endLine === undefined || !further.has(pos.endLine - 1)) return
+      if ((type !== 'soft_break' && type !== 'hard_break') || pos?.endLine === undefined || pos.endLine === pos.startLine || !further.has(pos.endLine - 1)) return
       this.set(pos.endLine - 1, this.character(pos.endLine - 1, pos.endColumn ?? 1))
     })
   }
