@@ -95,11 +95,17 @@ test('inline markup right before a directive line that is text keeps its own tok
     ['#tag{{ f }}', [['#tag', 'variable']]], ['x @user{{ f }}', [['@user', 'variable']]], ['a\n{{ f #S }}', []],
     ['a\n*b\nc*{{ f }}\nd e\n- g', [['*b', 'keyword'], ['c*', 'keyword']]],
   ] as const) assert.deepEqual(pieces(source), expected, source)
+  // The braces of the line do not make it a block attribute line, after which `- b` would open a list.
+  for (const line of ['{.a}{{ f }}', '{.a} {{ f }}', '{{ f }}{{ g }}', '{{{ f }}']) {
+    assert.ok(!pieces(`${line}\n- b`).some(([text]) => text === '-'), line)
+  }
 })
 
 test('an include below an open comment keeps the container around it', () => {
   assert.deepEqual(pieces('::: note\n> p {% x\n>\n> {{ f.crv }}\n\nq\n:::').slice(-4), [...DIRECTIVE, [':::', 'operator']])
   assert.deepEqual(pieces(':::: figure\n> p {% x\n>\n> {{ f.crv }}\n\n^ c\n::::').at(-1), ['::::', 'type'])
+  // A list marker before the directive keeps its token too.
+  assert.deepEqual(pieces('- a\n| \n*b\n1. {{ f.crv }}\n2. c').slice(-5), [['1.', 'operator'], ...DIRECTIVE, ['2.', 'operator']])
 })
 
 test('a directive in the caption of an include is text', () => {

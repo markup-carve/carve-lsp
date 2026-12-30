@@ -130,7 +130,7 @@ function tokenizeText(text: string, state: LineState | null): { tokens: LineToke
     .map((token) => ({ ...token, end: Math.min(token.end, text.length) }))
     .filter((token) => token.end > token.start)
   const open = text.indexOf('{{', include.start)
-  return { tokens, state: tokenizeLine(`${text.slice(0, open)}((${text.slice(open + 2)}`, state).state }
+  return { tokens, state: tokenizeLine(`${text.slice(0, open)}((${text.slice(open + 2)}x`, state).state }
 }
 
 const PATH = String.raw`(?:“[^”]+”|"(?:\\.|[^"\\])+"|[^ #@}"“]+)`
@@ -140,6 +140,10 @@ const OPTION = String.raw`(?: *@[A-Za-z_][A-Za-z0-9_-]*(?::(?:${QUOTED}|(?!${QUO
 /** A directive whose section follows an option (C2-B-206), which the grammar does not read. */
 const LATE_SECTION = new RegExp(String.raw`(\{\{ +${PATH}${OPTION}+ *)(#[A-Za-z0-9_][A-Za-z0-9_-]*)${OPTION}* +\}\}[ \t]*$`, 'y')
 
+/** Whether `tokens` are those of `fresh`, inside any further containers. */
+const readsAs = (tokens: LineTokens, fresh: LineTokens) => tokens.length === fresh.length &&
+  fresh.every((token, at) => token.start === tokens[at]!.start && token.scopes.every((scope) => tokens[at]!.scopes.includes(scope)))
+
 /** A directive line in the grammar's state. Where that is wrong, as in a comment the engine never opened, the innermost rules are closed until it fits. */
 function tokenizeInclude(text: string, state: LineState | null): { tokens: LineTokens; state: LineState } {
   const read = tokenizeLine(text, state)
@@ -148,7 +152,7 @@ function tokenizeInclude(text: string, state: LineState | null): { tokens: LineT
   if (!fresh.tokens.some(isInclude)) return read
   for (let outer = state?.pop() ?? null; outer; outer = outer.pop()) {
     const inner = tokenizeLine(text, outer)
-    if (inner.tokens.some(isInclude)) return inner
+    if (readsAs(inner.tokens, fresh.tokens)) return inner
   }
   return fresh
 }
