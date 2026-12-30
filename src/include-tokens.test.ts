@@ -170,3 +170,52 @@ test('include tokens appear exactly where the engine reads an include', () => {
     marked.forEach((token, at) => assert.ok(token.line >= spans[at]![0] && token.line <= spans[at]![1], JSON.stringify(source)))
   }
 })
+
+test('a lazy directive line that is text keeps the container around it', () => {
+  const below = [['>', 'operator'], ['-', 'operator']]
+  assert.deepEqual(pieces('> - a\n{{ f }}\n> - b\n> - c'), [...below, ...below, ...below])
+  assert.deepEqual(pieces('> - a\nyes\n{{ f }}\nno\n> - b'), [...below, ...below])
+  assert.deepEqual(pieces('> 1. a\n{{ f }}\n> 2. *b*').slice(-3), [['>', 'operator'], ['2.', 'operator'], ['*b*', 'keyword']])
+  // A marker of the paragraph's own text is still text.
+  assert.deepEqual(pieces('> - a\n{{ f }}\n- b\n> - c'), [...below, ...below])
+  // A lazy `>` does not repeat a quote that opens behind the list marker.
+  assert.deepEqual(pieces('- > a\n  {{ f }}\n> # b\n- c'), [['-', 'operator'], ['>', 'operator'], ['-', 'operator']])
+})
+
+test('a comment opened on a directive line that is text stays open across the lines of its paragraph', () => {
+  const comment = [['{% b” }}', 'comment'], ['> *not bold*', 'comment'], ['%}', 'comment']]
+  assert.deepEqual(pieces('- a\n{{ “a {% b” }}\n> *not bold*\n%} end'), [['-', 'operator'], ...comment])
+  assert.deepEqual(pieces('- a\n{{ “a {% b” }}\n> *not bold*\n%} *c*\n- d'), [['-', 'operator'], ...comment, ['*c*', 'keyword'], ['-', 'operator']])
+  assert.deepEqual(pieces('> - a\n*b*{{ “a {% b” }}\n> *not bold*\n%} end\n> - c'),
+    [['>', 'operator'], ['-', 'operator'], ['*b*', 'keyword'], ...comment, ['>', 'operator'], ['-', 'operator']])
+  // One that never closes ends with its paragraph.
+  assert.deepEqual(pieces('- a\n{{ “a {% b” }}\n- *c*').slice(-2), [['-', 'operator'], ['*c*', 'keyword']])
+})
+
+test('a lazy directive line that is text changes nothing below its paragraph, in any container and with anything open', () => {
+  const at = (source: string, from: number) => semanticTokens(source).filter((token) => token.line >= from)
+    .map((token) => [token.line - from, token.character, token.length, token.type])
+  const containers = ['> ', '- ', '1. ', '- [ ] ', '-{.k} ', '> - ', '> 1. ', '> > ', '- - ', '- > ', '> - [ ] ', '[^n]: ']
+  const directives = ['{{ f }}', '{{ f #S }}  ', '{{ “a {% b” }}', '*b*{{ “a {% b” }}', '{{ “a *b” }}', '{{ “a /b” }}', '{{ “a ``b” }}', '{{ “a [b” }}']
+  const lines = ['', 'c', '> *c*', 'c %} *d*', '- c', 'c* /d/']
+  const nexts = ['> - e', '- e', '> 2. e', '2. e', '> > e', '\ne', '\n> e', '  - e', '\n  e', '> # e', '# e', '\n{{ g }}', '```\ne\n```', '::: note\ne\n:::']
+  let compared = 0
+  for (const open of ['', '::: note\n']) for (const container of containers) for (const directive of directives) for (const line of lines) {
+    const head = `${open}${container}a`
+    const text = `${head}\n${directive}${line && `\n${line}`}`
+    for (const next of nexts) {
+      const source = `${text}\n${next}\n`
+      const first = text.split('\n').length
+      const paragraphs: number[] = []
+      walkNodes(resolvedDocument(source), (node) => {
+        if (node.type === 'paragraph' && node.pos!.startLine === head.split('\n').length) paragraphs.push(node.pos!.endLine!)
+      })
+      if (paragraphs[0] !== first) continue
+      compared++
+      // Outside an open comment or bold run, a line that repeats the quote prefix is read as the grammar reads any such line.
+      const plain = line.startsWith('>') && container.startsWith('>') && !/\{%|\*b”/.test(directive) ? `${head}\n> x` : head
+      assert.deepEqual(at(source, first), at(`${plain}\n${next}\n`, plain.split('\n').length), JSON.stringify(source))
+    }
+  }
+  assert.ok(compared > 1000, String(compared))
+})

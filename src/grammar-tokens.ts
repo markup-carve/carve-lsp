@@ -92,7 +92,7 @@ type LineTokens = { start: number; end: number; scopes: string[] }[]
 interface Tokenized {
   keys: string[]
   tokens: LineTokens[]
-  states: LineState[]
+  states: (LineState | ParagraphState)[]
 }
 
 // The last few sources, so an edit re-tokenizes only from its first changed line
@@ -105,7 +105,26 @@ export function clearGrammarCache(): void {
   recent.length = 0
 }
 
-const sameState = (a: LineState | null, b: LineState | null) => a === b || (a !== null && b !== null && a.equals(b))
+const sameRules = (a: LineState | null, b: LineState | null) => a === b || (a !== null && b !== null && a.equals(b))
+
+/**
+ * The state inside a paragraph that holds a directive line. Such a line may lack the prefix of its container, where the
+ * grammar would close the container, or keep it and drop an open comment. So the two are carried apart.
+ */
+class ParagraphState {
+  constructor(
+    /** The grammar state for the line below the paragraph. */
+    readonly containers: LineState,
+    /** The state of the paragraph's inline text, read outside any container. */
+    readonly inline: LineState,
+  ) {}
+}
+
+type State = LineState | ParagraphState | null
+
+const sameState = (a: State, b: State) => a instanceof ParagraphState || b instanceof ParagraphState
+  ? a instanceof ParagraphState && b instanceof ParagraphState && sameRules(a.containers, b.containers) && sameRules(a.inline, b.inline)
+  : sameRules(a, b)
 
 const isInclude = (token: LineTokens[number]) => token.scopes.some((scope) => scope.startsWith('meta.directive.include'))
 
@@ -118,19 +137,42 @@ function tokenizeLine(text: string, state: LineState | null): { tokens: LineToke
   return { tokens, state: result.ruleStack }
 }
 
-/**
- * A line that is no directive. The grammar takes an include only at the end of its line, so a letter there makes it text.
- * It still closes an open list at the braces, so the state for the lines below is read with other punctuation in their place.
- */
+/** A line that is no directive. The grammar takes an include only at the end of its line, so a letter there makes it text. */
 function tokenizeText(text: string, state: LineState | null): { tokens: LineTokens; state: LineState } {
   const read = tokenizeLine(text, state)
-  const include = read.tokens.find(isInclude)
-  if (!include) return read
-  const tokens = tokenizeLine(`${text}x`, state).tokens
-    .map((token) => ({ ...token, end: Math.min(token.end, text.length) }))
-    .filter((token) => token.end > token.start)
-  const open = text.indexOf('{{', include.start)
-  return { tokens, state: tokenizeLine(`${text.slice(0, open)}((${text.slice(open + 2)}x`, state).state }
+  if (!read.tokens.some(isInclude)) return read
+  const { tokens, state: below } = tokenizeLine(`${text}x`, state)
+  return { tokens: clip(tokens, 0, text.length), state: below }
+}
+
+const clip = (tokens: LineTokens, from: number, to: number): LineTokens => tokens
+  .map((token) => ({ ...token, start: Math.max(token.start, from), end: Math.min(token.end, to) }))
+  .filter((token) => token.end > token.start)
+
+let prose: LineState | undefined
+/** The state inside a paragraph outside any container, with nothing open. */
+const proseState = () => prose ??= tokenizeLine('x', null).state
+
+/** The first line of a paragraph, which starts at `start`. */
+function tokenizeParagraphStart(text: string, start: number, state: LineState | null): { tokens: LineTokens; state: ParagraphState } {
+  const containers = tokenizeLine(`${text.slice(0, start)}x`, state).state
+  return { tokens: tokenizeText(text, state).tokens, state: new ParagraphState(containers, tokenizeText(text.slice(start), proseState()).state) }
+}
+
+/**
+ * A further line of a paragraph: its inline text decides, and the containers add the quote markers where they read that text alike.
+ * A lazy line leaves the containers as they are; a `quoted` one, which repeats their quote markers, moves them on as the grammar does,
+ * unless an open comment covers those markers.
+ */
+function tokenizeParagraphLine(text: string, quoted: boolean, state: ParagraphState): { tokens: LineTokens; state: ParagraphState } {
+  const prefix = /^[ \t>]*/.exec(text)![0].length
+  // An open comment covers the markers as well; otherwise they are no part of the text.
+  const open = !sameRules(state.inline, proseState())
+  const inline = tokenizeText(open ? text : ' '.repeat(prefix) + text.slice(prefix), state.inline)
+  const contained = tokenizeText(text, state.containers).tokens
+  const agree = readsAs(clip(contained, prefix, text.length), clip(inline.tokens, prefix, text.length))
+  const containers = quoted && !open ? tokenizeLine(`${text.slice(0, prefix)}x`, state.containers).state : state.containers
+  return { tokens: agree ? contained : inline.tokens, state: new ParagraphState(containers, inline.state) }
 }
 
 const PATH = String.raw`(?:“[^”]+”|"(?:\\.|[^"\\])+"|[^ #@}"“]+)`
@@ -176,22 +218,35 @@ function tokenizeDirective(text: string, open: number, state: LineState | null):
 // A line feed cannot occur in a line, so what follows one keeps the readings of one text apart.
 const AS_TEXT = '\nt'
 const AS_DIRECTIVE = '\nd'
+const AS_PARAGRAPH_START = '\np'
+const AS_LAZY_LINE = '\nl'
+const AS_QUOTED_LINE = '\nq'
+const QUOTE_PREFIX = /^[ \t]*>/
 
 /** The cache key of each line: its text, and how to read it where that depends on the tree. */
-function lineKeys(lines: readonly string[], directives: ReadonlyMap<number, number> | undefined): string[] {
-  if (!directives) return [...lines]
-  return lines.map((text, line) => {
-    const open = directives.get(line)
-    if (open !== undefined) return `${text}${AS_DIRECTIVE}${open}`
-    return text.includes('{{ ') ? text + AS_TEXT : text
-  })
+function lineKeys(lines: readonly string[], includes: readonly IncludeSpan[] | undefined, paragraphs: readonly ParagraphSpan[]): string[] {
+  if (!includes) return [...lines]
+  const keys = lines.map((text) => text.includes('{{ ') ? text + AS_TEXT : text)
+  for (const { first, start, last } of paragraphs) {
+    if (!lines.slice(first, last + 1).some((text) => text.includes('{{ '))) continue
+    keys[first] = `${lines[first]}${AS_PARAGRAPH_START}${start}`
+    const inQuote = QUOTE_PREFIX.test(lines[first]!.slice(0, start))
+    for (let line = first + 1; line <= last; line++) keys[line] = lines[line] + (inQuote && QUOTE_PREFIX.test(lines[line]!) ? AS_QUOTED_LINE : AS_LAZY_LINE)
+  }
+  for (const [line, open] of directiveLines(lines, includes)) keys[line] = `${lines[line]}${AS_DIRECTIVE}${open}`
+  return keys
 }
 
-function tokenizeKey(key: string, state: LineState | null): { tokens: LineTokens; state: LineState } {
+function tokenizeKey(key: string, state: State): { tokens: LineTokens; state: LineState | ParagraphState } {
   const cut = key.indexOf('\n')
-  if (cut < 0) return tokenizeLine(key, state)
-  const text = key.slice(0, cut)
-  return key.startsWith(AS_DIRECTIVE, cut) ? tokenizeDirective(text, Number(key.slice(cut + AS_DIRECTIVE.length)), state) : tokenizeText(text, state)
+  const text = cut < 0 ? key : key.slice(0, cut)
+  const quoted = key.startsWith(AS_QUOTED_LINE, cut)
+  if (state instanceof ParagraphState && (quoted || key.startsWith(AS_LAZY_LINE, cut))) return tokenizeParagraphLine(text, quoted, state)
+  const rules = state instanceof ParagraphState ? state.containers : state
+  if (cut < 0) return tokenizeLine(text, rules)
+  const at = Number(key.slice(cut + AS_DIRECTIVE.length))
+  if (key.startsWith(AS_DIRECTIVE, cut)) return tokenizeDirective(text, at, rules)
+  return key.startsWith(AS_PARAGRAPH_START, cut) ? tokenizeParagraphStart(text, at, rules) : tokenizeText(text, rules)
 }
 
 function tokenize(keys: string[]): Tokenized {
@@ -215,7 +270,7 @@ function tokenize(keys: string[]): Tokenized {
     while (suffix < limit && previous.keys[previous.keys.length - 1 - suffix] === keys[keys.length - 1 - suffix]) suffix++
   }
   const shift = previous ? previous.keys.length - keys.length : 0
-  let state: LineState | null = prefix > 0 ? out.states[prefix - 1]! : null
+  let state: State = prefix > 0 ? out.states[prefix - 1]! : null
   for (let line = prefix; line < keys.length; line++) {
     if (previous && line >= keys.length - suffix) {
       const old = line + shift
@@ -246,6 +301,13 @@ export interface IncludeSpan {
   caption?: number
 }
 
+/** 0-based lines of a paragraph, and the UTF-16 offset of its text in the first one. */
+export interface ParagraphSpan {
+  first: number
+  start: number
+  last: number
+}
+
 // Below a directive only container prefixes of a continuation line can precede the comment.
 const COMMENT_LINE = /^[ \t>]*%%/
 
@@ -264,11 +326,12 @@ function directiveLines(lines: readonly string[], includes: readonly IncludeSpan
 
 /**
  * TextMate tokens of every line of `source`, from the carve-grammars grammar pinned in carve-grammar.ts.
- * With `includes`, only the directives of those includes get include scopes.
+ * With `includes`, only the directives of those includes get include scopes. With `paragraphs` too, a directive line that
+ * continues one of them leaves the containers around it open.
  */
-export function grammarTokens(source: string, includes?: readonly IncludeSpan[]): GrammarToken[] {
+export function grammarTokens(source: string, includes?: readonly IncludeSpan[], paragraphs: readonly ParagraphSpan[] = []): GrammarToken[] {
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
-  const { tokens } = tokenize(lineKeys(lines, includes && directiveLines(lines, includes)))
+  const { tokens } = tokenize(lineKeys(lines, includes, paragraphs))
   const out: GrammarToken[] = []
   for (let line = 0; line < tokens.length; line++) {
     for (const token of tokens[line]!) out.push({ line, start: token.start, end: token.end, scopes: token.scopes })
