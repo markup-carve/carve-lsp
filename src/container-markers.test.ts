@@ -44,6 +44,19 @@ test('a `>` that is text gets no marker', () => {
   assert.deepEqual(markersOf('> [>] a\n>\n> - [>] b'), ['0:0 >', '1:0 >', '2:0 >', '2:2 -', '2:4 [>]'])
 })
 
+test('a `>` in an unclosed block or an image text is no marker', () => {
+  for (const open of ['```', '``` =html', '%%%', '{.a}\n> ```']) {
+    const below = open.split('\n').length
+    const first = open.split('\n').map((_, line) => `${line}:0 >`)
+    assert.deepEqual(markersOf(`> ${open}\n> > a`), [...first, `${below}:0 >`], open)
+    assert.deepEqual(markersOf(`> ${open}\n> x\n> > a\n`), [...first, `${below}:0 >`, `${below + 1}:0 >`], open)
+  }
+  assert.deepEqual(markersOf('- ```\n  > a\n  > b'), ['0:0 -'])
+  assert.deepEqual(markersOf('> ![x\n> > y](u) {{ f }}\n> z'), ['0:0 >', '1:0 >', '2:0 >'])
+  assert.deepEqual(markersOf('- ![x\n  > y](u)'), ['0:0 -'])
+  assert.deepEqual(markersOf('> a[^f\n> g] {{ f }}\n\n[^f g]: n'), ['0:0 >', '1:0 >'])
+})
+
 const CONTAINERS = ['> ', '>  ', '- ', '-   ', '1. ', '- [>] ', '- [ ]   ', '-{t="> "} ', '[^n]: ']
 const INDENT: Record<string, string[]> = { '> ': ['> ', '>', ''], '>  ': ['>  ', '> ', ''], '[^n]: ': ['  ', '    ', ''] }
 const BODIES = [

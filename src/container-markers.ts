@@ -1,4 +1,5 @@
 import { walkNodes, type AstNode } from './ast-walk.js'
+import { ownStartLine } from './tree.js'
 
 /** A list marker or a quote's `>` (`operator`), or a task box (`keyword`). */
 export interface ContainerMarker {
@@ -12,7 +13,7 @@ export interface ContainerMarker {
 export interface ContainerMarkers {
   /** In source order. */
   markers: ContainerMarker[]
-  /** Where the content of a line starts, behind the container prefix. A line without content, or one the tree does not place, is missing. */
+  /** Where the content of a line starts, behind the container prefix; a line without content is missing. */
   content: ReadonlyMap<number, number>
   /** Whether the tree tells which `>` before the content of a line are markers. */
   placed(line: number): boolean
@@ -22,13 +23,15 @@ const LIST_MARKER = /(?:[-*]|\.(?= |$)|\(?[0-9A-Za-z]+[.)])/y
 const TASK_BOX = /\[[^\]]\](?=[ \t]*$)/
 /** Only whitespace and quote markers: what may precede the content of a continuation line. */
 const PREFIX = /^[ \t]*(?:>(?:[ \t]+|$))*$/
-const INLINE_VERBATIM = new Set(['code', 'comment', 'math', 'raw_inline'])
+const INLINE_VERBATIM = new Set(['code', 'comment', 'critic_comment', 'math', 'raw_inline'])
+/** Inline nodes whose further lines the tree holds only in parts, or not at all. */
+const OPAQUE = new Set(['image', 'footnote_ref', 'abbreviation_def'])
 /** Nodes that start on a marker, or before their first line, say nothing about the content of that line. */
 const CONTAINERS = new Set(['document', 'list', 'list_item', 'block_quote', 'footnote', 'definition_list'])
 
 /** `text` without the closer of a verbatim inline node. */
 function withoutCloser(text: string, type: string): string {
-  if (type === 'comment') return text.endsWith('%}') ? text.slice(0, -2) : text
+  if (type === 'comment' || type === 'critic_comment') return text.endsWith('}') ? text.slice(0, -2) : text
   let end = type === 'raw_inline' ? text.lastIndexOf('`{=') + 1 : text.length
   while (end > 0 && text[end - 1] === '`') end--
   return text.slice(0, end)
@@ -43,32 +46,48 @@ function verbatimStart(text: string, value: string): number | undefined {
 
 type Character = (line: number, column: number) => number
 
-/** Collects the content column of each line; a line that some node leaves open is `unplaced`. */
+/** Where the content starts behind at most `depth` quote markers. */
+function prefixEnd(text: string, depth: number): number {
+  let at = 0
+  for (let left = depth; at < text.length; at++) {
+    if (text[at] === '>' ? left-- <= 0 : !/[ \t]/.test(text[at]!)) break
+  }
+  return at
+}
+
+/** How many quotes hold a node; the caption of a quote stands outside it. */
+const quoteDepth = (ancestors: readonly AstNode[]) =>
+  ancestors.filter(({ type }, at) => type === 'block_quote' && ancestors[at + 1]?.type !== 'caption').length
+
+/** Collects the content column of each line. */
 class ContentColumns {
   readonly content = new Map<number, number>()
-  readonly unplaced = new Set<number>()
 
   constructor(private readonly lines: readonly string[], private readonly character: Character) {}
 
-  add({ type, pos, value }: AstNode): void {
+  add(node: AstNode, ancestors: readonly AstNode[]): void {
+    const { type, pos, value } = node
     if (pos?.startLine === undefined || pos.endLine === undefined) return
     if (type === 'soft_break' || type === 'hard_break') {
       this.set(pos.endLine - 1, this.character(pos.endLine - 1, pos.endColumn ?? 1))
       return
     }
     if (!CONTAINERS.has(type!)) this.set(pos.startLine - 1, this.character(pos.startLine - 1, pos.startColumn ?? 1))
-    if (typeof value === 'string' && pos.endLine > pos.startLine) this.addVerbatim(type!, pos.startLine - 1, pos.endLine - 1, pos.endColumn ?? 1, value.split('\n'))
+    if (pos.endLine === pos.startLine) return
+    if (typeof value === 'string') this.addVerbatim(node, value, quoteDepth(ancestors))
+    else if (OPAQUE.has(type!)) for (let line = pos.startLine; line < pos.endLine; line++) this.set(line, prefixEnd(this.lines[line] ?? '', quoteDepth(ancestors)))
   }
 
-  private addVerbatim(type: string, first: number, last: number, endColumn: number, values: string[]): void {
-    const inline = INLINE_VERBATIM.has(type) && values.length === last - first + 1
-    // The value of a fenced block starts below its fence, and its closer is no part of it.
-    for (let line = first + 1; line < (inline ? last + 1 : last); line++) {
+  private addVerbatim({ type, pos }: AstNode, value: string, depth: number): void {
+    const last = pos!.endLine! - 1
+    const inline = INLINE_VERBATIM.has(type!) && value.split('\n').length === last - pos!.startLine! + 2
+    // The value of a fenced block starts below its fence; a line past the value is the closer.
+    const first = inline ? pos!.startLine! - 1 : ownStartLine(pos!, this.lines) + 1
+    const values = (inline ? value : value.replace(/\n$/, '')).split('\n')
+    for (let line = Math.max(first, pos!.startLine!); line <= last && line - first < values.length; line++) {
       const text = this.lines[line] ?? ''
-      const own = inline && line === last ? withoutCloser(text.slice(0, this.character(line, endColumn)), type) : text
-      const start = verbatimStart(own, values[line - first - (inline ? 0 : 1)] ?? '')
-      if (start === undefined) this.unplaced.add(line)
-      else this.set(line, start)
+      const own = inline && line === last ? withoutCloser(text.slice(0, this.character(line, pos!.endColumn ?? 1)), type!) : text
+      this.set(line, verbatimStart(own, values[line - first]!) ?? prefixEnd(text, depth))
     }
   }
 
@@ -101,14 +120,14 @@ export function containerMarkers(tree: unknown, lines: readonly string[], charac
   const columns = new ContentColumns(lines, character)
   const markers: ContainerMarker[] = []
   const quotes: { first: number; start: number; last: number }[] = []
-  walkNodes(tree, (node) => {
-    columns.add(node)
+  walkNodes(tree, (node, ancestors) => {
+    columns.add(node, ancestors)
     if (node.type === 'list_item') for (const marker of itemMarkers(node, lines, character)) markers.push(marker)
     if (node.type === 'block_quote' && node.pos?.startLine !== undefined && node.pos.endLine !== undefined) {
       quotes.push({ first: node.pos.startLine - 1, start: character(node.pos.startLine - 1, node.pos.startColumn ?? 1), last: node.pos.endLine - 1 })
     }
   })
-  const { content, unplaced } = columns
+  const { content } = columns
   quotes.sort((a, b) => a.first - b.first || a.start - b.start)
   const quoted = new Set<number>()
   let done = -1
@@ -121,11 +140,11 @@ export function containerMarkers(tree: unknown, lines: readonly string[], charac
     markers.push({ line, character: at, length: 1, type: 'operator' })
     behind.set(line, at + 1)
   }
-  for (const line of quoted) if (!unplaced.has(line)) for (const at of leadingMarkers(lines[line] ?? '', content.get(line))) add(line, at)
+  for (const line of quoted) for (const at of leadingMarkers(lines[line] ?? '', content.get(line))) add(line, at)
   // A quote that opens behind the marker of another container.
   for (const { first, start } of quotes) if (lines[first]?.[start] === '>' && start >= (behind.get(first) ?? 0)) add(first, start)
   markers.sort((a, b) => a.line - b.line || a.character - b.character)
-  return { markers, content, placed: (line) => !unplaced.has(line) && (content.has(line) || quoted.has(line)) }
+  return { markers, content, placed: (line) => content.has(line) || quoted.has(line) }
 }
 
 /** The `>` markers a line starts with, up to its content. */
