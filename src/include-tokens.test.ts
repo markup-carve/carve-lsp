@@ -58,6 +58,50 @@ test('a directive line that is text keeps the tokens of its inline markup', () =
   }
 })
 
+test('a directive line that is text hands its own state to the lines below', () => {
+  const source = 'p\n{{ “a {% b” }}\n*bold*\n%} end'
+  const below = [['{% b” }}', 'comment'], ['*bold*', 'comment'], ['%}', 'comment']]
+  assert.deepEqual(pieces(source), below)
+  // From the cache: the same lines first as an include, then as text, then as an include again.
+  const include = source.replace('p\n', '\n')
+  const asInclude = [['{{', 'keyword'], ['“a {% b”', 'string'], ['}}', 'keyword'], ['*bold*', 'keyword']]
+  assert.deepEqual(pieces(include), asInclude)
+  assert.deepEqual(pieces(source), below)
+  assert.deepEqual(pieces(include), asInclude)
+})
+
+test('an include keeps its tokens where the grammar still sees an open comment', () => {
+  assert.deepEqual(pieces('> p {% x\n>\n> {{ f.crv }}\n> *b*').slice(-5), [['>', 'operator'], ...DIRECTIVE, ['>', 'operator'], ['*b*', 'keyword']].slice(-5))
+})
+
+test('a directive in the caption of an include is text', () => {
+  const directive = [['{{', 'keyword'], ['a', 'string'], ['#S', 'type'], ['}}', 'keyword']]
+  const caption = '^ Example\n  {{ “b c” }}'
+  assert.deepEqual(pieces(`{{ a @code #S }}\n${caption}`), [...directive, ['^', 'operator']])
+  assert.deepEqual(pieces(`{{ a @code #S }}\n%% {{ z }}\n${caption}`), [...directive, ['%% {{ z }}', 'comment'], ['^', 'operator']])
+})
+
+test('a section may follow an option (C2-B-206)', () => {
+  const tokens = (source: string) => pieces(source).map((piece) => piece.join(' '))
+  const options = ['@code', '@code:js', '@shift:1', '@lines:"1-2"', "@cols:'x #T'", '@x:a"b', '@cols:"a,b" @shift:-1']
+  for (const path of ['a', '"a b"', '“a {% b”']) for (const option of options) for (const [open, close] of [[' ', ' '], [' ', '  @region:r '], ['  ', ' @region:r  ']]) {
+    const late = `{{ ${path} ${option}${open}#S${close}}}\n*b*`
+    const first = `{{ ${path} #S ${option}${open}${close}}}\n*b*`
+    assert.deepEqual(tokens(late).sort(), tokens(first).sort(), late)
+    assert.ok(tokens(late).includes('#S type') && tokens(late).includes('*b* keyword'), late)
+  }
+  // The value of an option may hold a `#`; two sections make the line text.
+  assert.ok(!tokens('{{ a @code:c#S }}').some((token) => token.startsWith('#S')))
+  assert.ok(!tokens('{{ a @code #S #T }}').includes('{{ keyword'))
+})
+
+test('a directive with many options is read in linear time', () => {
+  const source = `{{ a ${'@x:"b" '.repeat(4000)}@code }}`
+  const start = performance.now()
+  assert.equal(pieces(source)[0]![0], '{{')
+  assert.ok(performance.now() - start < 5000)
+})
+
 test('line breaks of every kind keep the include on its line', () => {
   for (const eol of ['\n', '\r\n', '\r']) {
     assert.deepEqual(pieces(['a', 'b', '', '{{ f.crv }}'].join(eol)), DIRECTIVE, JSON.stringify(eol))

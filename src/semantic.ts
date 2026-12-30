@@ -1,6 +1,6 @@
 import { SemanticTokensBuilder, type SemanticTokens } from 'vscode-languageserver/node.js'
 import { type Document, type Position } from './engine.js'
-import { grammarTokens, type GrammarToken, type LineSpan } from './grammar-tokens.js'
+import { grammarTokens, type GrammarToken, type IncludeSpan } from './grammar-tokens.js'
 import { resolvedDocument } from './parse-cache.js'
 import { astColumnToCharacter, astOffsetToIndex } from './position.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
@@ -170,19 +170,20 @@ function mappedType(scopes: string[], text: string): Mapped {
 }
 
 /** 0-based line spans of the tree's includes; a line grammar cannot see that a line continues a paragraph. */
-function includeSpans(doc: Document, source: string): LineSpan[] {
-  const spans: LineSpan[] = []
+function includeSpans(doc: Document, source: string): IncludeSpan[] {
+  const spans: IncludeSpan[] = []
   if (!source.includes('{{')) return spans
   // A lone CR is text to the engine but a line break to the client and to the include pass.
   const tree = /\r(?!\n)/.test(source) ? resolvedDocument(source.replace(/\r\n?/g, '\n')) : doc
   walkNodes(tree, (node) => {
     if (node.type !== 'include' || node.pos?.startLine === undefined || node.pos.endLine === undefined) return
-    spans.push([node.pos.startLine - 1, node.pos.endLine - 1])
+    const caption = (node.caption as AstNode | undefined)?.pos?.startLine
+    spans.push({ first: node.pos.startLine - 1, last: node.pos.endLine - 1, caption: caption === undefined ? undefined : caption - 1 })
   })
   return spans
 }
 
-function fromGrammar(source: string, includes?: readonly LineSpan[]): Token[] {
+function fromGrammar(source: string, includes?: readonly IncludeSpan[]): Token[] {
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
   const pieces = grammarTokens(source, includes)
   const runs: Token[] = []
