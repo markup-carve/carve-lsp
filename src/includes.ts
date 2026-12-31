@@ -239,10 +239,11 @@ function refuse(seam: Seam | undefined, key: string, refusal: Refusal): void {
 }
 
 const RESOLVER_CODES = new Set(['include-not-found', 'include-outside-root', 'include-unreadable'])
-const DEFAULT_MAX_RESOLVER_CALLS = 1000
 const DEFAULT_MAX_WARNINGS = 100
 export const ENGINE_MAX_DEPTH = 16
 export const ENGINE_MAX_BYTES = 8 * 1024 * 1024
+/** The engine tests this many includes in one expansion (C2-N-067), refused ones included; it is no option. */
+export const ENGINE_MAX_INCLUDES = 1000
 
 /** The limit in force for a configured one; undefined leaves the default. The engine throws for a value outside this range. */
 export function effectiveLimit(value: unknown, ceiling = Infinity): number | undefined {
@@ -261,8 +262,8 @@ const NON_TEXT = /\0|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uD
 export function v2IncludeConfig(options: IncludeOptions, seam?: Seam): IncludeConfig | undefined {
   const resolver = options.resolver
   if (!resolver) return undefined
-  // The 0.2 option has no resolver-call bound, so the resolver enforces the server's own; a call past it reads as unreadable.
-  const maxCalls = effectiveLimit(options.maxResolverCalls) ?? DEFAULT_MAX_RESOLVER_CALLS
+  // The 0.2 option cannot lower the engine's cap, so the resolver enforces the server's own bound; a call past it reads as unreadable.
+  const maxCalls = effectiveLimit(options.maxResolverCalls, ENGINE_MAX_INCLUDES) ?? ENGINE_MAX_INCLUDES
   const maxDepth = effectiveLimit(options.maxDepth, ENGINE_MAX_DEPTH)
   const maxBytes = effectiveLimit(options.maxBytes, ENGINE_MAX_BYTES)
   let calls = 0

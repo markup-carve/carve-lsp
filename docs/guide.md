@@ -45,6 +45,8 @@ engine's `fixEdits` and `fix`.
 
 ## Install
 
+Requires Node.js 20.19 or later.
+
 ```bash
 npm install -g @markup-carve/carve-lsp
 ```
@@ -367,9 +369,9 @@ re-publishes diagnostics for every open document.
 | `allowedRemoteHosts` | `[]` | Hosts a remote include may name. This server has no fetcher, so a remote target is refused either way; the list exists so the gate is explicit. |
 | `maxDepth` | `16` | Maximum transitive include depth. 16 is also the highest value. |
 | `maxBytes` | `8388608` | Total byte budget (8 MiB) across the whole include graph, charged per occurrence. The default is also the highest value. |
-| `maxResolverCalls` | `1000` | Resolver calls one walk may make. Bounds the work the byte budget cannot: a target is resolved before its size is known, and a target that fails to resolve is never charged. |
+| `maxResolverCalls` | `1000` | Resolver calls one walk may make. 1000 is also the highest value: one expansion tests at most 1,000 includes, refused ones included, and reports every further one as `include-budget`. Bounds the work the byte budget cannot: a target is resolved before its size is known, and a target that fails to resolve is never charged. |
 
-A `maxDepth` or `maxBytes` above the highest value counts as the highest value. A limit that is
+A `maxDepth`, `maxBytes` or `maxResolverCalls` above the highest value counts as the highest value. A limit that is
 negative or not a whole number is ignored, and the default applies. Both cases write a warning to
 the log.
 

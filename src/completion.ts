@@ -304,13 +304,12 @@ type CaptionIds = { items: Array<{ id: string; detail: string }>, decided: Reado
  */
 function resolvableCaptionIds(source: string, includes: IncludeOptions | undefined): CaptionIds {
   try {
-    if (!includes?.resolver) return { items: labelled(captionTargets(resolvedDocument(source))), decided: new Set() }
     // `source` arrives with normalized line endings, as the merge reads them, so root nodes keep their merged twins.
     const root = resolvedDocument(source)
     const targets = captionTargets(root)
-    const ids = captionedIds(root, targets)
     const model = CrossrefModel.of(root, source, includes)
-    if (!model.merged) return { items: labelled(targets), decided: new Set() }
+    // Without a merge an unnumbered host stays open: another file may declare the id.
+    const ids = model.merged ? captionedIds(root, targets) : new Set(targets.flatMap((target) => target.text === null ? [] : [target.id]))
     // Each root id labelled as hover and the render resolve it in the merged document (#745): an included host or
     // heading may win the id, and includes may number a host, unnumbered standalone, or change its caption text.
     const items: Array<{ id: string; detail: string }> = []
@@ -343,15 +342,6 @@ function captionedIds(root: Document, targets: readonly CaptionTarget[]): Set<st
     if (id !== undefined && node.caption !== undefined) ids.add(id)
   })
   return ids
-}
-
-function labelled(targets: readonly CaptionTarget[]): Array<{ id: string; detail: string }> {
-  const resolvable: Array<{ id: string; detail: string }> = []
-  for (const target of targets) {
-    if (target.text === null) continue
-    resolvable.push({ id: target.id, detail: `${target.text} (${target.kind})` })
-  }
-  return resolvable
 }
 
 function footnoteLabels(source: string): string[] {

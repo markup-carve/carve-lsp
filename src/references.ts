@@ -412,7 +412,7 @@ function findDeclarationById(
   collapsed = false,
 ): Declaration | null {
   const crossref = model.crossref
-  // A crossref takes the first numbered host, a fragment link the first rendered host, a collapsed reference the heading.
+  // A crossref takes the first heading or numbered host, a fragment link the first rendered host, a collapsed reference the heading.
   const target = crossref?.target(targetId, xref, collapsed)
   return crossref && target && crossref.reaches(target) ? declarationAt(model, target.pos, target.kind === 'heading' ? 'heading' : 'caption') : null
 }

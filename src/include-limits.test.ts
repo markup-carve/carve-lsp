@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { analyzeCarve } from './analyze.js'
 import { parseWithDiagnostics } from './engine.js'
 import { readIncludeSettings } from './include-settings.js'
-import { ENGINE_MAX_BYTES, ENGINE_MAX_DEPTH, resolveIncludes, v2IncludeConfig } from './includes.js'
+import { ENGINE_MAX_BYTES, ENGINE_MAX_DEPTH, ENGINE_MAX_INCLUDES, resolveIncludes, v2IncludeConfig } from './includes.js'
 import { LspStdioClient } from './lsp-stdio-client.js'
 
 const serverPath = fileURLToPath(new URL('./server.js', import.meta.url))
@@ -24,16 +24,21 @@ test('the ceilings are the ones the engine enforces', () => {
   assert.doesNotThrow(run({ bytes: ENGINE_MAX_BYTES, depth: ENGINE_MAX_DEPTH }))
   assert.throws(run({ bytes: ENGINE_MAX_BYTES + 1 }))
   assert.throws(run({ depth: ENGINE_MAX_DEPTH + 1 }))
+  const refused = (count: number) => parseWithDiagnostics('{{ child.crv }}\n\n'.repeat(count), { includes: { resolver: () => ({ text: 'c\n', id: 'child.crv' }) } })
+    .diagnostics.filter((entry) => entry.code === 'include-budget').length
+  assert.equal(refused(ENGINE_MAX_INCLUDES), 0)
+  assert.equal(refused(ENGINE_MAX_INCLUDES + 1), 1)
 })
 
 test('a limit above its ceiling counts as the ceiling and is logged', () => {
   assert.deepEqual(read(JSON.parse('{"maxBytes":1e999}')).logged,
     ['Carve: carve.includes.maxBytes is Infinity, above the maximum; using 8388608.'])
-  assert.deepEqual(read({ maxBytes: 8388609, maxDepth: 100 }), {
-    settings: { enabled: 'auto', maxBytes: 8388608, maxDepth: 16 },
+  assert.deepEqual(read({ maxBytes: 8388609, maxDepth: 100, maxResolverCalls: 2000 }), {
+    settings: { enabled: 'auto', maxBytes: 8388608, maxDepth: 16, maxResolverCalls: 1000 },
     logged: [
       'Carve: carve.includes.maxDepth is 100, above the maximum; using 16.',
       'Carve: carve.includes.maxBytes is 8388609, above the maximum; using 8388608.',
+      'Carve: carve.includes.maxResolverCalls is 2000, above the maximum; using 1000.',
     ],
   })
 })
@@ -50,8 +55,8 @@ test('a limit that is not a whole number from 0 up is ignored and logged', () =>
 })
 
 test('a usable or unset limit is taken as given and logs nothing', () => {
-  assert.deepEqual(read({ maxDepth: 0, maxBytes: 8388608, maxResolverCalls: 2000 }), {
-    settings: { enabled: 'auto', maxDepth: 0, maxBytes: 8388608, maxResolverCalls: 2000 }, logged: [],
+  assert.deepEqual(read({ maxDepth: 0, maxBytes: 8388608, maxResolverCalls: 1000 }), {
+    settings: { enabled: 'auto', maxDepth: 0, maxBytes: 8388608, maxResolverCalls: 1000 }, logged: [],
   })
   assert.deepEqual(read({ maxDepth: null, maxBytes: undefined }), { settings: { enabled: 'auto' }, logged: [] })
 })
@@ -69,7 +74,10 @@ test('limits given to the library directly cannot stop the analysis either', () 
   }
   assert.equal(v2IncludeConfig({ resolver, maxBytes: 10 })?.bytes, 10)
   const many = '{{ child.crv }}\n\n'.repeat(1005)
-  assert.equal(resolveIncludes(many, { resolver, sourcePath: '/main.crv', maxResolverCalls: Infinity }).warnings.length, 0)
+  for (const maxResolverCalls of [undefined, 1000, 2000, Infinity]) {
+    const { warnings } = resolveIncludes(many, { resolver, sourcePath: '/main.crv', maxResolverCalls })
+    assert.deepEqual(warnings.map((warning) => warning.rule), Array(5).fill('include-budget'), String(maxResolverCalls))
+  }
 })
 
 test('the server publishes diagnostics and logs the limit it did not take', async () => {

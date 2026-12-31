@@ -12,7 +12,7 @@ import path, { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { fileSystemResolver } from './include-path.js'
 import type { IncludeSourceCache } from './include-cache.js'
-import { effectiveLimit, ENGINE_MAX_BYTES, ENGINE_MAX_DEPTH, type IncludeOptions } from './includes.js'
+import { effectiveLimit, ENGINE_MAX_BYTES, ENGINE_MAX_DEPTH, ENGINE_MAX_INCLUDES, type IncludeOptions } from './includes.js'
 import { nodeIncludePaths } from './node-include-paths.js'
 
 export interface IncludeSettings {
@@ -40,7 +40,7 @@ export interface IncludeSettings {
   allowedRemoteHosts?: string[]
   maxDepth?: number
   maxBytes?: number
-  /** Resolver calls allowed for one walk. Default 1000. */
+  /** Resolver calls allowed for one walk. Default and maximum 1000. */
   maxResolverCalls?: number
 }
 
@@ -92,7 +92,7 @@ export function readIncludeSettings(raw: unknown, log?: (message: string) => voi
 const LIMITS = [
   ['maxDepth', ENGINE_MAX_DEPTH],
   ['maxBytes', ENGINE_MAX_BYTES],
-  ['maxResolverCalls', undefined],
+  ['maxResolverCalls', ENGINE_MAX_INCLUDES],
 ] as const
 
 type IgnoredRoot = 'blank' | 'no-folder' | 'outside' | 'missing'

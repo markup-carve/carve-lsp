@@ -44,7 +44,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@markup-carve/carve": "0.2.3",
+    "@markup-carve/carve": "0.2.4",
     "@shikijs/core": "^4.6.0",
     "@shikijs/engine-javascript": "^4.6.0",
     "vscode-languageserver": "^9.0.1",
@@ -54,5 +54,8 @@
   "devDependencies": {
     "@types/node": "^22.10.2",
     "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=20.19"
   }
 }

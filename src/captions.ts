@@ -51,7 +51,7 @@ export interface CaptionTarget {
 // walking per lookup made a single hover quadratic in the number of crossrefs.
 const targetsByDoc = new WeakMap<Document, Index>()
 
-/** Every captioned host in the document that carries an id, in source order. */
+/** Every captioned host in the document that carries an id, in the order the engine numbers them. */
 export function captionTargets(doc: Document): readonly CaptionTarget[] {
   return indexed(doc).list
 }
@@ -61,25 +61,17 @@ export function captionTargetById(doc: Document, id: string): CaptionTarget | nu
   return indexed(doc).byId.get(id) ?? null
 }
 
-/** The host a `</#id>` names: the first numbered host, since an unnumbered one renders no crossref (carve-js `numberedXrefAnchors`). */
-export function crossrefTargetById(doc: Document, id: string): CaptionTarget | null {
-  const entry = indexed(doc)
-  return entry.numberedById.get(id) ?? entry.byId.get(id) ?? null
-}
-
-type Index = { list: readonly CaptionTarget[], byId: Map<string, CaptionTarget>, numberedById: Map<string, CaptionTarget> }
+type Index = { list: readonly CaptionTarget[], byId: Map<string, CaptionTarget> }
 
 function indexed(doc: Document): Index {
   let entry = targetsByDoc.get(doc)
   if (!entry) {
     const list = collectTargets(doc)
     const byId = new Map<string, CaptionTarget>()
-    const numberedById = new Map<string, CaptionTarget>()
     for (const target of list) {
       if (!byId.has(target.id)) byId.set(target.id, target)
-      if (target.text !== null && !numberedById.has(target.id)) numberedById.set(target.id, target)
     }
-    entry = { list, byId, numberedById }
+    entry = { list, byId }
     targetsByDoc.set(doc, entry)
   }
   return entry
@@ -88,7 +80,7 @@ function indexed(doc: Document): Index {
 function collectTargets(doc: Document): CaptionTarget[] {
   const targets: CaptionTarget[] = []
   const panels = new Set<unknown>()
-  // Every container is walked, list items and referenced footnote bodies included, in the engine's anchor order.
+  // Every container is walked, list items and referenced footnote bodies included, in the order the engine numbers them.
   for (const node of crossrefScopeNodes(doc)) {
     const block = node as unknown as BlockNode
     if (panels.has(node)) continue

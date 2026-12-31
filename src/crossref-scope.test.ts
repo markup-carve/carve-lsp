@@ -9,9 +9,10 @@ import { scanDocument } from './workspace-index.js'
 
 /*
  * Which host a `</#id>` names follows the engine's anchor order (carve-js
- * `numberedXrefAnchors`, `panelAnchors`): every captioned panel of a numbered
- * group, headings before numbered captions, the main body before referenced
- * footnotes, unreferenced footnotes never. Each case is pinned against `render`.
+ * `numberedXrefAnchors`, `panelAnchors`): headings, numbered captions and every
+ * captioned panel of a numbered group in document order, a footnote body at its
+ * definition, unreferenced footnotes never (C2-A-039). Each case is pinned
+ * against `render`.
  */
 
 const refLine = (source: string): number => source.split('\n').findIndex((line) => line.startsWith('See '))
@@ -48,13 +49,30 @@ test('every captioned panel kind takes its letter and its anchor', () => {
   }
 })
 
-test('a heading sharing an id with a captioned host wins hover and definition', () => {
+test('a heading written before a captioned host of the same id wins hover and definition', () => {
   const source = '{#x}\n# Title\n\n{#x}\n![a](a.png)\n^ Figure #: A\n\nSee </#x>.\n'
   assert.equal(engineText(source, 'x'), 'Title')
   assert.doesNotMatch(hoverText(source, 'x'), /Figure 1/)
   assert.match(hoverText(source, 'x'), /Cross-reference/)
   assert.equal(definitionLine(source, 'x'), 1)
   assert.equal(completions(source).x, 'Heading id')
+})
+
+test('a captioned host written before a heading of the same id wins hover, definition, completion and references', () => {
+  const source = '{#x}\n![a](a.png)\n^ Figure #: A\n\n{#x}\n# Title\n\nSee </#x>.\n'
+  assert.equal(engineText(source, 'x'), 'Figure 1')
+  assert.match(hoverText(source, 'x'), /Resolves to \*\*Figure 1\*\* \(figure\)/)
+  assert.equal(definitionLine(source, 'x'), 1)
+  assert.equal(completions(source).x, 'Figure 1 (figure)')
+  const usages = (line: number) => referencesAt('file:///d.crv', source, { line, character: 2 }, { includeDeclaration: false })?.map((location) => location.range.start.line) ?? []
+  assert.deepEqual(usages(0), [refLine(source)])
+  assert.deepEqual(usages(5), [])
+})
+
+test('a listing written before a panel of the same group wins the id', () => {
+  const source = '{#g}\n::: figure\n- {#x}\n  ```\n  l\n  ```\n  ^ Listing #: L\n\n{#x}\n| t |\n:::\n^ Figure #: G\n\nSee </#x>.\n'
+  assert.equal(engineText(source, 'x'), 'Listing 1')
+  assert.match(hoverText(source, 'x'), /Resolves to \*\*Listing 1\*\*/)
 })
 
 test('a heading in an unreferenced footnote is no anchor', () => {
@@ -69,24 +87,28 @@ test('a heading in an unreferenced footnote is no anchor', () => {
   )
 })
 
-test('a referenced footnote heading still wins over a main-body caption', () => {
+test('a referenced footnote heading wins over a later main-body caption', () => {
   const source = 'Text[^n].\n\n[^n]: {#x}\n    # Noted\n\n{#x}\n![a](a.png)\n^ Figure #: A\n\nSee </#x>.\n'
   assert.equal(engineText(source, 'x'), 'Noted')
   assert.equal(definitionLine(source, 'x'), 3)
 })
 
-test('the main body resolves before a footnote defined above it', () => {
+test('a footnote defined above a main-body host of the same id wins the crossref, not the fragment link', () => {
   const source = 'Text[^n].\n\n[^n]: {#x}\n    ![b](b.png)\n    ^ Figure #: B\n\n{#x}\n![a](a.png)\n^ Figure #: A\n\nSee </#x>.\n'
-  assert.equal(engineText(source, 'x'), 'Figure 1')
-  assert.match(hoverText(source, 'x'), /Resolves to \*\*Figure 1\*\*/)
-  assert.equal(definitionLine(source, 'x'), 7)
+  assert.equal(engineText(source, 'x'), 'Figure 2')
+  assert.match(hoverText(source, 'x'), /Resolves to \*\*Figure 2\*\* \(figure\)/)
+  assert.equal(definitionLine(source, 'x'), 3)
+  // A browser follows the rendered page, where the notes come last.
+  const fragment = `${source}\nOr [l](#x).\n`
+  const line = fragment.split('\n').findIndex((text) => text.startsWith('Or '))
+  assert.equal(definitionAt('file:///d.crv', fragment, { line, character: 8 })?.range.start.line, 7)
 })
 
-test('footnotes resolve in first-reference order, not definition order', () => {
+test('footnotes resolve in definition order, not first-reference order', () => {
   const source = 'Text[^b] and[^a].\n\n[^a]: {#x}\n    ![a](a.png)\n    ^ Figure #: A\n\n[^b]: {#x}\n    | b |\n    ^ Table #: B\n\nSee </#x>.\n'
-  assert.equal(engineText(source, 'x'), 'Table 1')
-  assert.match(hoverText(source, 'x'), /Resolves to \*\*Table 1\*\*/)
-  assert.equal(definitionLine(source, 'x'), 7)
+  assert.equal(engineText(source, 'x'), 'Figure 1')
+  assert.match(hoverText(source, 'x'), /Resolves to \*\*Figure 1\*\*/)
+  assert.equal(definitionLine(source, 'x'), 3)
 })
 
 test('a numbered footnote host wins over an earlier unnumbered main-body host', () => {
@@ -96,13 +118,13 @@ test('a numbered footnote host wins over an earlier unnumbered main-body host', 
   assert.equal(definitionLine(source, 'x'), 3)
 })
 
-test('a snippet counts its footnote references where it is used, not where it is defined', () => {
+test('footnotes a snippet references resolve where they are defined, used or not', () => {
   const unused = '{$name}: Text[^b].\n\nUse[^a] and[^b].\n\n[^a]: {#x}\n    # A\n\n[^b]: {#x}\n    # B\n\nSee </#x>.\n'
   assert.equal(engineText(unused, 'x'), 'A')
   assert.equal(definitionLine(unused, 'x'), 5)
   const used = '{$name}: Text[^b].\n\nUse {{ $name }}[^a].\n\n[^a]: {#x}\n    # A\n\n[^b]: {#x}\n    # B\n\nSee </#x>.\n'
-  assert.equal(engineText(used, 'x'), 'B')
-  assert.equal(definitionLine(used, 'x'), 8)
+  assert.equal(engineText(used, 'x'), 'A')
+  assert.equal(definitionLine(used, 'x'), 5)
 })
 
 test('an unreferenced footnote declares no id to the workspace index', () => {
@@ -138,10 +160,10 @@ test('a chain of snippet uses expands each snippet once', () => {
 test('snippet expansion stops at the engine depth limit and never overflows the stack', () => {
   let source = '{$s0}: end[^b].\n\n'
   for (let level = 1; level <= 2000; level++) source += `{$s${level}}: {{ $s${level - 1} }}\n\n`
-  source += 'Use {{ $s2000 }} then[^a].\n\n[^a]: {#x}\n    # A\n\n[^b]: {#x}\n    # B\n\nSee </#x>.\n'
+  source += 'Use {{ $s2000 }} then[^a].\n\n[^b]: {#x}\n    # B\n\n[^a]: {#x}\n    # A\n\nSee </#x>.\n'
   assert.equal(engineText(source, 'x'), 'A')
   assert.ok(scanDocument('file:///d.crv', source).length > 0)
-  assert.equal(definitionLine(source, 'x'), refLine(source) - 5)
+  assert.equal(definitionLine(source, 'x'), refLine(source) - 2)
 })
 
 test('an unrelated snippet does not revive an unreferenced footnote', () => {
@@ -153,7 +175,7 @@ test('an unrelated snippet does not revive an unreferenced footnote', () => {
 test('a shallower snippet use reaches what a deep one could not', () => {
   let source = '{$s0}: end[^b].\n\n'
   for (let level = 1; level <= 16; level++) source += `{$s${level}}: {{ $s${level - 1} }}\n\n`
-  source += 'Use {{ $s16 }} then {{ $s1 }} then[^a].\n\n[^a]: {#x}\n    # A\n\n[^b]: {#x}\n    # B\n\nSee </#x>.\n'
+  source += 'Use {{ $s16 }} then {{ $s1 }}.\n\n[^a]: {#x}\n    # A\n\n[^b]: {#x}\n    # B\n\nSee </#x>.\n'
   assert.equal(engineText(source, 'x'), 'B')
   assert.equal(definitionLine(source, 'x'), refLine(source) - 2)
 })

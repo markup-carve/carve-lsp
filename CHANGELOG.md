@@ -8,8 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [0.2.5] - 2026-12-31
 
+### Breaking
+
+- Node.js 20.19 or later is required, as in carve-js 0.2.4 (#804).
+- At most 1,000 includes expand in one document. A higher `carve.includes.maxResolverCalls` counts as 1000, and the log names the setting (#817).
+
 ### Fixed
 
+- Cross-references follow carve-js 0.2.4. A shared id reaches the first heading or numbered block that carries it, also in a footnote, and a snippet used only in captions is expanded. Hover, completion, go to definition, references and rename agree with the render (#817).
 - Renaming or moving a file changes only paths: snippets, link titles and query-only links stay as written, and a trailing slash is kept (#801).
 - A file rename no longer sends its edits twice in JetBrains IDEs, where the second edit created the old file again. Links inside a moved folder are updated, and documents below a renamed folder are found under their new name (#802).
 - Rename edits land in the right place in files with a byte order mark, and include paths that start with `#`, contain escapes or are named like a snippet are handled (#803).
@@ -38,6 +44,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Improvements
 
+- Pins carve-js 0.2.4, the 0.2.4 spec and the carve-grammars v0.2.10 grammar. The separator row of a pasted Markdown table is reported as `markdown-table-separator-row` (#804).
 - Code actions answer faster in documents with many tables or findings (#809, #811).
 - `carve.workspaceGraph` edges and `carve.backlinks` results carry the source `range` of the first use, so a client can open the exact position (#797, #799).
 

@@ -1,7 +1,7 @@
 import { type Position, type Range } from 'vscode-languageserver-types'
 import { parse, parseWithLayout, utf8Length, type Document, type Position as SourcePosition } from './engine.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
-import { CrossrefModel, declaresBlockId, rendersOwnId, VERBATIM, type CrossrefTarget } from './crossref-model.js'
+import { CrossrefModel, declaresBlockId, rendersOwnId, VERBATIM, type CrossrefTarget, type XrefCandidate } from './crossref-model.js'
 import { isPanel } from './captions.js'
 import { type IncludeOptions } from './includes.js'
 import { astColumnToCharacter, astOffsetToIndex } from './position.js'
@@ -115,10 +115,18 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
   })
 
   const sites = model.sites
-  // Hosts spelling a number, by id. Where a code include claims an id only an including file can number, the host
-  // first in crossref scope order is the crossref's target.
-  const numberedHosts = new Map<string, Array<{ host: SourcePosition, site?: ReferenceSite }>>()
+  // Headings and hosts spelling a number, by id. Where a code include claims an id only an including file can number,
+  // the crossref's target is elected among them.
+  type Candidate = XrefCandidate & { site?: ReferenceSite }
+  const candidates = new Map<string, Candidate[]>()
   const claimedIds = new Set<string>()
+  // A crossref matches by NFC form, so candidates compete by it.
+  const compete = (entry: Candidate): void => {
+    const form = entry.id.normalize('NFC')
+    const known = candidates.get(form)
+    if (known) known.push(entry)
+    else candidates.set(form, [entry])
+  }
   const rawRefs = new RawReferences(text, lineStarts, positionAt)
   const visit = (node: AstNode, ancestors: readonly AstNode[]): boolean | void => {
     const at = span(node)
@@ -133,28 +141,24 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
       // Only a captioned host, a panel or a code include can draw a number, and a crossref reaches the first numbered one.
       const numberable = node.caption !== undefined || node.type === 'include' || ancestors.some((ancestor) => ancestor.type === 'figure_group')
       const host = crossref.twin(node)?.pos as SourcePosition | undefined
-      // An unresolved numbered code include may draw the number in an including file, unless a heading or an earlier
-      // numbered host wins the id. A host in an unreferenced footnote is only a fallback: a rendered include beats it.
       const xrefTarget = crossref.target(attrId, true)
-      const winner = xrefTarget !== null && (crossref.reaches(xrefTarget) || !crossref.reachesPos(host)) &&
-        (xrefTarget.kind === 'heading' || crossref.precedes(xrefTarget.pos, host))
+      const self = host && { id: attrId, pos: host, heading: false }
       const resolved = host !== undefined && xrefTarget?.pos === crossref.hostPos(host)
-      const claimed = !resolved && !winner && numberedInclude(node)
+      // An unresolved numbered code include may draw the number in an including file, unless an earlier heading or
+      // numbered host wins the id. A host in an unreferenced footnote is only a fallback: a rendered include beats it.
+      const beaten = (): boolean => xrefTarget !== null && self !== undefined && crossref.elect([
+        self, { id: crossref.xrefId(attrId) ?? attrId, pos: xrefTarget.pos, heading: xrefTarget.kind === 'heading' },
+      ]) !== self
+      const claimed = !resolved && numberedInclude(node) && !beaten()
       const xref = numberable && (resolved || claimed)
       const fragment = host !== undefined && crossref.target(attrId, false)?.pos === crossref.hostPos(host)
       // A panel draws its number from its group's caption, any other host (a code include's listing too) from its own.
       const parent = ancestors.at(-1)
       const panel = parent?.type === 'figure_group' && node.type !== 'include' && isPanel(node as Parameters<typeof isPanel>[0])
       const spellsNumber = numberable && numberedCaption(panel ? parent : node)
-      const numbered = spellsNumber && host ? { host } as { host: SourcePosition, site?: ReferenceSite } : undefined
-      // A crossref matches by NFC form, so hosts compete by it.
-      const form = attrId.normalize('NFC')
-      if (numbered) {
-        const hosts = numberedHosts.get(form)
-        if (hosts) hosts.push(numbered)
-        else numberedHosts.set(form, [numbered])
-      }
-      if (claimed) claimedIds.add(form)
+      const numbered: Candidate | undefined = spellsNumber ? self : undefined
+      if (numbered) compete(numbered)
+      if (claimed) claimedIds.add(attrId.normalize('NFC'))
       if (authored) {
         const site: ReferenceSite = {
           kind: 'caption', key: attrId, declaration: true, node, range: range(at.start, at.end), keyRange: authored,
@@ -191,13 +195,15 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
         const owns = (target: CrossrefTarget | null): boolean => own !== undefined && target?.pos === own && crossref.reaches(target)
         const xref = owns(crossref.target(id, true))
         const fragment = owns(crossref.target(id, false))
-        sites.push({
+        const site: ReferenceSite = {
           kind: 'heading', key: id, declaration: true, node, prefix,
           label: inlineText(children) || id,
           range: range(textStart, at.end),
           keyRange: authored,
           ...(authored ? {} : { generated: true }), ...(xref ? { xref } : {}), ...(fragment ? { fragment } : {}),
-        })
+        }
+        sites.push(site)
+        if (own) compete({ id, pos: own as SourcePosition, heading: true, site })
         return
       }
       case 'xref': {
@@ -298,8 +304,8 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
   }
   walkNodes(doc, visit)
   for (const id of claimedIds) {
-    const hosts = numberedHosts.get(id) ?? []
-    const first = hosts.reduce<typeof hosts[number] | undefined>((best, next) => !best || crossref.precedes(next.host, best.host) ? next : best, undefined)
+    const hosts = candidates.get(id) ?? []
+    const first = crossref.elect(hosts)
     for (const { site } of hosts) {
       if (site && site === first?.site) site.xref = true
       else if (site) delete site.xref

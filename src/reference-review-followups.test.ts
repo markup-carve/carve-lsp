@@ -23,13 +23,15 @@ test('a fragment link falls back to the host that owns the id, not a heading tha
   assert.deepEqual(definition('[go](#y)\n', 0, 2, notes), [other, 5])
 })
 
-test('a crossref falls back to the heading that owns the id, not a code include whose id it shares', () => {
+test('a heading and a code include of the same id: a crossref from another file reaches the first in the document', () => {
   const listing = '{#x}\n{{ example.js @code:js }}\n^ Listing #: test\n\n{#x}\n# H\n'
-  assert.deepEqual(definition('See </#x>.\n', 0, 7, listing), [other, 4])
+  assert.deepEqual(definition('See </#x>.\n', 0, 7, listing), [other, 0])
+  const heading = 'Text.\n\n{#x}\n# H\n\n{#x}\n{{ example.js @code:js }}\n^ Listing #: test\n'
+  assert.deepEqual(definition('See </#x>.\n', 0, 7, heading), [other, 2])
   // A heading in an unreferenced footnote is only a fallback: the numbered listing keeps the id.
   const hidden = '{#x}\n{{ example.js @code:js }}\n^ Listing #: test\n\n[^n]: {#x}\n    # N\n\n{{ child.crv }}\n'
   assert.deepEqual(definition('See </#x>.\n', 0, 7, hidden), [other, 0])
-  // When the footnote holds both, they render together and the heading wins.
+  // When the footnote holds both, they render together and the first wins, here the heading.
   const both = '[^n]: {#x}\n    # N\n\n    {#x}\n    {{ example.js @code:js }}\n    ^ Listing #: L\n\n{{ child.crv }}\n'
   assert.deepEqual(definition('See </#x>[^n].\n', 0, 7, both), [other, 0])
   // A numbered table after the include does not take the id from it: the render links "Listing 1".

@@ -5,7 +5,7 @@ import { portableIncludePaths } from './include-paths.js'
 import type { IncludeOptions } from './includes.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { normalizeLabel, referenceModel } from './reference-sites.js'
-import { ResolverRecord, withResolver } from './snippet-gate.js'
+import { ResolverRecord, withResolver } from './resolver-record.js'
 import { utf8Length, type Position as SourcePosition } from './engine.js'
 
 /** Apply disjoint source edits in one pass. Positions count UTF-16 code units. */

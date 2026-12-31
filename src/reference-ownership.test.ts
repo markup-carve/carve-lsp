@@ -58,9 +58,9 @@ test('a link in a snippet body the document expands stays a reference (#773)', (
   assert.deepEqual(both(source, { line: 0, character: 2 }), { at: ['0:0', '2:10', '4:5'], request: ['0:0', '2:10', '4:5'] })
 })
 
-test('a snippet used only in a caption expands nothing, so its body holds no reference (#773)', () => {
+test('a snippet used only in a caption expands there, so its body holds a reference (#817)', () => {
   const source = '# x\n\n{$s}: see </#x>\n\n> q\n^ Quote: {{ $s }}\n\nText </#x>.\n'
-  assert.deepEqual(both(source, { line: 0, character: 2 }).request, ['0:0', '7:5'])
+  assert.deepEqual(both(source, { line: 0, character: 2 }).request, ['0:0', '2:10', '7:5'])
 })
 
 test('another file\'s unused snippet body holds no reference either (#773)', () => {
@@ -145,7 +145,7 @@ test('the including render selects definitions and follows note and snippet chai
   assert.deepEqual(run(snippet + '\n\nUse {{ $t }}.', '{$t}: {{ $s }}'), ['doc.crv 2:10'])
   assert.deepEqual(run(snippet + '\n\n[^n]: {{ $s }}\n\nNote[^n].', 'Other.'), ['doc.crv 2:10'])
   assert.deepEqual(run(snippet, '{$t}: first\n\n{$t}: {{ $s }}\n\nUse {{ $t }}.'), [])
-  assert.deepEqual(run(snippet, '> q\n^ Quote: {{ $s }}'), [])
+  assert.deepEqual(run(snippet, '> q\n^ Quote: {{ $s }}'), ['doc.crv 2:10'])
 })
 test('a snippet expanded by both a document and its parent counts once (#773)', () => {
   const book = {
