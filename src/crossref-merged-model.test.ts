@@ -548,6 +548,15 @@ test('a snippet used only in an included caption holds a usage, as the render ex
   assert.deepEqual(spots(found), [[childUri('child.crv'), 0, 12]])
 })
 
+test('a footnote a snippet brings into the caption of a failed code include is the one of the snippet\'s file', () => {
+  const child = '{{ missing.js @code:js }}\n^ {{ $s }} #: Test\n\n[^n]: {#x}\n    # Child\n'
+  const includes = includesOf({ '/book/child.crv': child })
+  const source = '{$s}: Text[^n].\n\n{{ child.crv }}\n\n[^n]: {#x}\n    # Root\n\nSee </#x>.\n'
+  assert.match(rendered(source, includes), /See <a href="#x">Root<\/a>/)
+  const found = definitionAt(ROOT, source, on(source, '</#x>', 3), includes)
+  assert.deepEqual([found?.uri, found?.range.start.line], [ROOT, 5])
+})
+
 test('an included multiline target ends on its own first line', () => {
   const includes = includesOf({ '/book/child.crv': '{#l}\n- a\n- a much longer second item\n' })
   const source = '{{ child.crv }}\n\n[go](#l)\n'

@@ -328,13 +328,7 @@ class ScopeWalk {
     // In a complete document, a code include that produced no code block renders its caption as plain text; its
     // footnote references still number their notes.
     if (this.complete && node.type === 'include' && !Array.isArray(node.children) && (node.options as { code?: unknown } | undefined)?.code !== undefined) {
-      forEachNode(node.caption, (inner) => {
-        if (inner.type === 'inline_footnote') this.queue(inner, scope)
-        // The caption is expanded and numbered all the same.
-        if (inner.type === 'snippet_use') this.sawSnippetUse = true
-        const note = inner.type === 'footnote_ref' && typeof inner.key === 'string' ? scope.lookUp(inner.key) : undefined
-        if (note) this.queue(note, this.scopeOfNote(note, scope))
-      })
+      this.queueCaptionNotes(node.caption, scope)
       return false
     }
     // A definition is no content where it is written; a snippet's body counts where the engine expanded it.
@@ -356,6 +350,23 @@ class ScopeWalk {
       if (note) this.queue(note, this.scopeOfNote(note, scope))
     }
     return true
+  }
+
+  private queueCaptionNotes(caption: unknown, scope: NoteScope): void {
+    forEachNode(caption, (inner) => {
+      // The caption is expanded and numbered all the same.
+      if (inner.type === 'snippet_use') this.sawSnippetUse = true
+      const origin = inner.origin as { kind?: unknown, name?: unknown } | undefined
+      const own = origin?.kind === 'snippet' ? this.snippets.get(String(origin.name))?.scope ?? this.root : scope
+      if (own !== scope) {
+        // A snippet's copy resolves in the file that defines the snippet, everything below it included.
+        this.queueCaptionNotes({ ...inner, origin: undefined }, own)
+        return false
+      }
+      if (inner.type === 'inline_footnote') this.queue(inner, scope)
+      const note = inner.type === 'footnote_ref' && typeof inner.key === 'string' ? scope.lookUp(inner.key) : undefined
+      if (note) this.queue(note, this.scopeOfNote(note, scope))
+    })
   }
 
   // The body of a note is resolved in the scope that defines it.
