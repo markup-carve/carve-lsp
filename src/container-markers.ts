@@ -22,6 +22,8 @@ export interface ContainerMarkers {
 
 const LIST_MARKER = /(?:[-*]|\.(?= |$)|\(?[0-9A-Za-z]+[.)])/y
 const TASK_BOX = /\[[^\]]\](?=[ \t]*$)/
+const QUOTE_SIGNS = /^[ \t>]*/
+const ONLY_QUOTE_SIGNS = /^[ \t]*>[ \t>]*$/
 const LEADING = /^(?:[ \t]|\\?>)*/
 /** Inline nodes that keep the text of each of their lines. */
 const INLINE_VERBATIM = new Set(['code', 'comment', 'critic_comment', 'literal_inline', 'math', 'raw_inline'])
@@ -75,18 +77,29 @@ const REWRITTEN = new Set(['footnote_ref', 'image', 'link'])
 /** Whether a node itself, its children aside, keeps a `>`; without one, each `>` before its lines is a marker. */
 const holdsQuoteSign = (node: AstNode) => JSON.stringify({ ...node, children: undefined }).includes('>')
 
-/** `lines` with the text of `nodes` as plain words, which leaves the containers and the line breaks as they are. */
-function withPlainText(nodes: readonly AstNode[], lines: readonly string[], character: Character): string[] {
-  const plain = [...lines]
-  for (const { pos } of nodes) {
-    for (let line = pos!.startLine! - 1; line < pos!.endLine!; line++) {
-      const text = plain[line]!
-      const from = line === pos!.startLine! - 1 ? character(line, pos!.startColumn ?? 1) : 0
-      const to = line === pos!.endLine! - 1 ? character(line, pos!.endColumn ?? 1) : text.length
-      plain[line] = text.slice(0, from) + text.slice(from, to).replace(/[^\s>]/g, 'x') + text.slice(to)
+/** `lines` with the punctuation of `nodes` escaped: it then opens no block and no inline, so each line break stays in its paragraph. */
+function withEscapedText(nodes: readonly AstNode[], lines: readonly string[], character: Character): string[] {
+  const escaped = [...lines]
+  const ranges = nodes.map(({ pos }) => ({
+    first: pos!.startLine! - 1, start: character(pos!.startLine! - 1, pos!.startColumn ?? 1),
+    last: pos!.endLine! - 1, end: character(pos!.endLine! - 1, pos!.endColumn ?? 1),
+  })).sort((a, b) => a.first - b.first || a.start - b.start || b.last - a.last || b.end - a.end)
+  let done = { last: -1, end: 0 }
+  for (const range of ranges) {
+    // A label or an image inside another one is part of its range.
+    if (range.last < done.last || (range.last === done.last && range.end <= done.end)) continue
+    done = range
+    for (let line = range.first; line <= range.last; line++) {
+      const text = lines[line]!
+      const from = line === range.first ? range.start : QUOTE_SIGNS.exec(text)![0].length
+      const to = line === range.last ? range.end : text.length
+      // A code span ignores escapes, so a backtick could still close an earlier one.
+      // An earlier range on the line has made it longer.
+      const before = escaped[line]!.slice(0, escaped[line]!.length - text.length + from)
+      escaped[line] = before + text.slice(from, to).replace(/`/g, "'").replace(/[!-/:-@[-`{-~]/g, '\\$&') + text.slice(to)
     }
   }
-  return plain
+  return escaped
 }
 
 /** Collects the content column of each line. */
@@ -104,6 +117,8 @@ class ContentColumns {
     const { type, pos } = node
     if (pos?.startLine === undefined || pos.endLine === undefined) return
     if (type === 'soft_break' || type === 'hard_break') {
+      // A backslash at the end of a paragraph is a break without a next line.
+      if (pos.endLine === pos.startLine) return
       this.broken.add(pos.endLine - 1)
       this.set(pos.endLine - 1, this.character(pos.endLine - 1, pos.endColumn ?? 1))
       return
@@ -122,7 +137,7 @@ class ContentColumns {
     })
   }
 
-  /** Adds the lines of labels and image texts; where `>` may be their text, only a tree without that text tells. */
+  /** Adds the lines of labels and image texts; where `>` may be their text, only a tree with that text escaped tells. */
   addRewritten(): void {
     const further = new Set<number>()
     for (const node of this.rewritten) {
@@ -134,8 +149,8 @@ class ContentColumns {
       }
     }
     if (further.size === 0) return
-    walkNodes(resolvedDocument(withPlainText(this.rewritten, this.lines, this.character).join('\n')), ({ type, pos }) => {
-      if ((type !== 'soft_break' && type !== 'hard_break') || pos?.endLine === undefined || !further.has(pos.endLine - 1)) return
+    walkNodes(resolvedDocument(withEscapedText(this.rewritten, this.lines, this.character).join('\n')), ({ type, pos }) => {
+      if ((type !== 'soft_break' && type !== 'hard_break') || pos?.endLine === undefined || pos.endLine === pos.startLine || !further.has(pos.endLine - 1)) return
       this.set(pos.endLine - 1, this.character(pos.endLine - 1, pos.endColumn ?? 1))
     })
   }
@@ -187,8 +202,11 @@ export function containerMarkers(tree: unknown, lines: readonly string[], charac
   const quoted = new Set<number>()
   let done = -1
   for (const { first, last } of quotes) {
+    if (last <= done) continue
     for (let line = Math.max(first, done + 1); line <= last; line++) quoted.add(line)
-    done = Math.max(done, last)
+    done = last
+    // The node of a quote ends at its last line with content; the lines with only markers below are part of it too.
+    while (ONLY_QUOTE_SIGNS.test(lines[done + 1] ?? '')) quoted.add(++done)
   }
   const behind = new Map<number, number>()
   const add = (line: number, at: number) => {

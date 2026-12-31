@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { walkNodes } from './ast-walk.js'
 import { containerMarkers } from './container-markers.js'
 import { cachedSources, clearParseCache, resolvedDocument } from './parse-cache.js'
 import { astColumnToCharacter } from './position.js'
@@ -114,6 +115,35 @@ test('a `>` behind a list marker in a label or an image text is no marker', () =
   }
 })
 
+test('text before a label or an image text opens no block when their lines are read', () => {
+  assert.deepEqual(markersOf('> :::![x\n> > y](u)'), ['0:0 >', '1:0 >'])
+  // An image in the label of a link, and three images that share lines.
+  assert.deepEqual(markersOf('> :::[![x\n> > y](u)\n> z][a\n> > b]'), [0, 1, 2, 3].map((line) => `${line}:0 >`))
+  assert.deepEqual(markersOf('> :::![x\n> > y](u) ![a\n> > b](v) ![c\n> > d](w)'), [0, 1, 2, 3].map((line) => `${line}:0 >`))
+})
+
+test('a backtick in a label or an image text closes no code before it', () => {
+  for (const [open, close] of [['![a', '](u)'], ['[^a', ']'], ['[t][a', ']']]) for (const [before, inside] of [['`', '``'], ['``', '`'], ['$`', '``'], ['`', '`` c ``']]) {
+    assert.deepEqual(markersOf(`> ${before} ${open}\n> > b${inside}${close}`), ['0:0 >', '1:0 >'], before + open + inside)
+  }
+})
+
+test('a backslash at the end of the paragraph leaves the `>` of a label or an image text as text', () => {
+  assert.deepEqual(markersOf('> [^a\n> > b] c\\\n\nz'), ['0:0 >', '1:0 >'])
+  assert.deepEqual(markersOf('> ![a\n> > b](u)\\'), ['0:0 >', '1:0 >'])
+  assert.deepEqual(markersOf('- > ![\n> > ](u)\\'), ['0:0 -', '0:2 >'])
+  assert.deepEqual(markersOf('> a\\\n> > ![b\n> > c](u)'), ['0:0 >', '1:0 >', '2:0 >'])
+})
+
+test('a line with only markers below the content of a quote keeps them behind an unclosed construct', () => {
+  assert.deepEqual(markersOf('::: >\n> *abc\n>\n:::'), ['0:4 >', '1:0 >', '2:0 >'])
+  assert.deepEqual(markersOf('::: note\n> > *abc\n> >\n>\n:::'), ['1:0 >', '1:2 >', '2:0 >', '2:2 >', '3:0 >'])
+  assert.deepEqual(markersOf('> *abc\n>\n> \n\nz'), ['0:0 >', '1:0 >', '2:0 >'])
+  // Here the second `>` is the text of the paragraph.
+  assert.deepEqual(markersOf('> abc\n> >\n>'), ['0:0 >', '1:0 >', '2:0 >'])
+  assert.deepEqual(markersOf('- > *abc\n>\n- b'), ['0:0 -', '0:2 >', '2:0 -'])
+})
+
 test('only a `>` that may be the text of a label or an image needs a second tree', () => {
   const parses = (source: string) => {
     clearParseCache()
@@ -141,6 +171,39 @@ test('labels and image texts over several lines have the markers they were writt
       const operators = new Set(semanticTokens(source).flatMap(({ line, character, length, type }) =>
         type === 'operator' ? Array.from({ length }, (_, at) => `${line}:${character + at}`) : []))
       assert.deepEqual(leadingQuotes(source.split('\n')).filter((at) => operators.has(at)), leadingQuotes([first!, further!, further!]), JSON.stringify(source))
+    }
+  }
+})
+
+const OPENERS = [':::', '::: note', '# h', '- y', '1. y', '| y |', '```', '^ y', '%% y', '---', '{.k}', ': y', '+', 'a`', '`` b', '`c``']
+
+test('block openers around the text of a label or an image do not move its markers', () => {
+  let compared = 0
+  for (const [first, further] of WRAPPERS) for (const [open, close] of [['[^x', ']'], ['[t][x', ']'], ['![x', '](u)']]) {
+    for (const before of [':::', '#', '-', '|', '```', '{', '::: ', '- ', '` ', '`` ']) for (const one of OPENERS) {
+      const source = `${first}${before}${open}\n${further}> ${one}\n${further}> y${close} z`
+      let whole = false
+      walkNodes(resolvedDocument(source), ({ type, pos }) => {
+        if ((type === 'footnote_ref' || type === 'link' || type === 'image') && pos?.startLine === 1 && pos.endLine === 3) whole = true
+      })
+      if (!whole) continue
+      compared++
+      const quotes = markersOf(source).filter((marker) => marker.endsWith('>')).map((marker) => marker.split(' ')[0])
+      assert.deepEqual(quotes, leadingQuotes([first!.replace(/[^>]/g, ' '), further!, further!]), JSON.stringify(source))
+    }
+  }
+  assert.ok(compared > 1000, String(compared))
+})
+
+test('lines with only markers have them below any text and in any block', () => {
+  for (const [first, further] of WRAPPERS.filter(([opener]) => opener!.includes('>'))) for (const fence of ['', '::: >', '::: note']) {
+    if (fence && first!.startsWith('[')) continue
+    for (const text of ['*abc', '_abc', '[abc', '`abc', '![a', 'a[^x', '{% a', '{=a', '# h']) for (const below of [[further!], [further!.trimEnd(), further!]]) {
+      const body = [first!, ...below]
+      const source = [...(fence ? [fence] : []), first + text, ...below, ...(fence ? [':::'] : [])].join('\n')
+      const quotes = markersOf(source).filter((marker) => marker.endsWith('>')).map((marker) => marker.split(' ')[0])
+      const wanted = leadingQuotes([...(fence ? [''] : []), ...body.map((prefix) => prefix.replace(/[^>]/g, ' '))])
+      assert.deepEqual(quotes, [...(fence === '::: >' ? ['0:4'] : []), ...wanted], JSON.stringify(source))
     }
   }
 })
