@@ -73,6 +73,12 @@ export function implicitKey(text: string): string {
 
 let lastPlain: ReferenceModel | undefined
 let lastSource: string | undefined
+let built = 0
+
+/** Test seam: how many models were built so far. */
+export function modelsBuilt(): number {
+  return built
+}
 
 /**
  * The model of `source` without includes, kept for the last source, so the index scan and a rename share one parse.
@@ -88,6 +94,7 @@ export function plainModel(source: string): ReferenceModel {
 
 /** With `includes`, crossref sites (ids, scope, collapsed targets) read the merged document the render uses. */
 export function referenceModel(source: string, includes?: IncludeOptions): ReferenceModel {
+  built += 1
   const text = source.replace(/\r\n?/g, '\n')
   const lines = text.split('\n')
   const lineStarts = [0]
