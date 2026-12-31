@@ -8,10 +8,9 @@ import {
   type Position as SourcePosition,
 } from './engine.js'
 import { astColumnToCharacter, characterToAstColumn, sourceLines } from './position.js'
-import { crossrefTargetById, type CaptionTarget } from './captions.js'
+import { captionTargetById, type CaptionTarget } from './captions.js'
 import { colonFenceHover } from './colon-fences.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
-import { anchorHeadingId, crossrefScopeNodes } from './crossref-scope.js'
 import { resolvedDocument } from './parse-cache.js'
 import { CrossrefModel } from './crossref-model.js'
 import { legacyCitationGroups } from './legacy-citation-groups.js'
@@ -138,13 +137,14 @@ function astHoverAt(doc: Document, position: Position, lines: string[], crossref
   // A crossref's help depends on what the id NAMES, so the whole document is in
   // scope for it while every other rule reads one node. It is looked up through
   // this resolver rather than from inside the inline walk.
-  // A heading that carries the id wins it, as in definition and references (the engine renders the heading).
   const resolveRef: RefResolver = (id, node) => {
     const model = crossref()
     // A reference in a shadowed snippet body or an unreferenced footnote renders nothing.
     if (model.merged && !model.anchored(node as AstNode)) return null
-    const tree = model.targets
-    return documentHeadingIds(tree).has(id) ? null : crossrefTargetById(tree, id)
+    const target = model.target(id, true)
+    // An unnumbered host is no crossref target; the help says so.
+    if (!target) return captionTargetById(model.targets, id)
+    return target.kind === 'caption' ? target.node : null
   }
   // Every node, footnote bodies and line blocks included.
   walkNodes(doc, (node) => {
@@ -266,22 +266,6 @@ function inlineContents(node: InlineNode, resolveRef: RefResolver): string | nul
 }
 
 type RefResolver = (id: string, node: InlineNode) => CaptionTarget | null
-
-// One walk per parsed tree, like the caption index: hover runs on every cursor move.
-const headingIdsByDoc = new WeakMap<Document, Set<string>>()
-
-function documentHeadingIds(doc: Document): Set<string> {
-  const cached = headingIdsByDoc.get(doc)
-  if (cached) return cached
-  const ids = new Set<string>()
-  headingIdsByDoc.set(doc, ids)
-  for (const node of crossrefScopeNodes(doc)) {
-    if (node.type !== 'heading') continue
-    const id = anchorHeadingId(doc, node as { attrs?: { id?: string }; generatedId?: string })
-    if (id) ids.add(id)
-  }
-  return ids
-}
 
 /**
  * A `</#id>` used to fall through this switch entirely, so the LEXICAL rules

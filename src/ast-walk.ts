@@ -25,7 +25,10 @@ export function walkNodes(root: unknown, visit: (node: AstNode, ancestors: reado
     const typed = typeof node.type === 'string'
     if (typed && visit(node, ancestors) === false) return
     if (typed) ancestors.push(node)
-    for (const [name, child] of Object.entries(node)) if (name !== 'pos' && name !== 'attrs') walk(child)
+    for (const name in node) {
+      const child = node[name]
+      if (typeof child === 'object' && child !== null && name !== 'pos' && name !== 'attrs') walk(child)
+    }
     if (typed) ancestors.pop()
   }
   walk(root)

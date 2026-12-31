@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { prepareRenameRequest, renameRequest } from './rename-request.js'
 import { WorkspaceIndex } from './workspace-index.js'
+import { modelsBuilt } from './reference-sites.js'
 import { render } from './engine.js'
 import { v2IncludeConfig } from './includes.js'
 import type { IncludeResolved, IncludeResolver } from './include-path.js'
@@ -238,4 +239,22 @@ test('a stale disk alias of an open file takes no name', () => {
     { canonical, openUris: ['file:///alias.crv', 'file:///real.crv'] })
   assert.equal(prepared('file:///alias.crv'), null)
   assert.equal(prepared('file:///real.crv')?.placeholder, 'a')
+})
+
+test('a rename reuses the model of the index scan and builds only the edited one', () => {
+  const source = '## S\n\nSee </#S> and [S][] and note[^n].\n\n[^n]: Note taken.\n\n## T\n'
+  const index = new WorkspaceIndex()
+  index.update(ROOT, source, 1)
+  const builds = (run: () => void): number => {
+    const before = modelsBuilt()
+    run()
+    return modelsBuilt() - before
+  }
+  const heading = { line: 2, character: 7 }
+  const note = { line: 4, character: 3 }
+  assert.equal(builds(() => index.tokens(ROOT)), 1)
+  assert.equal(builds(() => assert.equal(prepareRenameRequest(index, ROOT, source, heading)?.placeholder, 'S')), 0)
+  assert.equal(builds(() => assert.equal(renameRequest(index, ROOT, source, heading, 'renamed')?.changes?.[ROOT]?.length, 2)), 1)
+  assert.equal(builds(() => assert.equal(renameRequest(index, ROOT, source, heading, 'T'), null)), 0)
+  assert.equal(builds(() => assert.equal(renameRequest(index, ROOT, source, note, 'taken')?.changes?.[ROOT]?.length, 2)), 1)
 })

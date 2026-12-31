@@ -208,8 +208,6 @@ function groupAt(uri: string, model: Lookup, position: Position, context: Refere
     // A listing's id declares inside its verbatim span; other verbatim text answers nothing.
     const listing = listingDeclaredAt(model, position.line)
     if (listing === null) return null
-    // A heading that reuses the id wins it, and the listing then declares nothing.
-    if (findDeclarationById(model, listing.id)?.kind !== 'caption') return null
     return collectRefs(uri, model, listing.id, { ...rootDeclaration(listing.line, 'caption'), host: listing.host }, context)
   }
 
@@ -314,8 +312,6 @@ function resolveCaptionDeclarationGroup(
 ): Location[] | null {
   const declared = captionIdDeclaredAt(model, position)
   if (declared === null) return null
-  // A heading that reuses the id owns its references; this line declares nothing.
-  if (findDeclarationById(model, declared.id)?.kind !== 'caption') return null
   return collectRefs(uri, model, declared.id, { ...rootDeclaration(declared.line, 'caption'), host: declared.host }, context)
 }
 
@@ -412,7 +408,7 @@ function findDeclarationById(
   collapsed = false,
 ): Declaration | null {
   const crossref = model.crossref
-  // A crossref takes the first numbered host, a fragment link the first rendered host, a collapsed reference the heading.
+  // A crossref takes the first heading or numbered host, a fragment link the first rendered host, a collapsed reference the heading.
   const target = crossref?.target(targetId, xref, collapsed)
   return crossref && target && crossref.reaches(target) ? declarationAt(model, target.pos, target.kind === 'heading' ? 'heading' : 'caption') : null
 }

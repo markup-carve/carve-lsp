@@ -1,7 +1,7 @@
 import type { TextEdit } from 'vscode-languageserver-types'
 import { AnchorIdentity } from './anchor-identity.js'
 import { crossrefScopeNodes } from './crossref-scope.js'
-import { referenceModel } from './reference-sites.js'
+import { plainModel, referenceModel } from './reference-sites.js'
 import { edited, introducesDuplicate } from './anchor-replay.js'
 import type { MergedAnchors } from './merged-anchors.js'
 import { scanDocument, type IndexedToken, type WorkspaceIndex } from './workspace-index.js'
@@ -62,11 +62,11 @@ export class AnchorEdits {
     if (source === undefined) return false
     const before = this.index.tokens(uri).filter(anchor)
     const text = edited(source, changes)
-    const original = referenceModel(source)
+    const original = plainModel(source)
     const updatedModel = referenceModel(text)
     if (original.crossref && updatedModel.crossref && introducesDuplicate(original.crossref, updatedModel.crossref)) return false
     if (source.includes('[') && labelBindings(original) !== labelBindings(updatedModel)) return false
-    const after = scanDocument(uri, text).filter(anchor)
+    const after = scanDocument(uri, text, false, updatedModel).filter(anchor)
     if (before.length !== after.length) return false
     return before.every((host, i) => {
       const updated = after[i]!

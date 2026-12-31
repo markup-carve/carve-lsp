@@ -1,6 +1,7 @@
 import { SemanticTokensBuilder, type SemanticTokens } from 'vscode-languageserver/node.js'
 import { type Document, type Position } from './engine.js'
-import { grammarTokens, type GrammarToken } from './grammar-tokens.js'
+import { containerMarkers, type ContainerMarker, type ContainerMarkers } from './container-markers.js'
+import { grammarTokens, type GrammarToken, type IncludeSpan, type ParagraphSpan } from './grammar-tokens.js'
 import { resolvedDocument } from './parse-cache.js'
 import { astColumnToCharacter, astOffsetToIndex } from './position.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
@@ -75,17 +76,18 @@ export interface SemanticOptions {
  * enabled extensions. Those become `keyword` inside the grammar's `property` run.
  */
 export function semanticTokens(source: string, options: SemanticOptions = {}): Token[] {
-  let tokens = fromGrammar(source)
+  let tokens: Token[] | undefined
   let keywords: Token[] = []
   try {
     const doc = resolvedDocument(source)
     keywords = treeKeywords(doc, source, options)
-    tokens = withSnippets(tokens, doc, source)
+    const spans = treeSpans(doc, source)
+    tokens = withSnippets(withMarkers(fromGrammar(source, spans), spans.containers.markers, source.replace(/\r\n?/g, '\n').split('\n')), doc, source)
   } catch {
     // A source the engine refuses still gets the grammar's tokens.
   }
   return withoutOverlaps(
-    splitProperties(tokens, keywords).sort((a, b) => a.line - b.line || a.character - b.character || b.length - a.length),
+    splitProperties(tokens ?? fromGrammar(source), keywords).sort((a, b) => a.line - b.line || a.character - b.character || b.length - a.length),
   )
 }
 
@@ -178,10 +180,62 @@ function mappedType(scopes: string[], text: string): Mapped {
   return mapped
 }
 
-function fromGrammar(source: string): Token[] {
+interface TreeSpans {
+  includes: IncludeSpan[]
+  paragraphs: ParagraphSpan[]
+  containers: ContainerMarkers
+}
+
+/** The includes, paragraphs and container markers of the tree; a line grammar cannot see that a line continues a paragraph. */
+function treeSpans(doc: Document, source: string): TreeSpans {
+  // A lone CR is text to the engine but a line break to the client and to the include pass.
+  const tree = /\r(?!\n)/.test(source) ? resolvedDocument(source.replace(/\r\n?/g, '\n')) : doc
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
-  const pieces = grammarTokens(source)
+  // The engine does not count a byte order mark.
+  const character = (line: number, column: number) => {
+    const text = lines[line] ?? ''
+    const mark = line === 0 && text.startsWith('\uFEFF') ? 1 : 0
+    return mark + astColumnToCharacter(text.slice(mark), column)
+  }
+  const containers = containerMarkers(tree, lines, character)
+  const spans: TreeSpans = { includes: [], paragraphs: [], containers }
+  if (!source.includes('{{')) return spans
+  walkNodes(tree, (node, ancestors) => {
+    if ((node.type !== 'include' && node.type !== 'paragraph') || node.pos?.startLine === undefined || node.pos.endLine === undefined) return
+    const first = node.pos.startLine - 1
+    const span = { first, start: character(first, node.pos.startColumn ?? 1), last: node.pos.endLine - 1 }
+    if (node.type === 'paragraph') {
+      // A captioned one is an image or a formula, whose caption the grammar reads from its own state.
+      if (node.caption) return
+      const prefixes: number[] = []
+      for (let line = first + 1; line <= span.last; line++) {
+        const content = containers.content.get(line) ?? 0
+        prefixes.push(containers.placed(line) && lines[line]!.slice(0, content).includes('>') ? content : 0)
+      }
+      const outermost = ancestors.findIndex(({ type }) => type === 'block_quote')
+      const quoteInItem = ancestors.slice(0, Math.max(outermost, 0)).some(({ type }) => type === 'list_item' || type === 'definition_description' || type === 'footnote')
+      spans.paragraphs.push({ ...span, runs: inlineRuns(node), prefixes, quoteInItem })
+      return
+    }
+    const caption = (node.caption as AstNode | undefined)?.pos?.startLine
+    spans.includes.push({ ...span, caption: caption === undefined ? undefined : caption - 1 })
+  })
+  return spans
+}
+
+/** The inline constructs of a paragraph that span several lines; those inside another are covered by it. */
+function inlineRuns(paragraph: AstNode): { first: number; last: number }[] {
+  const children = Array.isArray(paragraph.children) ? paragraph.children as AstNode[] : []
+  return children.flatMap(({ type, pos }) =>
+    type === 'text' || type === 'soft_break' || type === 'hard_break' || pos?.startLine === undefined || pos.endLine === undefined || pos.startLine === pos.endLine
+      ? [] : [{ first: pos.startLine - 1, last: pos.endLine - 1 }])
+}
+
+function fromGrammar(source: string, spans?: TreeSpans): Token[] {
+  const lines = source.replace(/\r\n?/g, '\n').split('\n')
+  const pieces = grammarTokens(source, spans?.includes, spans?.paragraphs)
   const runs: Token[] = []
+  const markers = new Set(spans?.containers.markers.map(({ line, character }) => `${line}:${character}`))
   for (let index = 0; index < pieces.length; index++) {
     const token = pieces[index]!
     const text = lines[token.line]!.slice(token.start, token.end)
@@ -191,6 +245,13 @@ function fromGrammar(source: string): Token[] {
       push(runs, token.line, token.start + 2, definition.label, 'type')
       push(runs, token.line, token.start + 2 + definition.label, 2, 'operator')
       index = definition.next - 1
+      continue
+    }
+    if (has(token.scopes, 'punctuation.definition.quote') && spans?.containers.placed(token.line)) {
+      // The grammar takes `>` that are text into one token with the markers before them.
+      let end = token.end
+      while (end > token.start && !markers.has(`${token.line}:${end - 1}`)) end--
+      if (end > token.start) push(runs, token.line, token.start, end - token.start, 'operator')
       continue
     }
     const mapped = mappedType(token.scopes, text)
@@ -207,12 +268,42 @@ function fromGrammar(source: string): Token[] {
   }
   // Spaces and tabs at either end of a run carry no color: a fence closer's indent is no part of its marker.
   const tokens: Token[] = []
-  for (const run of runs) {
-    const text = lines[run.line]!.slice(run.character, run.character + run.length)
-    const start = run.character + text.length - text.trimStart().length
-    push(tokens, run.line, start, text.trim().length, run.type, run.modifiers)
-  }
+  for (const run of runs) pushTrimmed(tokens, lines, run)
   return tokens
+}
+
+function pushTrimmed(tokens: Token[], lines: readonly string[], { line, character, length, type, modifiers }: Token): void {
+  const text = lines[line]!.slice(character, character + length)
+  push(tokens, line, character + text.length - text.trimStart().length, text.trim().length, type, modifiers)
+}
+
+/** `tokens` with each marker of a container in its own type. */
+function withMarkers(tokens: Token[], markers: readonly ContainerMarker[], lines: readonly string[]): Token[] {
+  const out: Token[] = []
+  let next = 0
+  const before = (line: number, character: number) => {
+    const marker = markers[next]
+    return marker && (marker.line < line || (marker.line === line && marker.character < character)) ? marker : undefined
+  }
+  for (const token of tokens) {
+    let start = token.character
+    const end = start + token.length
+    for (let marker = before(token.line, start); marker; marker = before(token.line, start)) {
+      out.push({ ...marker })
+      next++
+      if (marker.line === token.line) start = Math.max(start, marker.character + marker.length)
+    }
+    for (let marker = before(token.line, end); marker; marker = before(token.line, end)) {
+      next++
+      if (token.type === marker.type) continue
+      pushTrimmed(out, lines, { ...token, character: start, length: marker.character - start })
+      out.push({ ...marker })
+      start = marker.character + marker.length
+    }
+    pushTrimmed(out, lines, { ...token, character: start, length: end - start })
+  }
+  for (; next < markers.length; next++) out.push({ ...markers[next]! })
+  return out
 }
 
 // The whitespace piece before pieces[index] lies inside a construct (a meta scope) the piece shares.
@@ -251,9 +342,8 @@ const SNIPPET_TEXT = /\{\$|\{\{ +\$/
  */
 function withSnippets(tokens: Token[], doc: Document, source: string): Token[] {
   if (!SNIPPET_TEXT.test(source)) return tokens
-  const text = source.replace(/\r\n?/g, '\n')
-  const starts = [0]
-  for (let index = 0; index < text.length; index += 1) if (text[index] === '\n') starts.push(index + 1)
+  // The tree counts offsets in the source as written, so no line ending is normalized.
+  const starts = [0, ...Array.from(source.matchAll(/\r\n?|\n/g), (ending) => ending.index + ending[0].length)]
   const lineOf = (index: number): number => {
     let low = 0
     let high = starts.length - 1
@@ -271,12 +361,12 @@ function withSnippets(tokens: Token[], doc: Document, source: string): Token[] {
     if (node.type !== 'snippet_definition' && node.type !== 'snippet_use') return
     const name = typeof node.name === 'string' ? node.name : ''
     if (node.pos?.startOffset === undefined || node.pos.endOffset === undefined || !name) return false
-    const end = astOffsetToIndex(text, node.pos.endOffset)
+    const end = astOffsetToIndex(source, node.pos.endOffset)
     if (node.type === 'snippet_use') {
-      const start = astOffsetToIndex(text, node.pos.startOffset)
+      const start = astOffsetToIndex(source, node.pos.startOffset)
       const line = lineOf(start)
       const character = start - starts[line]!
-      const dollar = text.indexOf('$', start) - starts[line]!
+      const dollar = source.indexOf('$', start) - starts[line]!
       push(snippet, line, character, 2, 'operator')
       push(snippet, line, dollar, name.length + 1, 'variable')
       push(snippet, line, end - starts[line]! - 2, 2, 'operator')
@@ -286,14 +376,14 @@ function withSnippets(tokens: Token[], doc: Document, source: string): Token[] {
     // The marker is the definition's last line; its value starts after `: `.
     const line = lineOf(end)
     const lineStart = starts[line]!
-    if (!text.startsWith(`{$${name}`, lineStart)) return
+    if (!source.startsWith(`{$${name}`, lineStart)) return
     const first = (Array.isArray(node.children) ? node.children as AstNode[] : []).find((child) => child.pos?.startOffset !== undefined)
-    const colon = first ? astOffsetToIndex(text, first.pos!.startOffset!) - 2 - lineStart : -1
-    if (colon < 2 + name.length || text[lineStart + colon] !== ':') return
+    const colon = first ? astOffsetToIndex(source, first.pos!.startOffset!) - 2 - lineStart : -1
+    if (colon < 2 + name.length || source[lineStart + colon] !== ':') return
     push(covers, line, 0, colon + 1, 'operator')
     push(snippet, line, 0, 2, 'operator')
     push(snippet, line, 2, name.length, 'variable', ['declaration'])
-    const tail = text.slice(lineStart + 2 + name.length, lineStart + colon)
+    const tail = source.slice(lineStart + 2 + name.length, lineStart + colon)
     if (tail === '}') {
       push(snippet, line, 2 + name.length, 2, 'operator')
     } else {

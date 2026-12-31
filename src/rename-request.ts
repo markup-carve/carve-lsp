@@ -5,7 +5,7 @@ import { anchorFiles, MergedAnchors } from './merged-anchors.js'
 import { type Position, type Range, type WorkspaceEdit } from 'vscode-languageserver-types'
 import { labelRenamePreserves, prepareRename, renameEdits } from './rename.js'
 import { scanFileDependencies } from './incoming-files.js'
-import { contains, referenceModel, siteAt, type ReferenceModel, type ReferenceSite } from './reference-sites.js'
+import { contains, plainModel, referenceModel, siteAt, type ReferenceModel, type ReferenceSite } from './reference-sites.js'
 import { holdsInclude } from './crossref-model.js'
 import { type IndexedToken, type WorkspaceIndex } from './workspace-index.js'
 import { type IncludeOptions } from './includes.js'
@@ -30,7 +30,7 @@ class RenameContext {
   }
 
   get plain(): ReferenceModel {
-    this.#plain ??= referenceModel(this.source)
+    this.#plain ??= plainModel(this.source)
     return this.#plain
   }
 
@@ -128,7 +128,7 @@ export function prepareRenameRequest(
   const context = RenameContext.of(source, includes)
   const renamer = renamerAt(context, index, uri, position)
   if (renamer === 'none') return null
-  const plain = renamer === 'any' ? context?.plain ?? referenceModel(source) : undefined
+  const plain = renamer === 'any' ? context?.plain ?? plainModel(source) : undefined
   const local = plain ? prepareRename(source, position, plain) : null
   let incomingOwner = false
   if (incoming?.includesFor && index.mayInclude) {
@@ -226,7 +226,7 @@ export function renameRequest(
   const kept = edit && withoutHeadingLabels(context, uri, position, edit)
   if (!kept?.changes || !cursor) return kept
   if (cursor.kind === 'footnote' || cursor.kind === 'linkref') {
-    return labelRenamePreserves(source, () => context?.plain ?? referenceModel(source), cursor.kind, kept.changes[uri] ?? [], newName) ? kept : null
+    return labelRenamePreserves(source, () => context?.plain ?? plainModel(source), cursor.kind, kept.changes[uri] ?? [], newName) ? kept : null
   }
   if (cursor.kind === 'citation' || cursor.kind === 'snippet') {
     return takenName(index, cursor, newName, Object.keys(kept.changes), merged, canonical) ? null : kept

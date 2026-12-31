@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { renameRequest } from './rename-request.js'
 import { definitionRequest } from './definition-request.js'
 import { referencesRequest, type IncomingOptions } from './references-request.js'
 import { WorkspaceIndex } from './workspace-index.js'
@@ -23,13 +24,15 @@ test('a fragment link falls back to the host that owns the id, not a heading tha
   assert.deepEqual(definition('[go](#y)\n', 0, 2, notes), [other, 5])
 })
 
-test('a crossref falls back to the heading that owns the id, not a code include whose id it shares', () => {
+test('a heading and a code include of the same id: a crossref from another file reaches the first in the document', () => {
   const listing = '{#x}\n{{ example.js @code:js }}\n^ Listing #: test\n\n{#x}\n# H\n'
-  assert.deepEqual(definition('See </#x>.\n', 0, 7, listing), [other, 4])
+  assert.deepEqual(definition('See </#x>.\n', 0, 7, listing), [other, 0])
+  const heading = 'Text.\n\n{#x}\n# H\n\n{#x}\n{{ example.js @code:js }}\n^ Listing #: test\n'
+  assert.deepEqual(definition('See </#x>.\n', 0, 7, heading), [other, 2])
   // A heading in an unreferenced footnote is only a fallback: the numbered listing keeps the id.
   const hidden = '{#x}\n{{ example.js @code:js }}\n^ Listing #: test\n\n[^n]: {#x}\n    # N\n\n{{ child.crv }}\n'
   assert.deepEqual(definition('See </#x>.\n', 0, 7, hidden), [other, 0])
-  // When the footnote holds both, they render together and the heading wins.
+  // When the footnote holds both, they render together and the first wins, here the heading.
   const both = '[^n]: {#x}\n    # N\n\n    {#x}\n    {{ example.js @code:js }}\n    ^ Listing #: L\n\n{{ child.crv }}\n'
   assert.deepEqual(definition('See </#x>[^n].\n', 0, 7, both), [other, 0])
   // A numbered table after the include does not take the id from it: the render links "Listing 1".
@@ -95,4 +98,12 @@ test('without an open buffer, the later disk read of a file answers for it, unde
   const deeper = { canonical: (file: string) => file.replace('/links/linked.crv', '/top.crv') }
   const linked: Array<[string, string, string?]> = [...indexed.slice(0, 2), ['top.crv', '{{ middle.crv }}\n\nSee </#A>.\n', 'disk:1'], ['links/linked.crv', '{{ middle.crv }}\n\nSee </#A>.\n', 'disk:1']]
   assert.deepEqual(references(book, { line: 2, character: 2 }, linked, deeper), ['top.crv 2:7'])
+})
+
+test('a rename renames the heading a crossref reaches here, though an including file may link a code include before it', () => {
+  const source = '[^n]: {#x}\n    # Hidden\n\n{#x}\n{{ example.js @code:js }}\n^ Listing #: L\n\n{#x}\n# Seen\n\nSee </#x>.\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  const edit = renameRequest(index, uri, source, { line: 10, character: 7 }, 'zz')
+  assert.deepEqual(edit?.changes?.[uri]?.map(({ range }) => range.start.line), [7, 10])
 })

@@ -7,7 +7,7 @@ import { v2IncludeConfig } from './includes.js'
 import type { IncludeResolved, IncludeResolver } from './include-path.js'
 
 /*
- * A caption's snippet copy renders only when the document uses a snippet outside any caption (carve-js 6674, #741).
+ * A caption's snippet renders wherever it is used, also when no snippet is used outside a caption (#817).
  * Every hover label below is checked against carve-js render first.
  */
 
@@ -42,29 +42,29 @@ function agrees(source: string, id: string, expected: string, includes?: Include
   assert.equal(hoverLabel(source, id, includes), expected)
 }
 
-test('a quote caption drops its snippet copy when no snippet is used outside a caption', () => {
-  agrees('{$s}: Foo\n\n{#x}\n> q\n^ {{ $s }} #: Test\n\nSee </#x>.\n', 'x', '1')
+test('a quote caption expands its snippet when no snippet is used outside a caption', () => {
+  agrees('{$s}: Foo\n\n{#x}\n> q\n^ {{ $s }} #: Test\n\nSee </#x>.\n', 'x', 'Foo 1')
 })
 
-test('a table caption drops its snippet copy', () => {
-  agrees('{$s}: Foo\n\n{#t}\n| a |\n^ {{ $s }} #: Test\n\nSee </#t>.\n', 't', '1')
+test('a table caption expands its snippet', () => {
+  agrees('{$s}: Foo\n\n{#t}\n| a |\n^ {{ $s }} #: Test\n\nSee </#t>.\n', 't', 'Foo 1')
 })
 
-test('a figure caption drops its snippet copy', () => {
-  agrees('{$s}: Foo\n\n{#f}\n![a](a.png)\n^ {{ $s }} #: Test\n\nSee </#f>.\n', 'f', '1')
+test('a figure caption expands its snippet', () => {
+  agrees('{$s}: Foo\n\n{#f}\n![a](a.png)\n^ {{ $s }} #: Test\n\nSee </#f>.\n', 'f', 'Foo 1')
 })
 
-test('a listing caption drops its snippet copy', () => {
-  agrees('{$s}: Foo\n\n{#l}\n```\nx\n```\n^ {{ $s }} #: Test\n\nSee </#l>.\n', 'l', '1')
+test('a listing caption expands its snippet', () => {
+  agrees('{$s}: Foo\n\n{#l}\n```\nx\n```\n^ {{ $s }} #: Test\n\nSee </#l>.\n', 'l', 'Foo 1')
 })
 
-test('a dropped snippet copy does not join the next caption sequence', () => {
-  agrees('{$s}: Table\n\n| a |\n^ {{ $s }} #: First\n\n{#t}\n| b |\n^ Table #: Second\n\nSee </#t>.\n', 't', 'Table 1')
+test('an expanded snippet label joins the caption sequence', () => {
+  agrees('{$s}: Table\n\n| a |\n^ {{ $s }} #: First\n\n{#t}\n| b |\n^ Table #: Second\n\nSee </#t>.\n', 't', 'Table 2')
 })
 
-test('an included caption drops its snippet copy and does not shift the root numbering', () => {
+test('an included caption expands its snippet and counts in the root numbering', () => {
   const includes = includesOf({ '/book/child.crv': '{$s}: Table\n\n| a |\n^ {{ $s }} #: First\n' })
-  agrees('{{ child.crv }}\n\n{#t}\n| b |\n^ Table #: Second\n\nSee </#t>.\n', 't', 'Table 1', includes)
+  agrees('{{ child.crv }}\n\n{#t}\n| b |\n^ Table #: Second\n\nSee </#t>.\n', 't', 'Table 2', includes)
 })
 
 test('a snippet used outside any caption keeps the caption copy', () => {
@@ -87,8 +87,8 @@ test('a region selection that pulls a snippet definition from outside its range 
   agrees('{{ child.crv @region:q }}\n\nSee </#x>.\n', 'x', 'Foo 1', includesOf({ '/book/child.crv': child }))
 })
 
-test('a line selection holding its own snippet definition drops the caption copy', () => {
-  agrees('{{ child.crv @lines:1-5 }}\n\nSee </#x>.\n', 'x', '1', includesOf({ '/book/child.crv': `${quoteChild}\nTail.\n` }))
+test('a line selection holding its own snippet definition expands the caption snippet', () => {
+  agrees('{{ child.crv @lines:1-5 }}\n\nSee </#x>.\n', 'x', 'Foo 1', includesOf({ '/book/child.crv': `${quoteChild}\nTail.\n` }))
 })
 
 test('a section counts a snippet use its file holds outside the section', () => {
@@ -96,37 +96,37 @@ test('a section counts a snippet use its file holds outside the section', () => 
   agrees('{$s}: Foo\n\n{{ child.crv #B }}\n\nSee </#x>.\n', 'x', 'Foo 1', includesOf({ '/book/child.crv': child }))
 })
 
-test('a section whose file uses snippets only in captions drops the caption copy', () => {
+test('a section whose file uses snippets only in captions expands them', () => {
   const child = '# A\n\n| a |\n^ {{ $s }} #: A\n\n# B\n\n{#x}\n> q\n^ {{ $s }} #: Test\n'
-  agrees('{$s}: Foo\n\n{{ child.crv #B }}\n\nSee </#x>.\n', 'x', '1', includesOf({ '/book/child.crv': child }))
+  agrees('{$s}: Foo\n\n{{ child.crv #B }}\n\nSee </#x>.\n', 'x', 'Foo 1', includesOf({ '/book/child.crv': child }))
 })
 
-test('a section use the including file turns into a link label does not count', () => {
+test('a section use the including file turns into a link label leaves the caption snippet expanded', () => {
   const child = '# A\n\n![{{ $s }}]\n\n# B\n\nb\n'
   const root = '{$s}: Foo\n\n[{{ $s }}]: img.png\n\n{{ child.crv #B }}\n\n{#x}\n> q\n^ {{ $s }} #: Test\n\nSee </#x>.\n'
-  agrees(root, 'x', '1', includesOf({ '/book/child.crv': child }))
+  agrees(root, 'x', 'Foo 1', includesOf({ '/book/child.crv': child }))
 })
 
-test('crossref completion drops a caption snippet copy the render drops', () => {
+test('crossref completion shows the caption snippet the render expands', () => {
   const source = '{$s}: Foo\n\n{#x}\n> q\n^ {{ $s }} #: Test\n\nSee </#'
-  assert.equal(linkText(`${source}x>.\n`, 'x'), '1')
+  assert.equal(linkText(`${source}x>.\n`, 'x'), 'Foo 1')
   const lines = source.split('\n')
   const items = completionAt(source, { line: lines.length - 1, character: lines.at(-1)!.length })
-  assert.equal(items.find((item) => item.label === 'x')?.detail, '1 (quote)')
+  assert.equal(items.find((item) => item.label === 'x')?.detail, 'Foo 1 (quote)')
 })
 
-test('a line selection that pulls only a footnote holding a use keeps the caption copy dropped', () => {
+test('a line selection that pulls only a footnote holding a use expands the caption snippet', () => {
   const child = '[^a]: {{ $s }}\n\n{#c}\n> q\n^ {{ $s }} #: Test\n'
   const root = '{$s}: Quote\n\n{{ child.crv @lines:3-5 }}\n\n{#x}\n> r\n^ Quote #: Next\n\nSee </#x> and </#c>.\n'
   const includes = includesOf({ '/book/child.crv': child })
-  agrees(root, 'x', 'Quote 1', includes)
-  agrees(root, 'c', '1', includes)
+  agrees(root, 'x', 'Quote 2', includes)
+  agrees(root, 'c', 'Quote 1', includes)
 })
 
-test('a section child ending in an unclosed fence keeps the inherited link label', () => {
+test('a section child ending in an unclosed fence keeps the caption snippet expanded', () => {
   const child = '# A\n\n![{{ $s }}]\n\n# B\n\nb\n\n```\nopen\n'
   const root = '{$s}: Foo\n\n[{{ $s }}]: img.png\n\n{{ child.crv #B }}\n\n{#x}\n> q\n^ {{ $s }} #: Test\n\nSee </#x>.\n'
-  agrees(root, 'x', '1', includesOf({ '/book/child.crv': child }))
+  agrees(root, 'x', 'Foo 1', includesOf({ '/book/child.crv': child }))
 })
 
 test('a section counts its file\'s uses while the root ends in an unclosed fence', () => {
@@ -141,7 +141,13 @@ test('a section counts its file\'s uses below the root frontmatter', () => {
   agrees(root, 'x', 'Foo 1', includesOf({ '/book/child.crv': child }))
 })
 
-test('a file the include budget refused does not open the gate', () => {
+test('a snippet used only in the caption of a failed code include counts in the numbering', () => {
+  const source = '{$s}: Table\n\n{{ missing.js @code:js }}\n^ {{ $s }} #: Test\n\n{#t}\n| a |\n^ Table #: T\n\nSee </#t>.\n'
+  agrees(source, 't', linkText(source, 't', includesOf({}))!, includesOf({}))
+  assert.equal(linkText(source, 't', includesOf({})), 'Table 2')
+})
+
+test('a file the include budget refused leaves the caption snippet expanded', () => {
   const files = {
     '/book/a.crv': '# B\n\n{#x}\n> q\n^ {{ $s }} #: Test\n',
     '/book/big.crv': `${'x'.repeat(80)}\n`,
@@ -149,19 +155,13 @@ test('a file the include budget refused does not open the gate', () => {
   }
   const includes = { ...includesOf(files), maxBytes: 60 }
   const root = '{$s}: Foo\n\n{{ a.crv #B }}\n\n{{ big.crv }}\n\n{{ c.crv }}\n\nSee </#x>.\n'
-  assert.equal(hoverLabel(root, 'x', includes), '1')
+  agrees(root, 'x', 'Foo 1', includes)
 })
 
 test('a file included twice replays each read in its own place', () => {
   const files = { '/book/child.crv': 'Text {{ $s }}.\n\n# B\n\nb\n' }
   const root = '{$s}: Foo\n\n{{ child.crv @lines:1-1 }}\n\n{{ child.crv #B }}\n\n{#x}\n> q\n^ {{ $s }} #: Test\n\nSee </#x>.\n'
   agrees(root, 'x', 'Foo 1', includesOf(files))
-})
-
-test('authored text that looks like probe output does not open the gate', () => {
-  const child = '# A\n\n| a |\n^ {{ $s }} #: A\n\n# B\n\nlspprobemarklspprobevalue\n'
-  const root = '{$s}: Foo\n\n{{ child.crv #B }}\n\n{#x}\n> q\n^ {{ $s }} #: Test\n\nSee </#x>.\n'
-  agrees(root, 'x', '1', includesOf({ '/book/child.crv': child }))
 })
 
 test('a resolver that throws keeps later reads of the same file in their place', () => {
@@ -194,7 +194,7 @@ test('a resolver that reuses its result object replays what each read returned',
   agrees(root, 'x', 'Foo 1', includes)
 })
 
-test('the probe leaves the line after the frontmatter as written', () => {
+test('a dash line after the frontmatter keeps the caption label', () => {
   const child = '# A\n\nUse {{ $s }}.\n\n# B\n\n{#x}\n> q\n^ {{ $s }} #: Test\n'
   const root = '---\ntitle: T\n---\n--- Introduction\n\n{$s}: Foo\n\n{{ child.crv #B }}\n\nSee </#x>.\n'
   agrees(root, 'x', 'Foo 1', includesOf({ '/book/child.crv': child }))
@@ -206,7 +206,7 @@ test('a root with frontmatter and an unclosed fence at its end still gets an ans
   agrees(root, 'x', 'Foo 1', includesOf({ '/book/child.crv': child }))
 })
 
-test('the fallback probe leaves the line after the frontmatter as written', () => {
+test('a dash line after the frontmatter and an unclosed fence keep the caption label', () => {
   const child = '# A\n\nUse {{ $s }}.\n\n# B\n\n{#x}\n> q\n^ {{ $s }} #: Test\n'
   const root = '---\ntitle: T\n---\n--- Introduction\n\n{$s}: Foo\n\n{{ child.crv #B }}\n\nSee </#x>.\n\n```\nopen\n'
   agrees(root, 'x', 'Foo 1', includesOf({ '/book/child.crv': child }))

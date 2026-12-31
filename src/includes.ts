@@ -124,9 +124,9 @@ export interface IncludeOptions {
   includeRoot?: string
   /** The root is the document's own directory: no override or workspace root holds the document. */
   rootFromDirectory?: boolean
-  /** Maximum transitive include depth. Default 16. */
+  /** Maximum transitive include depth. Default and maximum 16. */
   maxDepth?: number
-  /** Total byte budget across the walk. Default max(1 MiB, 8 x root bytes). */
+  /** Total byte budget across the walk. Default and maximum 8 MiB. */
   maxBytes?: number
   /**
    * Resolver calls allowed for one walk. Default 1000, the §19 RECOMMENDED
@@ -239,9 +239,18 @@ function refuse(seam: Seam | undefined, key: string, refusal: Refusal): void {
 }
 
 const RESOLVER_CODES = new Set(['include-not-found', 'include-outside-root', 'include-unreadable'])
-const DEFAULT_MAX_RESOLVER_CALLS = 1000
 const DEFAULT_MAX_WARNINGS = 100
 export const ENGINE_MAX_DEPTH = 16
+export const ENGINE_MAX_BYTES = 8 * 1024 * 1024
+/** The engine tests this many includes in one expansion (C2-N-067), refused ones included; it is no option. */
+export const ENGINE_MAX_INCLUDES = 1000
+
+/** The limit in force for a configured one; undefined leaves the default. The engine throws for a value outside this range. */
+export function effectiveLimit(value: unknown, ceiling = Infinity): number | undefined {
+  if (typeof value !== 'number' || !(value >= 0)) return undefined
+  return Number.isInteger(value) || value === Infinity ? Math.min(value, ceiling) : undefined
+}
+
 // What the engine refuses as non-text (C2-N-011): a NUL or a lone surrogate. It is charged nothing.
 const NON_TEXT = /\0|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
 
@@ -253,8 +262,10 @@ const NON_TEXT = /\0|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uD
 export function v2IncludeConfig(options: IncludeOptions, seam?: Seam): IncludeConfig | undefined {
   const resolver = options.resolver
   if (!resolver) return undefined
-  // The 0.2 option has no resolver-call bound, so the resolver enforces the server's own; a call past it reads as unreadable.
-  const maxCalls = options.maxResolverCalls ?? DEFAULT_MAX_RESOLVER_CALLS
+  // The 0.2 option cannot lower the engine's cap, so the resolver enforces the server's own bound; a call past it reads as unreadable.
+  const maxCalls = effectiveLimit(options.maxResolverCalls, ENGINE_MAX_INCLUDES) ?? ENGINE_MAX_INCLUDES
+  const maxDepth = effectiveLimit(options.maxDepth, ENGINE_MAX_DEPTH)
+  const maxBytes = effectiveLimit(options.maxBytes, ENGINE_MAX_BYTES)
   let calls = 0
   // The 0.2 request names only the including file, not the branch it was
   // reached through, so the stack holds the root and that file: enough to
@@ -308,7 +319,7 @@ export function v2IncludeConfig(options: IncludeOptions, seam?: Seam): IncludeCo
     if (result.id !== options.sourcePath && depth < (depths.get(result.id) ?? Infinity)) depths.set(result.id, depth)
     if (seam) {
       if (!NON_TEXT.test(text)) seam.bytes += utf8Length(text)
-      if (options.maxBytes !== undefined && seam.bytes > options.maxBytes) seam.spent = true
+      if (maxBytes !== undefined && seam.bytes > maxBytes) seam.spent = true
       if (result.watch !== undefined) seam.watch.set(result.id, result.watch)
       if (!seam.documents.has(result.id)) {
         seam.documents.set(result.id, {
@@ -323,8 +334,8 @@ export function v2IncludeConfig(options: IncludeOptions, seam?: Seam): IncludeCo
   return {
     resolver: v2,
     ...(options.sourcePath !== undefined ? { file: options.sourcePath } : {}),
-    ...(options.maxDepth !== undefined ? { depth: Math.min(options.maxDepth, ENGINE_MAX_DEPTH) } : {}),
-    ...(options.maxBytes !== undefined ? { bytes: options.maxBytes } : {}),
+    ...(maxDepth !== undefined ? { depth: maxDepth } : {}),
+    ...(maxBytes !== undefined ? { bytes: maxBytes } : {}),
   }
 }
 

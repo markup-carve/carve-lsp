@@ -338,7 +338,7 @@ test('every part of a construct carries a token', () => {
     ['::: note [Label]\nx\n:::', ['::::operator', 'note:type', '[Label]:string', '::::operator']],
     ['``` js "Title" [L]\nx\n```', ['```:operator', 'js:type', '"Title":string', '[L]:string', '```:operator']],
     ['[@smith2020, p. 3; @b]', ['[:keyword', '@smith2020:variable', ';:operator', '@b:variable', ']:keyword']],
-    ['{{ a.crv #sec @opt=1 }}', ['{{:keyword', 'a.crv:string', '#sec:type', '@opt:variable', '}}:keyword']],
+    ['{{ a.crv #sec @opt }}', ['{{:keyword', 'a.crv:string', '#sec:type', '@opt:variable', '}}:keyword']],
     ['`x`{=html}', ['`x`{=:string', 'html:type', '}:string']],
     ['a -- b... (tm)', ['--:operator', '...:operator', '(tm):operator']],
   ]
@@ -365,4 +365,18 @@ test('every grammar scope maps to a token type or is listed as text', () => {
   const carve = [...names].filter((name) => name.endsWith('.carve'))
   assert.ok(carve.length > 100)
   assert.deepEqual(carve.filter((name) => !text.some((prefix) => name.startsWith(prefix)) && !tokenTypeOf([name], 'x')), [])
+})
+
+test('snippet tokens are the same in a file with CRLF line endings', () => {
+  for (const source of [
+    '{$y}: 1\n\n{{ $y }}\n',
+    '# Tïtle 😀\n\n{$long-name}: a *b* c\n\ntext {{ $long-name }} and *bold {{ $long-name }} text*\n\n> {{ $long-name }}\n',
+    '{.x}\n{$y}: 1\n\n- a\n- {{ $y }}\n',
+  ]) {
+    const expected = semanticTokens(source)
+    assert.ok(expected.some((token) => token.type === 'variable'), source)
+    assert.deepEqual(semanticTokens(source.replaceAll('\n', '\r\n')), expected, source)
+  }
+  assert.deepEqual(semanticTokens('{$y}: 1\r\n\r\n{{ $y }}\r\n').filter(({ line }) => line === 2)
+    .map(({ character, length, type }) => `${character}+${length}:${type}`), ['0+2:operator', '3+2:variable', '6+2:operator'])
 })

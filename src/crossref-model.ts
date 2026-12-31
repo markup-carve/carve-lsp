@@ -1,9 +1,8 @@
 import { type Location } from 'vscode-languageserver-types'
 import { type Document, type Position as SourcePosition } from './engine.js'
 import { type AstNode, walkNodes } from './ast-walk.js'
-import { captionTargets, crossrefTargetById, isPanel, type CaptionTarget } from './captions.js'
-import { anchorHeadingId, crossrefScopeNodes, inCrossrefScope, inExpandedBody, markComplete, reachedCount, rendersNotes, resolvedNode } from './crossref-scope.js'
-import { ResolverRecord, SnippetGate, withResolver } from './snippet-gate.js'
+import { captionTargets, isPanel, type CaptionTarget } from './captions.js'
+import { anchorHeadingId, crossrefScopeNodes, documentPlaces, inCrossrefScope, inExpandedBody, markComplete, reachedCount, rendersNotes, resolvedNode } from './crossref-scope.js'
 import { resolveIncludes, type IncludeOptions, type IncludeResolution } from './includes.js'
 import { portableIncludePaths } from './include-paths.js'
 import { astColumnToCharacter, ByteOffsetIndex, sourceLines } from './position.js'
@@ -19,6 +18,9 @@ export type CrossrefTarget =
 
 // The anchor a crossref links, kept with its node so a lookup does not elect another host of the same spelling.
 type XrefWinner = { id: string, kind: 'heading', node: Heading } | { id: string, kind: 'caption', node: CaptionTarget }
+
+/** A heading or numbered host competing for a crossref, by the id it carries. */
+export type XrefCandidate = { id: string, pos: SourcePosition, heading: boolean }
 
 /**
  * The one tree every crossref feature resolves against (#731). When a resolver is configured and the document
@@ -40,13 +42,9 @@ export class CrossrefModel {
   /** `root` is the standalone parse of `source`. */
   static of(root: Document, source: string, includes: IncludeOptions | undefined): CrossrefModel {
     if (!includes?.resolver || !holdsInclude(root)) return new CrossrefModel(root, null)
-    const record = new ResolverRecord(includes.resolver)
-    // Both passes read the options captured here once.
-    const captured = withResolver(includes, record.recording)
-    const resolution = resolveIncludes(source, captured)
+    const resolution = resolveIncludes(source, includes)
     const tree = resolution.expanded
-    // The probe replays the reads this merge made, so it sees the same files under the same budget.
-    if (tree) markComplete(tree, new SnippetGate(tree, source.replace(/\r\n?/g, '\n'), captured, record))
+    if (tree) markComplete(tree)
     return new CrossrefModel(root, tree ? { tree, resolution, includes } : null)
   }
 
@@ -114,25 +112,19 @@ export class CrossrefModel {
   }
 
   /**
-   * What `id` names. A crossref: a heading first, then the first numbered host. A collapsed reference: the heading
-   * the render linked by its text. A fragment link: whichever element the render gives the id first, as a browser
+   * What `id` names. A crossref: the first heading or numbered host written in the document. A collapsed reference:
+   * the heading the render linked by its text. A fragment link: whichever element the render gives the id first, as a browser
    * follows document order (#738).
    */
   target(id: string, xref: boolean, collapsed = false): CrossrefTarget | null {
-    const doc = this.targets
     if (xref && !collapsed) {
       const winner = this.xrefWinner(id)
       if (winner?.kind === 'heading' && winner.node.pos) return { kind: 'heading', node: winner.node, pos: winner.node.pos }
       if (winner?.kind === 'caption' && winner.node.pos) return { kind: 'caption', node: winner.node, pos: this.authoredAt(winner.node.pos) }
+      return null
     }
     const heading = this.headingIds().get(id)
     if (collapsed) return heading?.pos ? { kind: 'heading', node: heading, pos: heading.pos } : null
-    if (xref) {
-      if (heading?.pos) return { kind: 'heading', node: heading, pos: heading.pos }
-      // A crossref links only a numbered host (carve-js `numberedXrefAnchors`); an unnumbered one stays literal text.
-      const caption = crossrefTargetById(doc, id)
-      return caption?.pos && caption.text !== null ? { kind: 'caption', node: caption, pos: this.authoredAt(caption.pos) } : null
-    }
     const first = this.fragmentIds().get(id)
     return first && first.kind !== 'heading' ? { ...first, pos: this.authoredAt(first.pos) } : first ?? null
   }
@@ -160,20 +152,29 @@ export class CrossrefModel {
   }
 
   /**
-   * The anchor a `</#id>` links: the first heading id, then the first numbered host id, of the same NFC form, the
-   * rendered anchors before a fallback kept only for a file that may include this one.
+   * The anchor a `</#id>` links (carve-js `numberedXrefAnchors`): of the headings and numbered hosts carrying an id,
+   * the first written in the document. Ids that differ but share an NFC form compete in registration order, headings
+   * first. Rendered anchors come before a fallback kept only for a file that may include this one.
    */
   private xrefWinner(id: string): XrefWinner | null {
     if (!this.normalized) {
       const normalized = new Map<string, XrefWinner>()
-      const add = (winner: XrefWinner): void => {
-        const form = winner.id.normalize('NFC')
-        if (!normalized.has(form)) normalized.set(form, winner)
-      }
+      // Read only for an id carried twice: the places cost a walk of the whole tree.
+      const placeOf = (winner: XrefWinner): number => documentPlaces(this.targets).get(winner.node.pos as object) ?? Infinity
       const numbered = captionTargets(this.targets).filter((caption) => caption.text !== null)
       for (const reached of [true, false]) {
-        for (const [anchor, heading] of this.headingIds()) if (this.reachesPos(heading.pos) === reached) add({ id: anchor, kind: 'heading', node: heading })
-        for (const caption of numbered) if (this.reachesPos(caption.pos) === reached) add({ id: caption.id, kind: 'caption', node: caption })
+        const winners = new Map<string, XrefWinner>()
+        const add = (winner: XrefWinner): void => {
+          if (this.reachesPos(winner.node.pos) !== reached) return
+          const known = winners.get(winner.id)
+          if (!known || placeOf(winner) < placeOf(known)) winners.set(winner.id, winner)
+        }
+        for (const { id: anchor, heading } of this.headingAnchors()) add({ id: anchor, kind: 'heading', node: heading })
+        for (const caption of numbered) add({ id: caption.id, kind: 'caption', node: caption })
+        for (const winner of winners.values()) {
+          const form = winner.id.normalize('NFC')
+          if (!normalized.has(form)) normalized.set(form, winner)
+        }
       }
       this.normalized = normalized
     }
@@ -204,13 +205,17 @@ export class CrossrefModel {
   private headingIds(): Map<string, Heading> {
     if (this.headings) return this.headings
     const headings = new Map<string, Heading>()
+    for (const { id, heading } of this.headingAnchors()) if (!headings.has(id)) headings.set(id, heading)
+    this.headings = headings
+    return headings
+  }
+
+  private *headingAnchors(): Iterable<{ id: string, heading: Heading }> {
     for (const node of crossrefScopeNodes(this.targets)) {
       if (node.type !== 'heading') continue
       const id = anchorHeadingId(this.targets, node as { attrs?: { id?: string }; generatedId?: string })
-      if (id !== undefined && !headings.has(id)) headings.set(id, node as unknown as Heading)
+      if (id !== undefined) yield { id, heading: node as unknown as Heading }
     }
-    this.headings = headings
-    return headings
   }
 
   // The first element rendering each id, in output order, for fragment links: a heading, a captioned host (a panel
@@ -271,37 +276,48 @@ export class CrossrefModel {
     return pos !== undefined && this.reachedPositions.has(pos)
   }
 
-  private scopeOrder: Map<object, number> | undefined
+  private orders: { registered: Map<object, number>, written: Map<object, number> } | undefined
+
+  private hostOrders(): { registered: Map<object, number>, written: Map<object, number> } {
+    if (this.orders) return this.orders
+    const registered = new Map<object, number>()
+    const written = new Map(documentPlaces(this.targets))
+    crossrefScopeNodes(this.targets).forEach((node, at) => { if (node.pos && !registered.has(node.pos as object)) registered.set(node.pos as object, at) })
+    walkNodes(this.targets, (node) => {
+      const at = node.pos ? registered.get(node.pos as object) : undefined
+      if (node.type === 'include') {
+        // A code include's target is its directive, which stands where the code block it becomes stands.
+        const block = Array.isArray(node.children) ? (node.children as AstNode[])[0] : undefined
+        const blockAt = block?.pos ? registered.get(block.pos as object) : undefined
+        if (at === undefined && blockAt !== undefined && node.pos) registered.set(node.pos as object, blockAt)
+      }
+      // A group registers its panels with its own caption, before any listing in its body (carve-js `panelAnchors`).
+      if (node.type !== 'figure_group' || at === undefined) return
+      for (const child of (node.children ?? []) as AstNode[]) {
+        if (child.type !== 'include' && child.pos && isPanel(child as Parameters<typeof isPanel>[0])) registered.set(child.pos as object, at)
+      }
+    })
+    return this.orders = { registered, written }
+  }
 
   /**
-   * Whether the host at `pos` comes before the one at `other` in the order a render numbers hosts: crossref scope order
-   * (body, referenced notes, then fallbacks), by source offset when either sits outside the scope.
+   * Which of several headings and numbered hosts a `</#id>` links, as `xrefWinner` elects it: rendered ones before
+   * fallbacks, then the id registered first, then the first of its hosts in the document.
    */
-  precedes(pos: SourcePosition, other: SourcePosition | undefined): boolean {
-    if (other === undefined) return false
-    if (!this.scopeOrder) {
-      const order = new Map<object, number>()
-      crossrefScopeNodes(this.targets).forEach((node, at) => { if (node.pos && !order.has(node.pos as object)) order.set(node.pos as object, at) })
-      // A code include's target is its directive, which stands where the code block it becomes stands.
-      walkNodes(this.targets, (node) => {
-        const block = node.type === 'include' && Array.isArray(node.children) ? (node.children as AstNode[])[0] : undefined
-        const at = block?.pos ? order.get(block.pos as object) : undefined
-        if (at !== undefined && node.pos && !order.has(node.pos as object)) order.set(node.pos as object, at)
-      })
-      // A group registers its panels with its own caption, before any listing in its body (carve-js `panelAnchors`).
-      walkNodes(this.targets, (node) => {
-        const at = node.type === 'figure_group' && node.pos ? order.get(node.pos as object) : undefined
-        if (at === undefined) return
-        for (const child of (node.children ?? []) as AstNode[]) {
-          if (child.type !== 'include' && child.pos && isPanel(child as Parameters<typeof isPanel>[0])) order.set(child.pos as object, at)
-        }
-      })
-      this.scopeOrder = order
+  elect<T extends XrefCandidate>(candidates: readonly T[]): T | undefined {
+    if (candidates.length < 2) return candidates[0]
+    const { registered, written } = this.hostOrders()
+    const precedes = (order: Map<object, number>, a: SourcePosition, b: SourcePosition): boolean => {
+      const at = order.get(a)
+      const other = order.get(b)
+      return at !== undefined && other !== undefined ? at < other : a.startOffset < b.startOffset
     }
-    const at = this.scopeOrder.get(pos)
-    const otherAt = this.scopeOrder.get(other)
-    if (at !== undefined && otherAt !== undefined) return at < otherAt
-    return pos.startOffset !== undefined && other.startOffset !== undefined && pos.startOffset < other.startOffset
+    const first = (among: readonly T[], before: (a: T, b: T) => boolean): T | undefined =>
+      among.reduce<T | undefined>((best, next) => best === undefined || before(next, best) ? next : best, undefined)
+    const reached = candidates.filter(({ pos }) => this.reachesPos(pos))
+    const pool = reached.length > 0 ? reached : candidates
+    const id = first(pool, (a, b) => a.heading === b.heading ? precedes(registered, a.pos, b.pos) : a.heading)?.id
+    return first(pool.filter((candidate) => candidate.id === id), (a, b) => precedes(written, a.pos, b.pos))
   }
 
   /** Whether a root node is the host `id` resolves to. */

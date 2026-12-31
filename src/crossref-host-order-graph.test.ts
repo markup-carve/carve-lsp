@@ -82,14 +82,14 @@ test('the numbered host that wins an id over a claiming include is the one a cro
   assert.ok(labels.includes('x'), labels.join(' '))
 })
 
-test('a body code include written after a referenced note keeps the id over the table in the note (#777)', () => {
+test('a table in a referenced note keeps the id over a body code include written after it (#817)', () => {
   const other = 'Text[^a].\n\n[^a]: {#x}\n    | t |\n    ^ Table #: T\n\n{#x}\n{{ example.js @code:js }}\n^ Listing #: L\n'
   const usage = 'See </#x>.\n'
   const index = indexOf({ [A]: other, [B]: usage })
-  assert.equal(definitionRequest(index, B, usage, { line: 0, character: 7 })?.range.start.line, 6)
+  assert.equal(definitionRequest(index, B, usage, { line: 0, character: 7 })?.range.start.line, 2)
 })
 
-test('numbered hosts of NFC-equivalent ids compete in scope order (#777)', () => {
+test('numbered hosts of NFC-equivalent ids compete in the order the engine registers them (#777)', () => {
   const other = 'Text[^a].\n\n[^a]: {id="Cafe\u0301"}\n    | t |\n    ^ Table #: T\n\n{id="Café"}\n{{ example.js @code:js }}\n^ Listing #: L\n'
   const usage = 'See </#Café>.\n'
   const index = indexOf({ [A]: other, [B]: usage })
@@ -171,12 +171,12 @@ test('a graph edge to an included file names it by the uri the index holds (#779
   assert.deepEqual(edges, [`${top} -> ${child}`])
 })
 
-test('a figure group panel wins its id over a code include in the group body, as the group registers its panels first (#777)', () => {
+test('a code include in a figure group wins its id over a panel written after it (#817)', () => {
   const other = '{#g}\n::: figure\n{#x}\n{{ example.js @code:js }}\n^ Listing #: L\n\n{#x}\n|t|\n^ (b) T\n:::\n^ Figure #: G\n\n{{ child.crv }}\n'
   const usage = 'See </#x>.\n'
   const index = indexOf({ [A]: other, [B]: usage })
-  assert.equal(definitionRequest(index, B, usage, { line: 0, character: 7 })?.range.start.line, 6)
-  assert.deepEqual(index.tokens(A).filter((token) => token.xref).map((token) => token.range.start.line), [0, 6])
+  assert.equal(definitionRequest(index, B, usage, { line: 0, character: 7 })?.range.start.line, 2)
+  assert.deepEqual(index.tokens(A).filter((token) => token.xref).map((token) => token.range.start.line), [0, 2])
 })
 
 test('a graph edge keeps an indexed target uri when another alias of the file is indexed too (#779)', () => {

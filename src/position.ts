@@ -215,8 +215,9 @@ let indexedBytes: ByteOffsetIndex | undefined
 function indexBytes(source: string): ByteOffsetIndex {
   if (source !== indexedSource) {
     indexedBytes = indexedBytes?.patch(source) ?? new ByteOffsetIndex(source)
-    indexedSource = source
   }
+  // An equal copy of the source compares in full, the same string by reference.
+  indexedSource = source
   return indexedBytes!
 }
 

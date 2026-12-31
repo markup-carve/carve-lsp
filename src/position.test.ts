@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { codepointColumnToUtf16, sourceLines, utf16CharToCodepointColumn } from './position.js'
+import { astOffsetToIndex, codepointColumnToUtf16, sourceLines, utf16CharToCodepointColumn } from './position.js'
 
 // An emoji is two UTF-16 code units and one codepoint, so every column after it
 // differs between the two units. Everything below that line is BMP-only, where
@@ -98,4 +98,14 @@ test('the indexed conversions match a codepoint walk on mixed lines', () => {
       assert.equal(utf16CharToCodepointColumn(line, character), walkCharacter(line, character), `${JSON.stringify(line)} character ${character}`)
     }
   }
+})
+
+test('many offsets in an equal copy of the last source do not compare the whole text each time', () => {
+  const source = 'abcdefg\n'.repeat(1_000_000)
+  astOffsetToIndex(source, 0)
+  const copy = Buffer.from(source).toString()
+  const start = process.cpuUsage()
+  for (let at = 0; at < 20_000; at++) assert.equal(astOffsetToIndex(copy, at), at)
+  const { user, system } = process.cpuUsage(start)
+  assert.ok((user + system) / 1000 < 1500, `${(user + system) / 1000} ms`)
 })

@@ -10,6 +10,8 @@ Editor support includes diagnostics, completion, navigation, rename, formatting,
 
 ## Install
 
+Requires Node.js 20.19 or later.
+
 ```sh
 npm install -g @markup-carve/carve-lsp
 ```

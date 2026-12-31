@@ -6,6 +6,49 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-31
+
+### Breaking
+
+- Node.js 20.19 or later is required, as in carve-js 0.2.4 (#804).
+- At most 1,000 includes expand in one document. A higher `carve.includes.maxResolverCalls` counts as 1000, and the log names the setting (#817).
+
+### Fixed
+
+- Cross-references follow carve-js 0.2.4. A shared id reaches the first heading or numbered block that carries it, also in a footnote, and a snippet used only in captions is expanded. Hover, completion, go to definition, references and rename agree with the render (#817).
+- Renaming or moving a file changes only paths: snippets, link titles and query-only links stay as written, and a trailing slash is kept (#801).
+- A file rename no longer sends its edits twice in JetBrains IDEs, where the second edit created the old file again. Links inside a moved folder are updated, and documents below a renamed folder are found under their new name (#802).
+- Rename edits land in the right place in files with a byte order mark, and include paths that start with `#`, contain escapes or are named like a snippet are handled (#803).
+- Find References, rename and highlights follow includes as each including file renders them, also with line selections, symlinked files and repeated includes (#765, #766, #771, #775, #805).
+- Cross-references resolve by the id the engine links, including ids that differ only in Unicode normalization, and reach only numbered blocks and headings the render links to (#768, #781, #783).
+- Rename declines an edit it cannot map safely, and it no longer writes into attribute values (#780, #781).
+- Rename declines a new name that is already taken or that would capture another reference. Before, it silently redirected references (#808).
+- Positions on the first line of a saved file with a byte order mark no longer count the mark, in rename and in Find References (#808).
+- Reference labels fold whitespace as the engine does, and `[text][Heading]` without a definition reaches the heading (#762, #764).
+- The id of an `=html` raw block is a fragment target (#763).
+- Find References gives the same answer anywhere inside a usage or citation, skips cross-references that no render shows, and stays fast on long unclosed citations (#782, #784, #795).
+- Workspace diagnostics no longer report a link to a heading that an include provides (#806).
+- The workspace graph, backlinks and rebuild impact follow percent-encoded links, links with a query, reference-style links and images. A file rename also updates links that spell the name with escaped parentheses (#807).
+- A relative `carve.includes.includeRoot` is used, resolved against the workspace folder. It was ignored, and the whole folder was the include root. Includes outside the named directory are now refused, and the preview and the exports expand includes. A path that leaves the workspace folder or names no directory is still ignored (#812).
+- Converting a table is not offered when it would drop a comment, and nesting a list item keeps an attached block with its item. Formatting a range in a file with bare carriage returns keeps the selected text (#809).
+- Enter on an ordered task starts the next item with an empty box. Un-nest makes the items below the moved one its children, also when they are indented with tabs (#811, #815).
+- Aligning a table keeps attribute values and comments, and a pipe in a quoted attribute no longer counts as a column (#811, #815).
+- The quick fix for a missing definition uses the label of its finding. Completion offers only headings and link definitions that a reference reaches, and no code languages after tildes. It also offers `body-rows`, `body-header-rows` and `body-header-cols` for tables (#810, #818).
+- Code lenses above headings and captioned blocks count every reference in the same document, including `[Title][]` and `[x][Title]` (#815).
+- A second Markdown or HTML export into an open, unsaved file replaces its text instead of adding to it (#815).
+- Hover explains alignment marks, span marks and attribute keys in a table, and citations. Hover help names the 0.2 forms of headings, underline, strikethrough and highlight (#810, #818).
+- Enter after a lowercase list marker such as `a. item` writes one space, not two (#818).
+- An include limit out of range no longer stops all diagnostics. `carve.includes.maxBytes` above 8 MiB counts as 8 MiB, a limit that is negative or not a whole number is ignored, and the log names the setting (#820).
+- Semantic tokens mark an include only where the engine reads one, not in a sentence, a heading, a table cell or a paragraph line (#819).
+- Semantic tokens for snippets land in the right place in files with CRLF line endings. They were shifted, and some started before the line (#821).
+- Semantic tokens cover parts of constructs that had none: extension names, raw formats, reference labels, citation keys, titles of definitions, divs and code fences, and smart typography. The quotes around a link title have the type of the link again (#816).
+
+### Improvements
+
+- Pins carve-js 0.2.4, the 0.2.4 spec and the carve-grammars v0.2.10 grammar. The separator row of a pasted Markdown table is reported as `markdown-table-separator-row` (#804).
+- Code actions answer faster in documents with many tables or findings (#809, #811).
+- `carve.workspaceGraph` edges and `carve.backlinks` results carry the source `range` of the first use, so a client can open the exact position (#797, #799).
+
 ## [0.2.4] - 2026-12-20
 
 ### Fixed
