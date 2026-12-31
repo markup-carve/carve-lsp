@@ -366,3 +366,17 @@ test('every grammar scope maps to a token type or is listed as text', () => {
   assert.ok(carve.length > 100)
   assert.deepEqual(carve.filter((name) => !text.some((prefix) => name.startsWith(prefix)) && !tokenTypeOf([name], 'x')), [])
 })
+
+test('snippet tokens are the same in a file with CRLF line endings', () => {
+  for (const source of [
+    '{$y}: 1\n\n{{ $y }}\n',
+    '# Tïtle 😀\n\n{$long-name}: a *b* c\n\ntext {{ $long-name }} and *bold {{ $long-name }} text*\n\n> {{ $long-name }}\n',
+    '{.x}\n{$y}: 1\n\n- a\n- {{ $y }}\n',
+  ]) {
+    const expected = semanticTokens(source)
+    assert.ok(expected.some((token) => token.type === 'variable'), source)
+    assert.deepEqual(semanticTokens(source.replaceAll('\n', '\r\n')), expected, source)
+  }
+  assert.deepEqual(semanticTokens('{$y}: 1\r\n\r\n{{ $y }}\r\n').filter(({ line }) => line === 2)
+    .map(({ character, length, type }) => `${character}+${length}:${type}`), ['0+2:operator', '3+2:variable', '6+2:operator'])
+})

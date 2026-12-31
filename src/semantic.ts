@@ -342,9 +342,8 @@ const SNIPPET_TEXT = /\{\$|\{\{ +\$/
  */
 function withSnippets(tokens: Token[], doc: Document, source: string): Token[] {
   if (!SNIPPET_TEXT.test(source)) return tokens
-  const text = source.replace(/\r\n?/g, '\n')
-  const starts = [0]
-  for (let index = 0; index < text.length; index += 1) if (text[index] === '\n') starts.push(index + 1)
+  // The tree counts offsets in the source as written, so no line ending is normalized.
+  const starts = [0, ...Array.from(source.matchAll(/\r\n?|\n/g), (ending) => ending.index + ending[0].length)]
   const lineOf = (index: number): number => {
     let low = 0
     let high = starts.length - 1
@@ -362,12 +361,12 @@ function withSnippets(tokens: Token[], doc: Document, source: string): Token[] {
     if (node.type !== 'snippet_definition' && node.type !== 'snippet_use') return
     const name = typeof node.name === 'string' ? node.name : ''
     if (node.pos?.startOffset === undefined || node.pos.endOffset === undefined || !name) return false
-    const end = astOffsetToIndex(text, node.pos.endOffset)
+    const end = astOffsetToIndex(source, node.pos.endOffset)
     if (node.type === 'snippet_use') {
-      const start = astOffsetToIndex(text, node.pos.startOffset)
+      const start = astOffsetToIndex(source, node.pos.startOffset)
       const line = lineOf(start)
       const character = start - starts[line]!
-      const dollar = text.indexOf('$', start) - starts[line]!
+      const dollar = source.indexOf('$', start) - starts[line]!
       push(snippet, line, character, 2, 'operator')
       push(snippet, line, dollar, name.length + 1, 'variable')
       push(snippet, line, end - starts[line]! - 2, 2, 'operator')
@@ -377,14 +376,14 @@ function withSnippets(tokens: Token[], doc: Document, source: string): Token[] {
     // The marker is the definition's last line; its value starts after `: `.
     const line = lineOf(end)
     const lineStart = starts[line]!
-    if (!text.startsWith(`{$${name}`, lineStart)) return
+    if (!source.startsWith(`{$${name}`, lineStart)) return
     const first = (Array.isArray(node.children) ? node.children as AstNode[] : []).find((child) => child.pos?.startOffset !== undefined)
-    const colon = first ? astOffsetToIndex(text, first.pos!.startOffset!) - 2 - lineStart : -1
-    if (colon < 2 + name.length || text[lineStart + colon] !== ':') return
+    const colon = first ? astOffsetToIndex(source, first.pos!.startOffset!) - 2 - lineStart : -1
+    if (colon < 2 + name.length || source[lineStart + colon] !== ':') return
     push(covers, line, 0, colon + 1, 'operator')
     push(snippet, line, 0, 2, 'operator')
     push(snippet, line, 2, name.length, 'variable', ['declaration'])
-    const tail = text.slice(lineStart + 2 + name.length, lineStart + colon)
+    const tail = source.slice(lineStart + 2 + name.length, lineStart + colon)
     if (tail === '}') {
       push(snippet, line, 2 + name.length, 2, 'operator')
     } else {

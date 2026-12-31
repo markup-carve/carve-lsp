@@ -10,7 +10,7 @@ import {
   DiagnosticSeverity, SymbolKind, type Diagnostic, type Location, type Position,
   type Range, type SymbolInformation, type TextEdit, type WorkspaceEdit,
 } from 'vscode-languageserver-types'
-import { inVerbatim, referenceModel, type ReferenceModel } from './reference-sites.js'
+import { inVerbatim, plainModel, type referenceModel, type ReferenceModel } from './reference-sites.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { astOffsetToIndex } from './position.js'
 import { citationMetadata } from './citation-metadata.js'
@@ -380,11 +380,11 @@ export class WorkspaceIndex {
 }
 
 /** The document's tokens, by default without the opaque ones: usages whose id is not written out. */
-export function scanDocument(uri: string, source: string, includeOpaque = false): IndexedToken[] {
-  return scanTokens(uri, source).filter((token) => includeOpaque || !token.opaque)
+export function scanDocument(uri: string, source: string, includeOpaque = false, model?: ReferenceModel): IndexedToken[] {
+  return scanTokens(uri, source, model).filter((token) => includeOpaque || !token.opaque)
 }
 
-function scanTokens(uri: string, source: string, model = referenceModel(source), position?: Position): IndexedToken[] {
+function scanTokens(uri: string, source: string, model = plainModel(source), position?: Position): IndexedToken[] {
   const tokens: IndexedToken[] = []
   for (const site of model.sites) {
     const opaque = site.implicit || (site.kind === 'heading' && !site.declaration && !site.keyRange)

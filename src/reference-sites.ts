@@ -71,6 +71,21 @@ export function implicitKey(text: string): string {
   return normalizeLabel(text.normalize('NFC'))
 }
 
+let lastPlain: ReferenceModel | undefined
+let lastSource: string | undefined
+
+/**
+ * The model of `source` without includes, kept for the last source, so the index scan and a rename share one parse.
+ * Callers must treat it as read-only.
+ */
+export function plainModel(source: string): ReferenceModel {
+  if (!lastPlain || lastSource !== source) {
+    lastPlain = referenceModel(source)
+    lastSource = source
+  }
+  return lastPlain
+}
+
 /** With `includes`, crossref sites (ids, scope, collapsed targets) read the merged document the render uses. */
 export function referenceModel(source: string, includes?: IncludeOptions): ReferenceModel {
   const text = source.replace(/\r\n?/g, '\n')

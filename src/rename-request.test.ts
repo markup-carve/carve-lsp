@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { prepareRenameRequest, renameRequest } from './rename-request.js'
 import { WorkspaceIndex } from './workspace-index.js'
+import { plainModel } from './reference-sites.js'
 import { render } from './engine.js'
 import { v2IncludeConfig } from './includes.js'
 import type { IncludeResolved, IncludeResolver } from './include-path.js'
@@ -238,4 +239,18 @@ test('a stale disk alias of an open file takes no name', () => {
     { canonical, openUris: ['file:///alias.crv', 'file:///real.crv'] })
   assert.equal(prepared('file:///alias.crv'), null)
   assert.equal(prepared('file:///real.crv')?.placeholder, 'a')
+})
+
+test('a rename keeps the model of the unchanged source that the index scan left', () => {
+  const source = Array.from({ length: 1000 }, (_, at) => `## S ${at}\n\nSee </#S-${at}> and [S ${at}][].\n`).join('\n')
+  const index = new WorkspaceIndex()
+  index.update(ROOT, source, 1)
+  index.tokens(ROOT)
+  const model = plainModel(source)
+  const position = { line: 2, character: 7 }
+  assert.equal(prepareRenameRequest(index, ROOT, source, position)?.placeholder, 'S-0')
+  assert.equal(renameRequest(index, ROOT, source, position, 'renamed')?.changes?.[ROOT]?.length, 2)
+  assert.equal(renameRequest(index, ROOT, source, position, 'S-7'), null)
+  // The rename reads the model the index scan left, and does not replace it with the edited text's.
+  assert.equal(plainModel(source), model)
 })
