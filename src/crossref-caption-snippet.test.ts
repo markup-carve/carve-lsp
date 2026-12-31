@@ -141,6 +141,12 @@ test('a section counts its file\'s uses below the root frontmatter', () => {
   agrees(root, 'x', 'Foo 1', includesOf({ '/book/child.crv': child }))
 })
 
+test('a snippet used only in the caption of a failed code include counts in the numbering', () => {
+  const source = '{$s}: Table\n\n{{ missing.js @code:js }}\n^ {{ $s }} #: Test\n\n{#t}\n| a |\n^ Table #: T\n\nSee </#t>.\n'
+  agrees(source, 't', linkText(source, 't', includesOf({}))!, includesOf({}))
+  assert.equal(linkText(source, 't', includesOf({})), 'Table 2')
+})
+
 test('a file the include budget refused leaves the caption snippet expanded', () => {
   const files = {
     '/book/a.crv': '# B\n\n{#x}\n> q\n^ {{ $s }} #: Test\n',

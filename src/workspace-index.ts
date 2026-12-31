@@ -416,7 +416,7 @@ function scanTokens(uri: string, source: string, model = referenceModel(source),
     if (site.declaration && (site.kind === 'heading' || site.kind === 'caption') && site.node && model.crossref &&
       !model.crossref.emits(site.node) && !(model.doc && holdsInclude(model.doc))) token.hiddenDeclaration = true
     if (site.xref) token.xref = true
-    if (site.localXref || (site.kind === 'heading' && site.xref)) token.localXref = true
+    if (site.localXref) token.localXref = true
     if (site.fragment) token.fragment = true
     if (site.node?.type === 'xref') token.crossref = true
     if (site.numberable) token.numberable = true

@@ -69,6 +69,18 @@ test('a captioned host written before a heading of the same id wins hover, defin
   assert.deepEqual(usages(5), [])
 })
 
+test('a table in a footnote takes the crossref and a later heading the fragment link', () => {
+  const at = (source: string, line: number, character: number) =>
+    referencesAt('file:///d.crv', source, { line, character }, { includeDeclaration: false })?.map(({ range }) => [range.start.line, range.start.character])
+  const source = 'Text[^n].\n\n[^n]: {#x}\n    | t |\n    ^ Table #: T\n\n{#x}\n# H\n\nSee </#x> [l](#x).\n'
+  assert.equal(engineText(source, 'x'), 'Table 1')
+  assert.deepEqual(at(source, 2, 8), [[9, 4]])
+  assert.deepEqual(at(source, 7, 2), [[9, 10]])
+  const listing = source.replace('| t |\n    ^ Table #: T', '```\n    t\n    ```\n    ^ Listing #: T')
+  assert.equal(engineText(listing, 'x'), 'Listing 1')
+  assert.deepEqual(at(listing, 3, 5), [[11, 4]])
+})
+
 test('a listing written before a panel of the same group wins the id', () => {
   const source = '{#g}\n::: figure\n- {#x}\n  ```\n  l\n  ```\n  ^ Listing #: L\n\n{#x}\n| t |\n:::\n^ Figure #: G\n\nSee </#x>.\n'
   assert.equal(engineText(source, 'x'), 'Listing 1')

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { renameRequest } from './rename-request.js'
 import { definitionRequest } from './definition-request.js'
 import { referencesRequest, type IncomingOptions } from './references-request.js'
 import { WorkspaceIndex } from './workspace-index.js'
@@ -97,4 +98,12 @@ test('without an open buffer, the later disk read of a file answers for it, unde
   const deeper = { canonical: (file: string) => file.replace('/links/linked.crv', '/top.crv') }
   const linked: Array<[string, string, string?]> = [...indexed.slice(0, 2), ['top.crv', '{{ middle.crv }}\n\nSee </#A>.\n', 'disk:1'], ['links/linked.crv', '{{ middle.crv }}\n\nSee </#A>.\n', 'disk:1']]
   assert.deepEqual(references(book, { line: 2, character: 2 }, linked, deeper), ['top.crv 2:7'])
+})
+
+test('a rename renames the heading a crossref reaches here, though an including file may link a code include before it', () => {
+  const source = '[^n]: {#x}\n    # Hidden\n\n{#x}\n{{ example.js @code:js }}\n^ Listing #: L\n\n{#x}\n# Seen\n\nSee </#x>.\n'
+  const index = new WorkspaceIndex()
+  index.update(uri, source, 1)
+  const edit = renameRequest(index, uri, source, { line: 10, character: 7 }, 'zz')
+  assert.deepEqual(edit?.changes?.[uri]?.map(({ range }) => range.start.line), [7, 10])
 })

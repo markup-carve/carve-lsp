@@ -330,6 +330,8 @@ class ScopeWalk {
     if (this.complete && node.type === 'include' && !Array.isArray(node.children) && (node.options as { code?: unknown } | undefined)?.code !== undefined) {
       forEachNode(node.caption, (inner) => {
         if (inner.type === 'inline_footnote') this.queue(inner, scope)
+        // The caption is expanded and numbered all the same.
+        if (inner.type === 'snippet_use') this.sawSnippetUse = true
         const note = inner.type === 'footnote_ref' && typeof inner.key === 'string' ? scope.lookUp(inner.key) : undefined
         if (note) this.queue(note, this.scopeOfNote(note, scope))
       })

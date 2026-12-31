@@ -200,7 +200,7 @@ export function referenceModel(source: string, includes?: IncludeOptions): Refer
           label: inlineText(children) || id,
           range: range(textStart, at.end),
           keyRange: authored,
-          ...(authored ? {} : { generated: true }), ...(xref ? { xref } : {}), ...(fragment ? { fragment } : {}),
+          ...(authored ? {} : { generated: true }), ...(xref ? { xref, localXref: true } : {}), ...(fragment ? { fragment } : {}),
         }
         sites.push(site)
         if (own) compete({ id, pos: own as SourcePosition, heading: true, site })
