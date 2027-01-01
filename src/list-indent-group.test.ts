@@ -79,6 +79,21 @@ test('a bare dot counts in a selection', () => {
   assert.equal(move('1. a\n   1. b\n   . c\n   3. d', [1, 2, 3], 'outdent'), '1. a\n2. b\n. c\n4. d')
 })
 
+test('items that join a list number as it does, and keep repeated numbers in a list of their own', () => {
+  for (const [source, lines, direction, expected] of [
+    ['1. a\n   1. b\n   1. c', [1, 2], 'outdent', '1. a\n2. b\n3. c'],
+    ['1. a\n   1. b\n   1. c\n2. d', [1, 2], 'outdent', '1. a\n2. b\n3. c\n2. d'],
+    ['1. a\n   1. b\n   2. c\n1. d', [1, 2], 'outdent', '1. a\n1. b\n1. c\n1. d'],
+    ['1. a\n   1. b\n1. d', [1], 'outdent', '1. a\n1. b\n1. d'],
+    ['- a\n  1. b\n  1. c', [1, 2], 'outdent', '- a\n1. b\n1. c'],
+    ['1. a\n1. b\n1. c', [1, 2], 'indent', '1. a\n   1. b\n   1. c'],
+    ['1. a\n   1. x\n   1. y\n1. b\n1. c', [3, 4], 'indent', '1. a\n   1. x\n   1. y\n   1. b\n   1. c'],
+    ['1. a\n   1. x\n   2. y\n1. b\n1. c', [3, 4], 'indent', '1. a\n   1. x\n   2. y\n   3. b\n   4. c'],
+    // Siblings taken along join the child list.
+    ['- p\n  1. a\n     1. x\n     2. y\n  1. b', [1], 'outdent', '- p\n1. a\n   1. x\n   2. y\n   3. b'],
+  ] as const) assert.equal(move(source, [...lines], direction), expected, `${direction} ${JSON.stringify(source)}`)
+})
+
 test('a selection of several hundred items does not cost an analysis per line', () => {
   const lines = Array.from({ length: 400 }, (_, index) => index + 1)
   for (const [source, direction] of [

@@ -60,6 +60,11 @@ function numbers(lines: string[], list: number[]): Array<number | undefined> {
   })
 }
 
+function repeat(lines: string[], list: number[]): boolean {
+  const [first, second] = list.map((line) => MARKER.exec(lines[line]!)![1]!).filter((marker) => marker !== '.')
+  return first !== undefined && first === second
+}
+
 function check(source: string, lines: number[], answers: Array<ContinuationEdit[] | null>, direction: ListIndentDirection): number {
   const old = source.split('\n')
   const now = [...old]
@@ -99,13 +104,20 @@ function check(source: string, lines: number[], answers: Array<ContinuationEdit[
     const { list, above } = end.get(line)!
     // A list that starts with one of these letters counts in large roman numbers.
     if (/^[vxlcdm]$/i.test(MARKER.exec(complete(now)[list[0]!]!)![1]!.slice(0, -1))) continue
-    const origin = numbers(complete(old), start.get(line)!.list)
-    if (/^(?:[-*])$/.test(MARKER.exec(complete(now)[line]!)![1]!) || origin.some((number, index) => index > 0 && number !== origin[index - 1]! + 1)) continue
+    if (/^[-*]$/.test(MARKER.exec(complete(now)[line]!)![1]!)) continue
     const counted = numbers(complete(now), list)
     const at = list.indexOf(line)
     // A marker without content counts for its neighbors, but is no item yet.
     if (now.some((text, index) => index >= (above.at(-1) ?? 0) && index < line && EMPTY.test(text) && !bare.has(index))) continue
-    if (at > 0) assert.equal(counted[at], counted[at - 1]! + 1, `number of line ${line} of ${shown}`)
+    if (at === 0) continue
+    // Items follow the list they join; in a list of their own, numbers that repeated still do.
+    const joined = list.filter((entry) => !moved.includes(entry))
+    const repeats = joined.length > 0 ? repeat(complete(now), joined) : repeat(complete(old), start.get(list[0]!)!.list)
+    const dot = MARKER.exec(complete(now)[line]!)![1] === '.'
+    const number = repeats && !dot ? counted[list.indexOf([...joined, ...list].find((entry) => MARKER.exec(now[entry]!)![1] !== '.')!)] : counted[at - 1]! + 1
+    // Whether a list repeats its number can hang on a marker without content, too.
+    if (now.some((text, index) => EMPTY.test(text) && !bare.has(index)) && counted[at] !== number) continue
+    assert.equal(counted[at], number, `number of line ${line} of ${shown}`)
   }
   return moved.length
 }
@@ -117,6 +129,8 @@ function generate(random: (limit: number) => number): { source: string; items: n
   const items: number[] = []
   const quote = pick(['', '', '', '> ', '> > '])
   const tabs = random(3) === 0
+  // Every list of the document starts each item with `1.`, or only some do.
+  const lazy = random(5)
   const fence = '`'.repeat(3)
   const indent = (column: number): string =>
     (tabs && random(3) > 0 ? '\t'.repeat(column >> 2) + ' '.repeat(column % 4) : ' '.repeat(column))
@@ -125,11 +139,12 @@ function generate(random: (limit: number) => number): { source: string; items: n
     const from = depth === 0 ? pick([0, 0, 8]) : 0
     const gap = pick([' ', ' ', '  ', '   ', ...(tabs ? ['\t'] : [])])
     const delim = pick(['.', '.', ')'])
+    const repeated = lazy === 0 || (lazy === 1 && random(2) === 0)
     const count = 1 + random(4)
     for (let index = 0; index < count; index++) {
       const number = from + index
       const marker = style < 3 ? pick(['-', '-', '*'])
-        : style < 6 ? (style === 5 && random(3) === 0 ? '.' : `${number + 1}${delim}`)
+        : style < 6 ? (style === 5 && random(3) === 0 ? '.' : `${repeated ? from + 1 : number + 1}${delim}`)
         : style === 6 ? `${String.fromCharCode(97 + number)}${delim}`
         : style === 7 ? `${ROMAN[number + 1]!}${delim}` : `${String.fromCharCode(65 + number)})`
       if (random(14) === 0) lines.push(quote + indent(column) + pick(['{.c}', '%% note', '', '%% note', '{#id' + lines.length + '}']))

@@ -256,6 +256,7 @@ it the Carve way, for a host to bind to Tab and Shift+Tab:
 - A bullet keeps its character. An ordered item that starts a child list
   restarts at the style's first ordinal (`1.`, `a.`, `i.`); joining an existing
   child list, or outdenting into an ordered parent list, takes the next ordinal.
+  A list that repeats one number, such as `1.` everywhere, keeps doing so.
 - Siblings below an outdented item become its children. They move to its content
   column, and ordered ones count from the start again.
 - Every item, its text and its code stay as they are, and items that do not

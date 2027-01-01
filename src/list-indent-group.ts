@@ -4,7 +4,7 @@
  */
 import {
   BARE_MARKER, increment, indentedOrdinal, ITEM_MARKER, listIndentEdits, markersOffColumn, ordinalAt, ordinalIn, outdentedMarker,
-  plusHoldsItem, repeatsOrdinal, sameAttachments, shapeOf, shiftLines, shiftSiblings, spacedCodeLines, withOrdinal, type ContinuationEdit, type ListIndentDirection, type Shape,
+  plusHoldsItem, repeatsNumber, sameAttachments, shapeOf, shiftLines, shiftSiblings, spacedCodeLines, withOrdinal, type ContinuationEdit, type ListIndentDirection, type Shape,
 } from './format.js'
 import { keepsLevels, keepsOtherLevels, listContent } from './list-move-content.js'
 import { attachedBlocks, listTree, markerAttachments, type TreeItem } from './list-items.js'
@@ -59,15 +59,17 @@ class GroupMove {
       const moves = this.#moves(this.#start, refused, ordinals)
       state = this.#apply(this.#start, moves)
       if (this.#refused.size === 0) {
-        // Each outdent took the number after the parent; where the items land tells how they count on.
-        const next = counted || this.direction === 'indent' ? ordinals : this.#count(state)
-        if (next.size === ordinals.size) break
+        // Each item took its number as if it moved alone; where they land tells how they count on.
+        const next = counted ? null : this.#count(state)
+        if (!next) break
         counted = true
         ordinals = next
         continue
       }
       // The items in a refused one, and the numbers of those behind it, were settled as if it moved.
       for (const line of this.#refused) refused.add(line)
+      ordinals = new Map()
+      counted = false
     }
     if (this.#completed.size > 0 && !this.#holds(state.lines)) return null
     const owners = [...this.#moved].sort((a, b) => a - b)
@@ -123,22 +125,28 @@ class GroupMove {
     return moves
   }
 
-  /** The numbers that moved items need to count on from the one above them, where they have another. */
-  #count({ lines, tree }: State): Map<number, string> {
+  /** The numbers that let all moved items count on from the one above them, or null when they do already. */
+  #count({ lines, tree }: State): Map<number, string> | null {
+    let differs = false
     const ordinals = new Map<number, string>()
     for (const list of new Set([...this.#moved].map((line) => tree.get(line)!.list))) {
+      // The list they join tells whether its numbers repeat; items in a list of their own do as before.
+      const joined = list.items.filter((item) => !this.#moved.has(item.line))
+      const repeats = joined.length > 0 ? repeatsNumber(lines, joined)
+        : repeatsNumber(this.#start!.lines, this.#start!.tree.get(list.items[0]!.line)!.list.items)
+      const repeated = repeats ? [...joined, ...list.items].map((item) => ordinalAt(lines, item)).find(Boolean) : undefined
       let last: string | null = null
       for (const item of list.ordered ? list.items : []) {
         const written = ordinalAt(lines, item)
         const next: string | null = last === null ? null : increment(last, list.olType)
-        const source = this.#start!.tree.get(item.line)!.list.items
-        // Numbers that repeat in the source still do.
-        const counts = this.#moved.has(item.line) && !repeatsOrdinal(this.#start!.lines, source[0]!, source[1])
-        last = written === undefined || (counts && next !== null) ? next ?? ordinalIn(lines, item) ?? null : written
-        if (written !== undefined && last !== null && last !== written) ordinals.set(item.line, last)
+        if (written === undefined) last = next ?? ordinalIn(lines, item) ?? null
+        else last = (this.#moved.has(item.line) ? repeated ?? next : null) ?? written
+        if (!this.#moved.has(item.line) || written === undefined || last === null) continue
+        ordinals.set(item.line, last)
+        differs ||= last !== written
       }
     }
-    return ordinals
+    return differs ? ordinals : null
   }
 
   /**
@@ -197,13 +205,12 @@ class GroupMove {
     const code = spacedCodeLines(lines, 0, lines.length - 1)
     const plan = { next: [...lines], edits: [] as ContinuationEdit[], parents: new Map<TreeItem, TreeItem | undefined>() }
     const roots = new Set(moves.map(({ line }) => tree.get(line)!))
-    const last = new Map<TreeItem, { ordinal: string; olType?: string }>()
     for (const { line, ordinal } of moves) {
       const item = tree.get(line)!
       const shape = shapeOf(lines, item, code)
       if (!shape || plusHoldsItem(lines, item, shape, attached, markerAttached)) return null
       const planned = this.direction === 'indent'
-        ? planIndent(lines, item, shape, roots, last, attached, plan)
+        ? planIndent(lines, item, shape, roots, ordinal, attached, plan)
         : planOutdent(lines, item, shape, roots, ordinal, attached, plan, through, front)
       if (!planned) return null
     }
@@ -247,20 +254,14 @@ type Attached = ReturnType<typeof attachedBlocks>
 
 /** Nests `item` under the nearest sibling above that stays, behind the items of this group already there. */
 function planIndent(
-  lines: string[], item: TreeItem, shape: Shape, roots: ReadonlySet<TreeItem>, last: Map<TreeItem, { ordinal: string; olType?: string }>,
+  lines: string[], item: TreeItem, shape: Shape, roots: ReadonlySet<TreeItem>, ordinal: string | undefined,
   attached: Attached, plan: Plan,
 ): boolean {
   const host = hostOf(item, roots)
   if (!host) return false
   const width = ITEM_MARKER.exec(lines[host.line]!.slice(host.character))?.[0].length
   if (!width) return false
-  const above = last.get(host)
-  const number = above ? { ordinal: increment(above.ordinal, above.olType), olType: above.olType } : indentedOrdinal(lines, item, host)
-  if (item.list.ordered) {
-    if (number.ordinal === null) return false
-    last.set(host, { ordinal: number.ordinal, olType: number.olType })
-  }
-  shiftLines(plan.next, plan.edits, item, shape, width, withOrdinal(shape.marker, number.ordinal), attached)
+  shiftLines(plan.next, plan.edits, item, shape, width, withOrdinal(shape.marker, ordinal ?? indentedOrdinal(lines, item, host)), attached)
   plan.parents.set(item, host)
   return true
 }

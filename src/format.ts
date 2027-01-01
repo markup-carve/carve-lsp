@@ -412,7 +412,7 @@ const QUOTE_LEVEL = /^[ \t]*> ?/
  * sibling, at that sibling's content column; outdent moves it to its parent's
  * level. The item's own lines and children move with it. Returns null when
  * there is nothing to nest under or out of, so the host keeps its own Tab.
- * `ordinal` is the number of an outdented item in a selection that has counted it already.
+ * `ordinal` is the number of the moved item in a selection that has counted it already.
  */
 export function listIndentEdits(
   source: string, line: number, direction: ListIndentDirection, ordinal?: string,
@@ -452,7 +452,7 @@ export function listIndentEdits(
     if (!previous) return null
     const width = ITEM_MARKER.exec(completed[previous.line]!.slice(previous.character))?.[0].length
     if (!width) return null
-    const marker = withOrdinal(shape.marker, indentedOrdinal(completed, item, previous).ordinal)
+    const marker = withOrdinal(shape.marker, ordinal ?? indentedOrdinal(completed, item, previous))
     for (const delta of unique([width, previous.character + width - item.character]).filter((value) => value > 0)) {
       const result = shiftItem(completed, item, shape, delta, marker, attached)
       const after = listTree(result.text)
@@ -553,8 +553,9 @@ export function shiftSiblings(
   const joined = child?.ordered && child.delim === counted.delim && child.olType === counted.olType &&
     child.items.at(-1)!.endLine === item.endLine ? child.items.at(-1) : undefined
   let ordinal = joined && ordinalIn(lines, joined)
-  // A list that repeats one number keeps doing so, unless that number cannot open the child list.
-  const repeats = through < 0 && repeatsOrdinal(lines, item, siblings[0]!)
+  const joinedRepeats = joined !== undefined && repeatsNumber(lines, joined.list.items)
+  // A list that repeats one number keeps doing so, unless that number cannot open the child list or joins one that counts.
+  const repeats = !joined && through < 0 && repeatsNumber(lines, [item, siblings[0]!])
   for (const sibling of siblings) {
     const line = lines[sibling.line]!
     const parts = ITEM_MARKER.exec(line.slice(sibling.character))
@@ -563,7 +564,7 @@ export function shiftSiblings(
     if (!parts || /[^ \t]/.test(indent)) return null
     let marker = parts[1]!
     if (!repeats && sibling.list === counted && counted.ordered) {
-      const count = ordinal === undefined ? counted.olType ?? '1' : increment(ordinal, counted.olType)
+      const count = ordinal === undefined ? counted.olType ?? '1' : joinedRepeats ? ordinal : increment(ordinal, counted.olType)
       if (count === null) return null
       ordinal = count
       // A bare `.` counts too, but stays as written.
@@ -584,10 +585,15 @@ export function ordinalAt(lines: string[], item: TreeItem): string | undefined {
   return ordinalOf(ITEM_MARKER.exec(lines[item.line]!.slice(item.character))?.[1] ?? '')?.ordinal
 }
 
-/** Both items have the same written number. */
-export function repeatsOrdinal(lines: string[], item: TreeItem, other: TreeItem | undefined): boolean {
-  const ordinal = ordinalAt(lines, item)
-  return ordinal !== undefined && other !== undefined && ordinalAt(lines, other) === ordinal
+/** The first two written numbers are the same, as in a list that has `1.` everywhere. */
+export function repeatsNumber(lines: string[], items: readonly TreeItem[]): boolean {
+  let first: string | undefined
+  for (const item of items) {
+    const ordinal = ordinalAt(lines, item)
+    if (ordinal !== undefined && first !== undefined) return ordinal === first
+    first ??= ordinal
+  }
+  return false
 }
 
 /** The item's number in its list: as written, or counted for a bare `.`. Undefined where the style ends. */
@@ -710,8 +716,9 @@ export function withOrdinal(marker: string, ordinal: string | null): string {
   return own && ordinal !== null ? ordinal + own.delim : marker
 }
 
-/** The number of the item after `last` in its list, or null when it has no successor. */
+/** The number of an item added after `last` to its list, or null when it has no successor. */
 function nextOrdinal(lines: string[], last: TreeItem): string | null {
+  if (repeatsNumber(lines, last.list.items)) return ordinalIn(lines, last) ?? null
   const ordinal = ordinalIn(lines, last)
   return ordinal === undefined ? null : increment(ordinal, last.list.olType)
 }
@@ -721,14 +728,14 @@ function nextOrdinal(lines: string[], last: TreeItem): string | null {
  * parent already ends with takes that list's next ordinal; one that starts a
  * child list restarts at the style's first ordinal.
  */
-export function indentedOrdinal(lines: string[], item: TreeItem, parent: TreeItem): { ordinal: string; olType?: string } {
+export function indentedOrdinal(lines: string[], item: TreeItem, parent: TreeItem): string {
   const tail = parent.lists.at(-1)
   const last = tail?.items.at(-1)
   if (tail && last && last.endLine === parent.endLine && tail.ordered && tail.delim === item.list.delim) {
     const ordinal = nextOrdinal(lines, last)
-    if (ordinal) return { ordinal, olType: tail.olType }
+    if (ordinal) return ordinal
   }
-  return { ordinal: item.list.olType ?? '1', olType: item.list.olType }
+  return item.list.olType ?? '1'
 }
 
 /**
