@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { parse } from './engine.js'
-import { listIndentAnswers, listIndentEdits, type ContinuationEdit } from './format.js'
+import { listIndentEdits, type ContinuationEdit } from './format.js'
+import { listIndentAnswers } from './list-indent-group.js'
 import { LspStdioClient } from './lsp-stdio-client.js'
 
 function apply(source: string, edits: ContinuationEdit[]): string {

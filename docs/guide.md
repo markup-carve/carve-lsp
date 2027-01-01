@@ -260,10 +260,11 @@ it the Carve way, for a host to bind to Tab and Shift+Tab:
   column, and ordered ones count from the start again.
   An item that was not selected never turns into text: when no shift keeps it
   an item, there is no edit, unless tabs indent the lines below.
-- For a selection, send `"lines": [4, 5, 6]` instead of `"line"`. The result has
-  one answer per line, in that order. Each answer stops at the next selected
-  sibling that moves by its own answer, so the edits are not repeated. A child
-  moves with its parent, so an answer that overlaps an earlier one is dropped.
+- For a selection, send `"lines": [4, 5, 6]` instead of `"line"`. The selected
+  items move as a group: siblings land at the same level and number on from each
+  other. The result has one answer per line, in that order. Apply all of them as
+  one edit: their ranges refer to the document as sent and never overlap. An
+  answer is `null` when the item cannot move, or moves with its selected parent.
 - It works on a content-less marker (`- ` right after Enter) and inside quotes,
   divs, footnote bodies and descriptions. Each edit is checked against the
   parser: the item must reparse at the intended depth.

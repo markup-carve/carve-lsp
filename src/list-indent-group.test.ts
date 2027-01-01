@@ -1,0 +1,193 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { listIndentEdits, verbatimText, type ContinuationEdit, type ListIndentDirection } from './format.js'
+import { listIndentAnswers } from './list-indent-group.js'
+import { listTree, type TreeItem } from './list-items.js'
+
+/** Applies all answers as one edit, the way a host does: every range is against the same text. */
+function applyAll(source: string, answers: Array<ContinuationEdit[] | null>): string {
+  const lines = source.split('\n')
+  const touched = new Set<number>()
+  for (const { range, newText } of answers.flatMap((answer) => answer ?? [])) {
+    assert.equal(range.start.line, range.end.line)
+    assert.ok(!touched.has(range.start.line), `line ${range.start.line} is in two edits of ${JSON.stringify(source)}`)
+    touched.add(range.start.line)
+    const text = lines[range.start.line]!
+    lines[range.start.line] = text.slice(0, range.start.character) + newText + text.slice(range.end.character)
+  }
+  return lines.join('\n')
+}
+
+const move = (source: string, lines: number[], direction: ListIndentDirection) => applyAll(source, listIndentAnswers(source, lines, direction))
+
+test('a selected child moves with its selected parent, in one answer', () => {
+  const source = '- a\n  - b\n    - c'
+  const answers = listIndentAnswers(source, [1, 2], 'outdent')
+  assert.equal(applyAll(source, answers), '- a\n- b\n  - c')
+  assert.equal(answers[1], null)
+  assert.deepEqual(listIndentAnswers(source, [2, 1], 'outdent'), [answers[1], answers[0]])
+  // The parent cannot move, so the child moves by itself.
+  assert.equal(move('- a\n  - b\n  - c', [0, 2], 'indent'), '- a\n  - b\n    - c')
+  // A repeated line has its edits once.
+  assert.deepEqual(listIndentAnswers('- a\n- b', [1, 1], 'indent'), [listIndentEdits('- a\n- b', 1, 'indent'), null])
+})
+
+test('selected siblings share the column and count on', () => {
+  for (const [source, lines, direction, expected] of [
+    ['9. a\n10. b\n11. c', [1, 2], 'indent', '9. a\n   1. b\n   2. c'],
+    ['1. a\n   1. x\n2. b\n3. c\n4. d', [2, 3], 'indent', '1. a\n   1. x\n   2. b\n   3. c\n4. d'],
+    ['- a\n- b\n- c\n- d\n- e', [1, 3, 4], 'indent', '- a\n  - b\n- c\n  - d\n  - e'],
+    ['1. p\n   1. a\n   2. b\n   3. c', [1, 2], 'outdent', '1. p\n2. a\n3. b\n   1. c'],
+    ['8. p\n   1. a\n   2. b\n      more\n   3. c', [1, 2, 3, 4], 'outdent', '8. p\n9. a\n10. b\n    more\n11. c'],
+    ['1. p\n   1. a\n   2. b\n   3. c', [1, 3], 'outdent', '1. p\n2. a\n   1. b\n3. c'],
+    // An item, and one that leaves a sibling the first takes along.
+    ['1. p\n   1. a\n   2. b\n      1. c\n   3. d', [1, 3], 'outdent', '1. p\n2. a\n   1. b\n   2. c\n   3. d'],
+    ['- a\n  1. x\n  2. y\n- b', [2, 3], 'indent', '- a\n  1. x\n     1. y\n  - b'],
+    // Markers without content yet.
+    ['1. a\n2. \n3. ', [1, 2], 'indent', '1. a\n   1. \n   2. '],
+    ['> - p\n>   - a\n>   - b', [1, 2], 'outdent', '> - p\n> - a\n> - b'],
+    ['- p\n\t- a\n\t- b\n\t\tmore', [1, 2], 'outdent', '- p\n- a\n- b\n\tmore'],
+  ] as const) assert.equal(move(source, [...lines], direction), expected, `${direction} ${JSON.stringify(source)}`)
+})
+
+test('an item that cannot move stays while the rest of the selection moves', () => {
+  // The `+` on the marker line of `b` attaches the table, so `b` stays; its child `c` is selected too.
+  const source = '- p\n- a\n- +\n| t |\n\n  - x\n  - c\n- d'
+  const answers = listIndentAnswers(source, [1, 2, 6, 7], 'indent')
+  assert.deepEqual(answers.map((answer) => answer !== null), [true, false, true, true])
+  const after = listTree(applyAll(source, answers))!
+  assert.deepEqual([...after].map(([line, item]) => [line, item.parent?.line]), [[0, undefined], [1, 0], [2, undefined], [5, 2], [6, 5], [7, 2]])
+})
+
+test('a selection of several hundred items does not cost an analysis per line', () => {
+  const lines = Array.from({ length: 400 }, (_, index) => index + 1)
+  for (const [source, direction] of [
+    ['- parent\n' + lines.map((n) => `  ${n}. item\n`).join(''), 'outdent'],
+    ['1. parent\n' + lines.map((n) => `${n + 1}. item\n`).join(''), 'indent'],
+  ] as const) {
+    const start = performance.now()
+    assert.equal(listIndentAnswers(source, lines, direction).filter(Boolean).length, 400)
+    // A tenth of a second here; an analysis per line took more than three.
+    const taken = performance.now() - start
+    assert.ok(taken < 1000, `${direction} took ${taken} ms`)
+  }
+  // Items whose moves depend on each other, many times over.
+  const source = '- p\n' + '  - a\n  - b\n    - c\n'.repeat(100)
+  const start = performance.now()
+  const answers = listIndentAnswers(source, lines.filter((line) => line < 301 && line % 3 !== 2), 'outdent')
+  assert.equal(answers.filter(Boolean).length, 200)
+  assert.ok(performance.now() - start < 1000)
+})
+
+// A list model of its own: what the moves mean, without columns or text.
+interface Model { line: number; children: Model[]; parent?: Model }
+
+const FENCE = '`'.repeat(3)
+
+function generate(random: (limit: number) => number): { source: string; roots: Model; items: number[] } {
+  const roots: Model = { line: -1, children: [] }
+  const lines: string[] = []
+  const items: number[] = []
+  const quote = random(4) === 0 ? '> ' : ''
+  const list = (parent: Model, column: number, depth: number): void => {
+    const ordered = random(2) === 0
+    // Only `1.` opens a list below the text of an item.
+    const first = depth === 0 ? [1, 1, 9][random(3)]! : 1
+    const gap = ' '.repeat(1 + random(2))
+    const bullet = '-*'[random(2)]!
+    const count = 1 + random(depth === 0 ? 5 : 4)
+    for (let index = 0; index < count; index++) {
+      const marker = (ordered ? `${first + index}.` : bullet) + gap
+      const item: Model = { line: lines.length, children: [], parent }
+      parent.children.push(item)
+      items.push(item.line)
+      lines.push(`${quote}${' '.repeat(column)}${marker}item ${item.line}`)
+      const body = column + marker.length
+      const lead = quote + ' '.repeat(body)
+      if (random(5) === 0) lines.push(lead + 'more')
+      if (random(8) === 0) lines.push(lead + FENCE, lead + '  code', lead + '   ', lead + FENCE)
+      if (depth < 3 && random(3) === 0) list(item, body, depth + 1)
+    }
+  }
+  list(roots, 0, 0)
+  return { source: lines.join('\n'), roots, items }
+}
+
+function moveModel(roots: Model, selected: ReadonlySet<number>, direction: ListIndentDirection): Set<number> {
+  const moved: Model[] = []
+  const collect = (item: Model): void => {
+    for (const [index, child] of item.children.entries()) {
+      if (selected.has(child.line) && (direction === 'indent' ? index > 0 : item !== roots)) moved.push(child)
+      else collect(child)
+    }
+  }
+  collect(roots)
+  for (const item of direction === 'indent' ? moved : [...moved].reverse()) {
+    const parent = item.parent!
+    const index = parent.children.indexOf(item)
+    if (direction === 'indent') {
+      parent.children.splice(index, 1)
+      item.parent = parent.children[index - 1]!
+      item.parent.children.push(item)
+    } else {
+      const taken = parent.children.splice(index).slice(1)
+      for (const sibling of taken) sibling.parent = item
+      item.children.push(...taken)
+      item.parent = parent.parent!
+      item.parent.children.splice(item.parent.children.indexOf(parent) + 1, 0, item)
+    }
+  }
+  return new Set(moved.map((item) => item.line))
+}
+
+function parentsOf(roots: Model): Array<[number, number]> {
+  const parents: Array<[number, number]> = []
+  const visit = (item: Model): void => { for (const child of item.children) { parents.push([child.line, item.line]); visit(child) } }
+  visit(roots)
+  return parents
+}
+
+const parentsIn = (tree: Map<number, TreeItem>): Array<[number, number]> => [...tree].map(([line, item]) => [line, item.parent?.line ?? -1])
+
+test('the answers of a selection add up to the moves of the selected items', () => {
+  const ordinal = (source: string, item: TreeItem) => Number(/^\d+/.exec(source.split('\n')[item.line]!.slice(item.character))?.[0])
+  let seed = 20270101
+  const random = (limit: number): number => {
+    seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff
+    return (seed >> 8) % limit
+  }
+  let several = 0
+  for (let round = 0; round < 1500; round++) {
+    const { source, roots, items } = generate(random)
+    const share = 1 + random(4)
+    const lines = items.filter(() => random(4) < share)
+    const direction = random(2) === 0 ? 'indent' : 'outdent'
+    const label = `${direction} ${JSON.stringify(lines)} ${JSON.stringify(source)}`
+    assert.deepEqual(parentsIn(listTree(source)!), parentsOf(roots), label)
+    const moved = moveModel(roots, new Set(lines), direction)
+    if (moved.size > 1) several++
+
+    const answers = listIndentAnswers(source, lines, direction)
+    assert.deepEqual(lines.filter((_, index) => answers[index] !== null), [...moved].sort((a, b) => a - b), label)
+    const result = applyAll(source, answers)
+    const after = listTree(result)!
+    const shown = `${label} gave ${JSON.stringify(result)}`
+    assert.deepEqual(parentsIn(after), parentsOf(roots), shown)
+    assert.equal(verbatimText(result), verbatimText(source), shown)
+    for (const line of moved) {
+      const item = after.get(line)!
+      const above = item.list.items[item.list.items.indexOf(item) - 1]
+      // An item that joins an ordered list counts on, one that starts a child list starts at one.
+      if (item.list.ordered && above) assert.equal(ordinal(result, item), ordinal(result, above) + 1, shown)
+      if (item.list.ordered && !above && direction === 'indent') assert.equal(ordinal(result, item), 1, shown)
+    }
+    // Each answer ends above the next one's item, which is how hosts attribute the lines.
+    let end = -1
+    for (const answer of answers) for (const { range } of answer ?? []) {
+      assert.ok(range.start.line > end, shown)
+      end = range.start.line
+    }
+    if (lines[0] !== undefined) assert.deepEqual(listIndentAnswers(source, [lines[0]], direction), [listIndentEdits(source, lines[0], direction)])
+  }
+  assert.ok(several > 500, String(several))
+})

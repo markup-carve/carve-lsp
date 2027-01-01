@@ -1,0 +1,327 @@
+/**
+ * `carve.listIndent` for a selection. The answers are applied together, so they are computed as one
+ * move of the selected items, and no two answers touch the same line.
+ */
+import {
+  BARE_MARKER, blankCodeLines, indentedMarker, increment, ITEM_MARKER, joinsOnOutdent, listIndentEdits, markersOffColumn, ordinalOf, outdentedMarker,
+  ordinalAt, plusHoldsItem, sameAttachments, shapeOf, shiftLines, shiftSiblings, verbatimText, type ContinuationEdit, type ListIndentDirection, type Shape,
+} from './format.js'
+import { attachedBlocks, listTree, markerAttachments, type TreeItem } from './list-items.js'
+import { sourceLines } from './position.js'
+
+type Tree = Map<number, TreeItem>
+
+/** A text on the way to the result. Lines never shift, so a line number names the same item throughout. */
+interface State { lines: string[]; text: string; tree: Tree }
+
+/** One selected item, with the marker it gets when it is outdented. */
+interface Move { line: number; marker?: string }
+
+/**
+ * One answer per line, in the order asked for: null where nothing moves, where the item moves with
+ * its selected parent, and for a repeated line.
+ */
+export function listIndentAnswers(source: string, lines: readonly number[], direction: ListIndentDirection): Array<ContinuationEdit[] | null> {
+  if (lines.length === 1) return [listIndentEdits(source, lines[0]!, direction)]
+  const answers = new GroupMove(source, lines, direction).answers()
+  return lines.map((line, index) => (lines.indexOf(line) === index ? answers.get(line) ?? null : null))
+}
+
+class GroupMove {
+  readonly #source: string[]
+  /** Selected content-less markers, which count as the items they become. */
+  #completed = new Set<number>()
+  readonly #start: State | null
+  readonly #selected: number[]
+  #edits = new Map<number, ContinuationEdit[]>()
+  #moved = new Set<number>()
+  #refused = new Set<number>()
+
+  constructor(source: string, lines: readonly number[], readonly direction: ListIndentDirection) {
+    this.#source = sourceLines(source)
+    this.#selected = [...new Set(lines)].sort((a, b) => a - b)
+    this.#start = this.#complete()
+  }
+
+  answers(): Map<number, ContinuationEdit[]> {
+    const answers = new Map<number, ContinuationEdit[]>()
+    if (!this.#start) return answers
+    const refused = new Set<number>()
+    let state: State
+    for (;;) {
+      this.#edits = new Map()
+      this.#moved = new Set()
+      this.#refused = new Set()
+      const moves = this.#moves(this.#start, refused)
+      state = this.#apply(this.#start, moves)
+      if (this.#refused.size === 0) break
+      // The items in a refused one, and the numbers of those behind it, were settled as if it moved.
+      for (const line of this.#refused) refused.add(line)
+    }
+    const owners = [...this.#moved].sort((a, b) => a - b)
+    for (const line of owners) answers.set(line, [])
+    let owner = -1
+    for (const line of [...this.#edits.keys()].sort((a, b) => a - b)) {
+      while (owner + 1 < owners.length && owners[owner + 1]! <= line) owner++
+      answers.get(owners[owner]!)!.push(...this.#edit(line, state.lines[line]!))
+    }
+    return answers
+  }
+
+  /** The start text with an `x` behind each selected marker that has no content yet. */
+  #complete(): State | null {
+    const bare = this.#selected.filter((line) => /(?:[-*.)]|\[ \])[ \t]+$/.test(this.#source[line] ?? ''))
+    const complete = (lines: number[]): State | null => {
+      this.#completed = new Set(lines)
+      return stateOf(this.#source.map((text, line) => (this.#completed.has(line) ? `${text}x` : text)))
+    }
+    const state = complete(bare)
+    const markers = bare.filter((line) => {
+      const item = state?.tree.get(line)
+      return item && BARE_MARKER.test(this.#source[line]!.slice(item.character))
+    })
+    return markers.length === bare.length ? state : complete(markers)
+  }
+
+  /** The selected items that can move by themselves. The first of a list has nothing to nest under, a top-level one no parent to leave. */
+  #moves({ lines, tree }: State, refused: ReadonlySet<number>): Move[] {
+    const moving = new Set<TreeItem>()
+    const markers = new Map<string, string>()
+    const moves: Move[] = []
+    for (const line of this.#selected) {
+      const item = tree.get(line)
+      if (!item || refused.has(line) || ancestors(item).some((entry) => moving.has(entry))) continue
+      if (this.direction === 'indent' ? item.list.items[0] === item : !item.parent) continue
+      moving.add(item)
+      moves.push(this.direction === 'indent' ? { line } : { line, marker: markerOnOutdent(lines, item, markers) })
+    }
+    return moves
+  }
+
+  /**
+   * Makes the moves as if one by one: indents from the top, so that an item finds the one above it
+   * already nested; outdents from the bottom, so that an item no longer takes the ones below along.
+   */
+  #apply(state: State, moves: Move[]): State {
+    if (moves.length === 0) return state
+    const inner = innerMoves(state.tree, moves, this.direction)
+    if (inner.size > 0) {
+      const settled = this.#apply(state, moves.filter((move) => inner.has(move)))
+      return this.#apply(settled, moves.filter((move) => !inner.has(move)))
+    }
+    // Lists of another kind below an outdented item stay at their column, unless that changes the tree.
+    const together = this.#together(state, moves) ?? (this.direction === 'outdent' ? this.#together(state, moves, Infinity) : null)
+    if (together) return together
+    if (moves.length === 1) return this.#single(state, moves[0]!)
+    const half = moves.length >> 1
+    const parts = [moves.slice(0, half), moves.slice(half)]
+    if (this.direction === 'outdent') parts.reverse()
+    return parts.reduce((current, part) => this.#apply(current, part), state)
+  }
+
+  #single(state: State, { line, marker }: Move): State {
+    const edits = listIndentEdits(state.text, line, this.direction, marker)
+    const lines = [...state.lines]
+    for (const { range, newText } of edits ?? []) {
+      const text = lines[range.start.line]!
+      lines[range.start.line] = text.slice(0, range.start.character) + newText + text.slice(range.end.character)
+    }
+    const after = edits && stateOf(lines)
+    if (!after || !this.#keepsOthers(state.tree, after.tree, line)) {
+      this.#refused.add(line)
+      return state
+    }
+    this.#record([line], edits)
+    return after
+  }
+
+  /** No item is lost or gained, and those outside the one that moved, and outside the parent it left, stay where they are. */
+  #keepsOthers(before: Tree, after: Tree, line: number): boolean {
+    const item = before.get(line)!
+    const end = (this.direction === 'outdent' ? item.parent! : item).endLine
+    return before.size === after.size && [...before].every(([at, entry]) =>
+      (at >= line && at <= end ? after.has(at) : place(after.get(at)) === place(entry)))
+  }
+
+  /** All moves in one step, or null when the parser does not read the result as exactly these moves. */
+  #together(state: State, moves: Move[], through = -1): State | null {
+    const { lines, tree } = state
+    const attached = attachedBlocks(state.text)
+    const markerAttached = markerAttachments(state.text)
+    const code = blankCodeLines(lines, 0, lines.length - 1)
+    const plan = { next: [...lines], edits: [] as ContinuationEdit[], parents: new Map<TreeItem, TreeItem | undefined>() }
+    const roots = new Set(moves.map(({ line }) => tree.get(line)!))
+    const last = new Map<TreeItem, { marker: string; olType?: string }>()
+    for (const { line, marker } of moves) {
+      const item = tree.get(line)!
+      const shape = shapeOf(lines, item, code)
+      if (!shape || plusHoldsItem(lines, item, shape, attached, markerAttached)) return null
+      const planned = this.direction === 'indent'
+        ? planIndent(lines, item, shape, roots, last, attached, plan)
+        : planOutdent(lines, item, shape, roots, marker!, attached, plan, through)
+      if (!planned) return null
+    }
+    const after = stateOf(plan.next)
+    if (!after || !sameTree(tree, after.tree, plan.parents) || !sameAttachments(after.text, attached, markerAttached)) return null
+    if (verbatimText(after.text) !== verbatimText(state.text)) return null
+    if (moves.some(({ line }) => after.tree.get(line)!.container !== (tree.get(line)!.parent ?? tree.get(line)!).container)) return null
+    if (this.direction === 'outdent') {
+      const off = markersOffColumn(after.text)
+      if (moves.some(({ line }) => off.has(line))) return null
+    }
+    this.#record(moves.map(({ line }) => line), plan.edits)
+    return after
+  }
+
+  #record(lines: number[], edits: ContinuationEdit[]): void {
+    for (const line of lines) this.#moved.add(line)
+    for (const edit of edits) {
+      const { line } = edit.range.start
+      this.#edits.set(line, [...this.#edits.get(line) ?? [], edit])
+    }
+  }
+
+  /** The one edit for a line: as it was made, or the difference when several moves changed the line. */
+  #edit(line: number, result: string): ContinuationEdit[] {
+    const edits = this.#edits.get(line)!
+    if (edits.length === 1) return edits
+    const old = this.#source[line]!
+    const text = this.#completed.has(line) ? result.slice(0, -1) : result
+    if (old === text) return []
+    let start = 0
+    while (start < old.length && start < text.length && old[start] === text[start]) start++
+    let tail = 0
+    while (tail < Math.min(old.length, text.length) - start && old.at(-1 - tail) === text.at(-1 - tail)) tail++
+    return [{ range: { start: { line, character: start }, end: { line, character: old.length - tail } }, newText: text.slice(start, text.length - tail) }]
+  }
+}
+
+/**
+ * The marker of an outdented item: items that leave one parent for one list count on, each from the
+ * one above it in `last`. Numbers that repeat in the source do so in a list of their own, too.
+ */
+function markerOnOutdent(lines: string[], item: TreeItem, last: Map<string, string>): string {
+  const parent = item.parent!
+  const written = ITEM_MARKER.exec(lines[item.line]!.slice(item.character))?.[1] ?? ''
+  const own = ordinalOf(written)
+  if (!own) return written
+  const joins = joinsOnOutdent(parent, written)
+  const list = joins ? parent.list : item.list
+  const group = `${parent.key} ${list.key}`
+  const above = ordinalOf(last.get(group) ?? '')
+  let marker = written
+  if (!above) marker = outdentedMarker(lines, parent, written)
+  else if (joins || ordinalAt(lines, list.items[0]!) !== ordinalAt(lines, list.items[1]!)) {
+    const next = increment(above.ordinal, list.olType)
+    if (next) marker = next + own.delim
+  }
+  last.set(group, marker)
+  return marker
+}
+
+interface Plan { next: string[]; edits: ContinuationEdit[]; parents: Map<TreeItem, TreeItem | undefined> }
+type Attached = ReturnType<typeof attachedBlocks>
+
+/** Nests `item` under the nearest sibling above that stays, behind the items of this group already there. */
+function planIndent(
+  lines: string[], item: TreeItem, shape: Shape, roots: ReadonlySet<TreeItem>, last: Map<TreeItem, { marker: string; olType?: string }>,
+  attached: Attached, plan: Plan,
+): boolean {
+  const host = hostOf(item, roots)
+  if (!host) return false
+  const width = ITEM_MARKER.exec(lines[host.line]!.slice(host.character))?.[0].length
+  if (!width) return false
+  const own = ordinalOf(shape.marker)
+  const above = last.get(host)
+  let marker = shape.marker
+  let olType = item.list.olType
+  if (own && above) {
+    const ordinal = ordinalOf(above.marker)
+    const next = ordinal && increment(ordinal.ordinal, above.olType)
+    if (!next) return false
+    marker = next + own.delim
+    olType = above.olType
+  } else if (own) {
+    marker = indentedMarker(lines, item, host, shape.marker)
+    const tail = host.lists.at(-1)
+    if (tail?.delim === own.delim && tail.items.at(-1)!.endLine === host.endLine) olType = tail.olType
+  }
+  last.set(host, { marker, olType })
+  shiftLines(plan.next, plan.edits, item, shape, width, marker, attached)
+  plan.parents.set(item, host)
+  return true
+}
+
+/** Moves `item` to its parent's column, with the siblings below it up to the next one in `roots` as its children. */
+function planOutdent(
+  lines: string[], item: TreeItem, shape: Shape, roots: ReadonlySet<TreeItem>, marker: string, attached: Attached, plan: Plan, through: number,
+): boolean {
+  const parent = item.parent!
+  const removed = item.character - parent.character
+  if (removed <= 0 || removed > shape.indent.length) return false
+  const end = endOfTaken(item, roots)
+  shiftLines(plan.next, plan.edits, item, shape, -removed, marker, attached)
+  plan.parents.set(item, parent.parent)
+  const siblings = shiftSiblings(lines, plan.next, plan.edits, item, shape, parent.character, attached, end, through)
+  for (const sibling of siblings ?? []) plan.parents.set(sibling, item)
+  return siblings !== null
+}
+
+/** The nearest sibling above an indented item that stays. */
+function hostOf(item: TreeItem, roots: ReadonlySet<TreeItem>): TreeItem | undefined {
+  const { items } = item.list
+  let index = items.indexOf(item) - 1
+  while (index >= 0 && roots.has(items[index]!)) index--
+  return items[index]
+}
+
+/** The line that ends what an outdented item takes along: the next of `roots` in its parent, or the parent's end. */
+function endOfTaken(item: TreeItem, roots: ReadonlySet<TreeItem>): number {
+  const parent = item.parent!
+  return parent.lists.slice(parent.lists.indexOf(item.list)).flatMap((list) => list.items)
+    .find((entry) => entry.line > item.line && roots.has(entry))?.line ?? parent.endLine + 1
+}
+
+/**
+ * The moves of items inside a sibling that another move nests under or takes along. They come first:
+ * such an item can land in the very list the other one joins or takes along.
+ */
+function innerMoves(tree: Tree, moves: Move[], direction: ListIndentDirection): Set<Move> {
+  const roots = new Set(moves.map(({ line }) => tree.get(line)!))
+  const inner = new Set<Move>()
+  for (const root of roots) {
+    const host = direction === 'indent' ? hostOf(root, roots) : undefined
+    const [from, end] = host ? [host.line, host.endLine + 1] : direction === 'indent' ? [0, 0] : [root.endLine, endOfTaken(root, roots)]
+    for (const move of moves) if (move.line > from && move.line < end) inner.add(move)
+  }
+  return inner
+}
+
+function stateOf(lines: string[]): State | null {
+  const text = lines.join('\n')
+  const tree = listTree(text)
+  return tree && { lines, text, tree }
+}
+
+function ancestors(item: TreeItem): TreeItem[] {
+  const found: TreeItem[] = []
+  for (let entry = item.parent; entry; entry = entry.parent) found.push(entry)
+  return found
+}
+
+/** Names an item by its line, and by its depth among the items opening on that line. */
+function nameOf(item: TreeItem | undefined): string {
+  return item ? `${item.line}:${ancestors(item).filter((entry) => entry.line === item.line).length}` : ''
+}
+
+function place(item: TreeItem | undefined): string | undefined {
+  return item && `${item.line}<${nameOf(item.parent)}`
+}
+
+/** Every item is still one, under the parent in `moved` or else under the one it had. */
+function sameTree(before: Tree, after: Tree, moved: Map<TreeItem, TreeItem | undefined>): boolean {
+  return before.size === after.size && [...before].every(([line, item]) => {
+    const now = after.get(line)
+    return now !== undefined && nameOf(now.parent) === nameOf(moved.has(item) ? moved.get(item) : item.parent)
+  })
+}
