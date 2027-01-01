@@ -4,7 +4,7 @@
  */
 import {
   BARE_MARKER, increment, indentedOrdinal, ITEM_MARKER, listIndentEdits, markersOffColumn, ordinalAt, ordinalIn, outdentedMarker,
-  plusHoldsItem, repeatsNumber, sameAttachments, shapeOf, shiftLines, shiftSiblings, spacedCodeLines, withOrdinal, type ContinuationEdit, type ListIndentDirection, type Shape,
+  plusHoldsItem, repeatedNumber, sameAttachments, shapeOf, shiftLines, shiftSiblings, spacedCodeLines, withOrdinal, type ContinuationEdit, type ListIndentDirection, type Shape,
 } from './format.js'
 import { keepsLevels, keepsOtherLevels, listContent } from './list-move-content.js'
 import { attachedBlocks, listTree, markerAttachments, type TreeItem } from './list-items.js'
@@ -160,9 +160,9 @@ class GroupMove {
     for (const list of new Set([...this.#moved].map((line) => tree.get(line)!.list))) {
       // The list they join tells whether its numbers repeat; items in a list of their own do as before.
       const joined = list.items.filter((item) => !this.#moved.has(item.line))
-      const repeats = joined.length > 0 ? repeatsNumber(lines, joined)
-        : repeatsNumber(this.#start!.lines, this.#start!.tree.get(list.items[0]!.line)!.list.items)
-      const repeated = repeats ? [...joined, ...list.items].map((item) => ordinalAt(lines, item)).find(Boolean) : undefined
+      const before = this.#start!.tree.get(list.items[0]!.line)!.list.items
+      const repeated = joined.length > 0 ? repeatedNumber(lines, joined)
+        : repeatedNumber(this.#start!.lines, before) && list.items.map((item) => ordinalAt(lines, item)).find(Boolean)
       let type = list.olType
       let last: string | null = null
       for (const [index, item] of (list.ordered ? list.items : []).entries()) {

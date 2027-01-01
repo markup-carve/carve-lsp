@@ -553,9 +553,9 @@ export function shiftSiblings(
   const joined = child?.ordered && child.delim === counted.delim && child.olType === counted.olType &&
     child.items.at(-1)!.endLine === item.endLine ? child.items.at(-1) : undefined
   let ordinal = joined && ordinalIn(lines, joined)
-  const joinedRepeats = joined !== undefined && repeatsNumber(lines, joined.list.items)
+  const repeated = joined && repeatedNumber(lines, joined.list.items)
   // A list that repeats one number keeps doing so, unless that number cannot open the child list or joins one that counts.
-  const repeats = !joined && through < 0 && repeatsNumber(lines, [item, siblings[0]!])
+  const repeats = !joined && through < 0 && repeatedNumber(lines, [item, siblings[0]!]) !== undefined
   for (const sibling of siblings) {
     const line = lines[sibling.line]!
     const parts = ITEM_MARKER.exec(line.slice(sibling.character))
@@ -564,7 +564,7 @@ export function shiftSiblings(
     if (!parts || /[^ \t]/.test(indent)) return null
     let marker = parts[1]!
     if (!repeats && sibling.list === counted && counted.ordered) {
-      const count = ordinal === undefined ? counted.olType ?? '1' : joinedRepeats ? ordinal : increment(ordinal, counted.olType)
+      const count: string | null = ordinal === undefined ? counted.olType ?? '1' : repeated ?? increment(ordinal, counted.olType)
       if (count === null) return null
       ordinal = count
       // A bare `.` counts too, but stays as written.
@@ -585,15 +585,15 @@ export function ordinalAt(lines: string[], item: TreeItem): string | undefined {
   return ordinalOf(ITEM_MARKER.exec(lines[item.line]!.slice(item.character))?.[1] ?? '')?.ordinal
 }
 
-/** The first two written numbers are the same, as in a list that has `1.` everywhere. */
-export function repeatsNumber(lines: string[], items: readonly TreeItem[]): boolean {
+/** The number that the first two written ones share, as in a list that has `1.` everywhere. */
+export function repeatedNumber(lines: string[], items: readonly TreeItem[]): string | undefined {
   let first: string | undefined
   for (const item of items) {
     const ordinal = ordinalAt(lines, item)
-    if (ordinal !== undefined && first !== undefined) return ordinal === first
+    if (ordinal !== undefined && first !== undefined) return ordinal === first ? first : undefined
     first ??= ordinal
   }
-  return false
+  return undefined
 }
 
 /** The item's number in its list: as written, or counted for a bare `.`. Undefined where the style ends. */
@@ -718,7 +718,8 @@ export function withOrdinal(marker: string, ordinal: string | null): string {
 
 /** The number of an item added after `last` to its list, or null when it has no successor. */
 function nextOrdinal(lines: string[], last: TreeItem): string | null {
-  if (repeatsNumber(lines, last.list.items)) return ordinalIn(lines, last) ?? null
+  const repeated = repeatedNumber(lines, last.list.items)
+  if (repeated !== undefined) return repeated
   const ordinal = ordinalIn(lines, last)
   return ordinal === undefined ? null : increment(ordinal, last.list.olType)
 }

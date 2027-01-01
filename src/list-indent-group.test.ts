@@ -107,6 +107,19 @@ test('items that join a list number as it does, and keep repeated numbers in a l
   ] as const) assert.equal(move(source, [...lines], direction), expected, `${direction} ${JSON.stringify(source)}`)
 })
 
+test('a repeated number goes on behind a bare dot', () => {
+  for (const [source, lines, direction, expected] of [
+    ['1. a\n   1. b\n   1. c\n   . d\n2. e', [4], 'indent', '1. a\n   1. b\n   1. c\n   . d\n   1. e'],
+    ['1. a\n1. b\n. c\n   1. x', [3], 'outdent', '1. a\n1. b\n. c\n1. x'],
+    // A sibling taken along.
+    ['- p\n  1. a\n     1. x\n     1. y\n     . z\n  2. b', [1], 'outdent', '- p\n1. a\n   1. x\n   1. y\n   . z\n   1. b'],
+  ] as const) {
+    assert.equal(applyAll(source, [listIndentEdits(source, lines[0], direction)]), expected, `${direction} ${JSON.stringify(source)}`)
+    // A selection with a text line behind the item is planned as a group.
+    assert.equal(move(source, [...lines, source.split('\n').length], direction), expected, `selection: ${direction} ${JSON.stringify(source)}`)
+  }
+})
+
 test('items behind the last number of a list start one of their own', () => {
   for (const [source, lines, direction, expected] of [
     ['1. a\n\n   y. y\n2. b\n3. c', [3, 4], 'indent', '1. a\n\n   y. y\n   z. b\n   1. c'],
