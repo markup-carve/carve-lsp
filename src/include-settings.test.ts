@@ -354,13 +354,16 @@ test('a relative includeRoot resolves against the workspace folder of the docume
   // A folder reached through a link counts by where it lies.
   symlinkSync(other, path.join(dir, 'linked'))
   for (const value of ['..', 'linked', 'missing', 'docs/main.crv']) {
-    assert.equal(includeOptionsFor(input(dir, value))?.includeRoot, dir, value)
+    assert.equal(includeOptionsFor(input(dir, value)), undefined, value)
     assert.equal(previewIncludeOptionsFor(input(dir, value)), undefined, value)
   }
   // Removed or replaced by a link later: off, not the wider workspace.
   const later = input(dir, 'chapters')
-  assert.equal(includeOptionsFor(later)?.includeRoot, dir)
+  assert.equal(includeOptionsFor(later), undefined)
   mkdirSync(path.join(dir, 'chapters'))
+  // Created after the settings arrived: on, with that root.
+  assert.equal(includeOptionsFor(later)?.includeRoot, path.join(dir, 'chapters'))
+  assert.equal(previewIncludeOptionsFor(later)?.includeRoot, path.join(dir, 'chapters'))
   const chapters = input(dir, 'chapters')
   assert.equal(includeOptionsFor(chapters)?.includeRoot, path.join(dir, 'chapters'))
   rmSync(path.join(dir, 'chapters'), { recursive: true })
@@ -383,4 +386,21 @@ test('a relative includeRoot resolves against the workspace folder of the docume
   // No workspace folder: the document's own directory, as without the setting.
   assert.equal(includeOptionsFor(input(dir, 'docs', []))?.includeRoot, path.join(dir, 'docs'))
   assert.equal(previewIncludeOptionsFor(input(dir, '.', [])), undefined)
+})
+
+test('a relative includeRoot missing in one workspace folder turns includes off in that folder only', () => {
+  const dir = workspace()
+  const other = workspace()
+  mkdirSync(path.join(other, 'book'))
+  const logged: string[] = []
+  const workspaceRoots = [dir, other]
+  const settings = readIncludeSettings({ carve: { includes: { enabled: 'on', includeRoot: 'book' } } }, (m) => logged.push(m), workspaceRoots)
+  const options = (base: string) => includeOptionsFor({
+    uri: pathToFileURL(path.join(base, 'docs/main.crv')).href, settings, workspaceTrusted: true, workspaceRoots,
+  })
+  assert.equal(options(dir), undefined)
+  assert.equal(options(other)?.includeRoot, path.join(other, 'book'))
+  assert.equal(logged.length, 1)
+  assert.match(logged[0]!, /includes are off for the workspace folder/)
+  assert.ok(!logged[0]!.includes('falling back'))
 })

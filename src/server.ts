@@ -50,6 +50,7 @@ import { EXPORT_KIND, exportCodeActions, exportSupport, pdfCodeAction, resolveEx
 import { exportPdf, readPdfOptions, type PdfOptions } from './pdf-export.js'
 import {
   DEFAULT_INCLUDE_SETTINGS,
+  folderRootState,
   fsPath,
   readIncludeSettings,
   readWorkspaceTrusted,
@@ -123,6 +124,8 @@ const documents = new TextDocuments({
 })
 
 let includeSettings: IncludeSettings = DEFAULT_INCLUDE_SETTINGS
+// What a relative include root named when the open documents were last analyzed.
+let includeRoots = ''
 let carveSettings: CarveSettings = DEFAULT_CARVE_SETTINGS
 let workspaceTrusted = false
 let exportClient: ExportSupport = { createFile: false, resolveEdit: false }
@@ -205,6 +208,7 @@ connection.onInitialize((params) => {
   const legacyRoot = params.rootUri != null ? fsPath(params.rootUri) : undefined
   workspaceRoots = [...folders, legacyRoot].filter((root): root is string => root !== undefined)
   includeSettings = readIncludeSettings(params.initializationOptions, logIncludeSettings, workspaceRoots)
+  includeRoots = folderRootState(includeSettings)
   clientCarveSection = carveSection(params.initializationOptions)
   pdfOptions = readPdfOptions(clientCarveSection)
   pdfExportCommand = clientCarveSection?.pdfExportCommand === true
@@ -283,6 +287,7 @@ connection.onDidChangeConfiguration((change) => {
   // without a `carve` section clears it.
   if (change.settings != null) {
     includeSettings = readIncludeSettings(change.settings, logIncludeSettings, workspaceRoots)
+    includeRoots = folderRootState(includeSettings)
     clientCarveSection = carveSection(change.settings)
     pdfOptions = readPdfOptions(clientCarveSection)
   }
@@ -417,6 +422,12 @@ connection.onDidChangeWatchedFiles((params) => {
       }
     }
     for (const uri of dependencyIndex.documentsFor(target)) affected.add(uri)
+  }
+  // A relative include root that appeared or went away turns includes on or off.
+  const roots = folderRootState(includeSettings)
+  if (roots !== includeRoots) {
+    includeRoots = roots
+    for (const document of documents.all()) affected.add(document.uri)
   }
   if (affected.size) workspaceIndex.touch()
   for (const uri of affected) {
