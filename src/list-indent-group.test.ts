@@ -107,6 +107,18 @@ test('items that join a list number as it does, and keep repeated numbers in a l
   ] as const) assert.equal(move(source, [...lines], direction), expected, `${direction} ${JSON.stringify(source)}`)
 })
 
+test('items behind the last number of a list start one of their own', () => {
+  for (const [source, lines, direction, expected] of [
+    ['1. a\n\n   y. y\n2. b\n3. c', [3, 4], 'indent', '1. a\n\n   y. y\n   z. b\n   1. c'],
+    ['1. a\n\n   x. x\n2. b\n3. c\n4. d\n5. e', [3, 4, 5, 6], 'indent', '1. a\n\n   x. x\n   y. b\n   z. c\n   1. d\n   2. e'],
+    ['1. a\n\n   z. z\n2. b\n3. c', [3, 4], 'indent', '1. a\n\n   z. z\n   1. b\n   2. c'],
+  ] as const) {
+    assert.equal(move(source, [...lines], direction), expected, `${direction} ${JSON.stringify(source)}`)
+    // One after the other gives the same.
+    assert.equal(lines.reduce((text, line) => applyAll(text, [listIndentEdits(text, line, direction)]), source as string), expected)
+  }
+})
+
 test('a selection of several hundred items does not cost an analysis per line', () => {
   const lines = Array.from({ length: 400 }, (_, index) => index + 1)
   for (const [source, direction] of [

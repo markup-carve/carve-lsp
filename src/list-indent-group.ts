@@ -163,13 +163,26 @@ class GroupMove {
       const repeats = joined.length > 0 ? repeatsNumber(lines, joined)
         : repeatsNumber(this.#start!.lines, this.#start!.tree.get(list.items[0]!.line)!.list.items)
       const repeated = repeats ? [...joined, ...list.items].map((item) => ordinalAt(lines, item)).find(Boolean) : undefined
+      let type = list.olType
       let last: string | null = null
-      for (const item of list.ordered ? list.items : []) {
+      for (const [index, item] of (list.ordered ? list.items : []).entries()) {
         const written = ordinalAt(lines, item)
-        const next: string | null = last === null ? null : increment(last, list.olType)
-        if (written === undefined) last = next ?? ordinalIn(lines, item) ?? null
-        else last = (this.#moved.has(item.line) ? repeated ?? next : null) ?? written
-        if (!this.#moved.has(item.line) || written === undefined || last === null) continue
+        const next: string | null = last === null ? null : increment(last, type)
+        if (written === undefined) {
+          last = index === 0 ? ordinalIn(lines, item) ?? null : next
+          continue
+        }
+        if (!this.#moved.has(item.line)) {
+          last = written
+          continue
+        }
+        last = repeated ?? next
+        if (last === null && index > 0 && this.#moved.has(list.items[index - 1]!.line)) {
+          // No number follows, as behind `z.`: the item starts a list, as it does when moved alone.
+          type = this.#start!.tree.get(item.line)!.list.olType
+          last = type ?? '1'
+        }
+        last ??= written
         ordinals.set(item.line, last)
         differs ||= last !== written
       }
