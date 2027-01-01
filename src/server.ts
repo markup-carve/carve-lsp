@@ -50,18 +50,22 @@ import { EXPORT_KIND, exportCodeActions, exportSupport, pdfCodeAction, resolveEx
 import { exportPdf, readPdfOptions, type PdfOptions } from './pdf-export.js'
 import {
   DEFAULT_INCLUDE_SETTINGS,
+  folderRootState,
   fsPath,
   readIncludeSettings,
   readWorkspaceTrusted,
+  relativeRootPaths,
   type IncludeSettings,
 } from './include-settings.js'
 import { referencesRequest } from './references-request.js'
+import { fileVersion } from './file-version.js'
 import { definitionRequest } from './definition-request.js'
 import { codeLenses } from './codelens.js'
 import { completionAt } from './completion.js'
 import { foldingRanges } from './folding.js'
 import { continuationEdits, formatDocument, formatRange, listContinuationEdits, listIndentEdits } from './format.js'
 import { alignTableCodeAction, alignTablesInDocument, tableAlignmentEdits } from './table-alignment.js'
+import { listIndentAnswers } from './list-indent-group.js'
 import { listIndentCodeActions } from './list-indent-actions.js'
 import { tableConversionCodeActions } from './table-conversion.js'
 import { resolveTableEditingAction, tableEditingCodeActions } from './table-editing.js'
@@ -71,7 +75,7 @@ import { planUpgrade, reviewSummary, upgradeCodeAction, upgradeEdit, UPGRADE_COM
 import { lintCodeActions } from './lint-actions.js'
 import { prepareRenameRequest, renameRequest } from './rename-request.js'
 import { DiagnosticScheduler } from './diagnostic-scheduler.js'
-import { DependencyIndex, watcherFor } from './dependencies.js'
+import { DependencyIndex, watcherBelow, watcherFor } from './dependencies.js'
 import {
   buildSemanticTokens,
   buildSemanticTokensRange,
@@ -123,6 +127,8 @@ const documents = new TextDocuments({
 })
 
 let includeSettings: IncludeSettings = DEFAULT_INCLUDE_SETTINGS
+// What a relative include root named when the open documents were last analyzed.
+let includeRoots = ''
 let carveSettings: CarveSettings = DEFAULT_CARVE_SETTINGS
 let workspaceTrusted = false
 let exportClient: ExportSupport = { createFile: false, resolveEdit: false }
@@ -170,6 +176,8 @@ const analysisRunner = new AnalysisRunner({
 })
 let watcherRegistration: Disposable | undefined
 let watcherRefresh = Promise.resolve()
+let rootWatcherRegistration: Disposable | undefined
+let rootWatcherRefresh = Promise.resolve()
 
 function resolveCarveSettings(): CarveSettings {
   return mergeCarveSettings(clientCarveSection, readProjectSection(workspaceRoots) ?? undefined)
@@ -205,6 +213,7 @@ connection.onInitialize((params) => {
   const legacyRoot = params.rootUri != null ? fsPath(params.rootUri) : undefined
   workspaceRoots = [...folders, legacyRoot].filter((root): root is string => root !== undefined)
   includeSettings = readIncludeSettings(params.initializationOptions, logIncludeSettings, workspaceRoots)
+  includeRoots = folderRootState(includeSettings)
   clientCarveSection = carveSection(params.initializationOptions)
   pdfOptions = readPdfOptions(clientCarveSection)
   pdfExportCommand = clientCarveSection?.pdfExportCommand === true
@@ -272,6 +281,7 @@ connection.onInitialized(() => {
   connection.client.register(DidChangeWatchedFilesNotification.type, {
     watchers: [{ globPattern: '**/*.crv' }, { globPattern: '**/.carverc.json' }],
   }).catch(warnUnregistered('file watchers'))
+  refreshRootWatchers()
   // Compiling the highlighting grammar takes about half a second; start before the first token request.
   void warmGrammar()
 })
@@ -283,6 +293,8 @@ connection.onDidChangeConfiguration((change) => {
   // without a `carve` section clears it.
   if (change.settings != null) {
     includeSettings = readIncludeSettings(change.settings, logIncludeSettings, workspaceRoots)
+    includeRoots = folderRootState(includeSettings)
+    refreshRootWatchers()
     clientCarveSection = carveSection(change.settings)
     pdfOptions = readPdfOptions(clientCarveSection)
   }
@@ -361,7 +373,7 @@ documents.onDidClose((event) => {
     if (openDocument(target)) throw new Error('still open under another spelling')
     const saved = canonicalFileUri(event.document.uri)
     if (saved !== event.document.uri) workspaceIndex.remove(event.document.uri)
-    workspaceIndex.update(saved, readFileSync(target, 'utf8'), `disk:${statSync(target).mtimeMs}`)
+    workspaceIndex.update(saved, readFileSync(target, 'utf8'), `disk:${fileVersion(statSync(target))}`)
   } catch {
     workspaceIndex.remove(event.document.uri)
   }
@@ -384,7 +396,7 @@ connection.workspace.onDidRenameFiles((params) => {
     const document = openDocument(file)
     return document && { uri: document.uri, source: document.getText(), version: document.version }
   }, (file) => {
-    try { return { source: readFileSync(file, 'utf8'), version: `disk:${statSync(file).mtimeMs}` } } catch { return undefined }
+    try { return { source: readFileSync(file, 'utf8'), version: `disk:${fileVersion(statSync(file))}` } } catch { return undefined }
   })
   const edit = fileRenameEdits(workspaceIndex, unannounced, true, existsSync)
   if (edit) void connection.workspace.applyEdit({ label: 'Update Carve paths after rename', edit })
@@ -412,12 +424,24 @@ connection.onDidChangeWatchedFiles((params) => {
       if (change.type === FileChangeType.Deleted) workspaceIndex.remove(change.uri)
       else {
         try {
-          workspaceIndex.update(change.uri, readFileSync(target, 'utf8'), `disk:${statSync(target).mtimeMs}`)
+          workspaceIndex.update(change.uri, readFileSync(target, 'utf8'), `disk:${fileVersion(statSync(target))}`)
         } catch { workspaceIndex.remove(change.uri) }
       }
     }
     for (const uri of dependencyIndex.documentsFor(target)) affected.add(uri)
   }
+  if (includeRootsChanged()) for (const document of documents.all()) affected.add(document.uri)
+  reanalyze(affected)
+})
+
+/** A relative include root that appeared or went away turns includes on or off. */
+function includeRootsChanged(): boolean {
+  const previous = includeRoots
+  includeRoots = folderRootState(includeSettings)
+  return includeRoots !== previous
+}
+
+function reanalyze(affected: ReadonlySet<string>): void {
   if (affected.size) workspaceIndex.touch()
   for (const uri of affected) {
     const document = documents.get(uri)
@@ -426,7 +450,7 @@ connection.onDidChangeWatchedFiles((params) => {
       void validate(document)
     }
   }
-})
+}
 
 connection.onRequest(DocumentSymbolRequest.type, async (params) => {
   const uri = params.textDocument.uri
@@ -628,13 +652,16 @@ async function upgradeCommand(uri: string | undefined, options: unknown) {
 /**
  * `carve.listIndent` with `{ uri, line, direction }`: the edits for that
  * document, which the host applies (several lines as one undo step), or null
- * when there is nothing to do and the host should run its own Tab.
+ * when there is nothing to do and the host should run its own Tab. With `lines`
+ * instead of `line` it answers a whole selection: one such answer per line.
  */
-function listIndent(args: unknown): TextEdit[] | null {
-  const { uri, line, direction } = (args ?? {}) as { uri?: unknown; line?: unknown; direction?: unknown }
-  if (typeof uri !== 'string' || typeof line !== 'number' || (direction !== 'indent' && direction !== 'outdent')) return null
+function listIndent(args: unknown): TextEdit[] | Array<TextEdit[] | null> | null {
+  const { uri, line, lines, direction } = (args ?? {}) as { uri?: unknown; line?: unknown; lines?: unknown; direction?: unknown }
+  if (typeof uri !== 'string' || (direction !== 'indent' && direction !== 'outdent')) return null
   const document = documents.get(uri)
-  return document ? listIndentEdits(document.getText(), line, direction) : null
+  if (!document) return null
+  if (Array.isArray(lines)) return lines.every(Number.isInteger) ? listIndentAnswers(document.getText(), lines as number[], direction) : null
+  return typeof line === 'number' ? listIndentEdits(document.getText(), line, direction) : null
 }
 
 connection.onRequest(HoverRequest.type, (params) => {
@@ -945,6 +972,8 @@ function readStaleBuffers(analysis: Promise<Analysis>, dependencies: Analysis['d
 }
 
 function includeGate(withBuffers = true): IncludeGate {
+  // Keeps a root that has appeared; a worker only gets a copy of the settings.
+  folderRootState(includeSettings)
   return {
     settings: includeSettings,
     workspaceTrusted,
@@ -1026,6 +1055,22 @@ function refreshWatchers(): void {
   }).catch((error: unknown) => {
     connection.console.warn(`Could not register include watchers: ${String(error)}`)
   })
+}
+
+/** Watches the relative include roots themselves: with none of them there, no file in one is watched either. */
+function refreshRootWatchers(): void {
+  const watchers = includesPossible(includeSettings, workspaceTrusted)
+    ? relativeRootPaths(includeSettings).map(({ folder, target }) => watcherBelow(folder, target))
+    : []
+  rootWatcherRefresh = rootWatcherRefresh.then(async () => {
+    const registration = watchers.length > 0
+      ? await connection.client.register(DidChangeWatchedFilesNotification.type, { watchers })
+      : undefined
+    rootWatcherRegistration?.dispose()
+    rootWatcherRegistration = registration
+    // One may have come or gone before the client was watching.
+    if (includeRootsChanged()) reanalyze(new Set(documents.all().map((document) => document.uri)))
+  }).catch(warnUnregistered('include root watchers'))
 }
 
 function flattenSymbols(symbols: DocumentSymbol[], uri: string): SymbolInformation[] {

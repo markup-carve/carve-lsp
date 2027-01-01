@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { parse } from './engine.js'
 import { listIndentEdits, type ContinuationEdit } from './format.js'
+import { listContent } from './list-move-content.js'
+import { listIndentAnswers } from './list-indent-group.js'
 import { LspStdioClient } from './lsp-stdio-client.js'
 
 function apply(source: string, edits: ContinuationEdit[]): string {
@@ -185,6 +187,11 @@ test('carve.listIndent returns the edits, or null for the host Tab', async (cont
   assert.equal(await run(1, 'outdent'), null)
   assert.equal(await run(1, 'sideways'), null)
   assert.equal(await run(1, 'indent', 'untitled:missing.crv'), null)
+  const select = (lines: unknown) =>
+    client.request('workspace/executeCommand', { command: 'carve.listIndent', arguments: [{ uri, lines, direction: 'indent' }] })
+  assert.deepEqual(await select([0, 1]), [null, await run(1, 'indent')])
+  assert.deepEqual(await select([]), [])
+  assert.equal(await select([1, 'x']), null)
   assert.equal(client.notifications.some((item) => item.method === 'workspace/applyEdit'), false)
 })
 
@@ -200,9 +207,117 @@ test('siblings indented with tabs become items below an un-nested item', () => {
   assert.deepEqual([2, 4].map((line) => depth(result, line)), [1, 1])
 })
 
-test('siblings stay as written where a tab in code or behind the marker would not move along', () => {
-  for (const [head, sibling] of [['9. a\n   1. b\n', '   2. c\n\n      ```\n      \tcode\n      ```\n'], ['99. a\n\t1. b\n', '\t2. \tc\n\t\t- child\n']] as const) {
-    const source = head + sibling
-    assert.ok(apply(source, listIndentEdits(source, 1, 'outdent')!).endsWith(sibling))
+test('siblings with a tab in code or behind the marker stay items', () => {
+  const code = '9. a\n   1. b\n   2. c\n\n      ```\n      \tcode\n      ```\n'
+  const result = apply(code, listIndentEdits(code, 1, 'outdent')!)
+  assert.equal(result, '9. a\n10. b\n    1. c\n\n       ```\n       \tcode\n       ```\n')
+  assert.equal(listContent(result), listContent(code))
+  const marker = '99. a\n\t1. b\n\t2. \tc\n\t\t- child\n'
+  const moved = apply(marker, listIndentEdits(marker, 1, 'outdent')!)
+  assert.equal(moved, '99. a\n100. b\n\t 1. \tc\n \t\t- child\n')
+  assert.deepEqual([2, 3].map((line) => depth(moved, line)), [1, 2])
+})
+
+test('outdenting one item keeps every item that was not selected an item', () => {
+  for (const [source, line, expected] of [
+    // Another list kind below the item: its `2.` would be text below the item's text.
+    ['1. a\n    - x\n   2. y', 1, '1. a\n- x\n  1. y'],
+    ['1. a\n      - x\n   2. y\n   3. z', 1, '1. a\n- x\n  1. y\n  2. z'],
+    ['1. a\n     - x\n   2. y\n      more\n4. b', 1, '1. a\n- x\n  1. y\n     more\n4. b'],
+    ['> 1. a\n>     - x\n>    2. y', 1, '> 1. a\n> - x\n>   1. y'],
+    // A list that repeats a number other than one.
+    ['1. a\n\n        2. x\n    2. y', 2, '1. a\n\n2. x\n   1. y'],
+    // Siblings at different columns.
+    ['- a\n    - b\n  - c\n   - d', 1, '- a\n- b\n  - c\n   - d'],
+  ] as const) {
+    const result = apply(source, listIndentEdits(source, line, 'outdent')!)
+    assert.equal(result, expected)
+    const items = (text: string) => text.split('\n').map((_, index) => depth(text, index) !== undefined)
+    assert.deepEqual(items(result), items(source))
   }
+  // No single shift keeps all three items here, so the key stays with the host.
+  assert.equal(listIndentEdits('- a\n\n     1. x\n      . y\n     2) z', 2, 'outdent'), null)
+})
+
+test('a line of only spaces in a code block moves with its item', () => {
+  const code = (source: string): string => JSON.stringify(parse(source), (key, value: unknown) => (key === 'pos' ? undefined : value)).match(/"type":"(?:code|raw)_block".*?"value":"(?:[^"\\]|\\.)*"/g)!.join()
+  for (const [source, line, direction, expected] of [
+    ['- a\n- b\n  ```\n  x\n      \n  y\n  ```', 1, 'indent', '- a\n  - b\n    ```\n    x\n        \n    y\n    ```'],
+    ['- a\n  - b\n    ```\n    x\n    \n      \n    y\n    ```', 1, 'outdent', '- a\n- b\n  ```\n  x\n  \n    \n  y\n  ```'],
+    ['> - a\n> - b\n>   ```\n>   x\n>      \n>   ```', 1, 'indent', '> - a\n>   - b\n>     ```\n>     x\n>        \n>     ```'],
+    // Siblings that the outdented item takes along.
+    ['1. p\n   - a\n   - b\n     ```\n     x\n     \n       \n     y\n     ```\n', 1, 'outdent', '1. p\n- a\n  - b\n    ```\n    x\n    \n      \n    y\n    ```\n'],
+    ['- p\n  1. a\n  2. b\n     ```\n     x\n       \n     y\n     ```\n', 1, 'outdent', '- p\n1. a\n   1. b\n      ```\n      x\n        \n      y\n      ```\n'],
+    ['- a\n- b\n  ```\n  x\n  \n  ```', 1, 'indent', '- a\n  - b\n    ```\n    x\n    \n    ```'],
+    // Fewer spaces than the content column are no code, before or after.
+    ['- a\n  - b\n    ```\n    x\n   \n    y\n    ```', 1, 'outdent', '- a\n- b\n  ```\n  x\n  \n  y\n  ```'],
+    ['- a\n- b\n  ```\n  x\n \n  y\n  ```', 1, 'indent', '- a\n  - b\n    ```\n    x\n \n    y\n    ```'],
+    // Outside a code block such a line is no content.
+    ['- a\n- b\n      \n  more', 1, 'indent', '- a\n  - b\n      \n    more'],
+  ] as const) {
+    const result = apply(source, listIndentEdits(source, line, direction)!)
+    assert.equal(result, expected, JSON.stringify(source))
+    if (source.includes('```')) assert.equal(code(result), code(source))
+  }
+})
+
+test('code lines go as far as their fence when a tab takes up the shift', () => {
+  for (const [source, line, direction, expected] of [
+    ['- a\n- b\n\tFFF\n\thi\n      \n\tFFF', 1, 'indent', '- a\n  - b\n  \tFFF\n  \thi\n      \n  \tFFF'],
+    ['- a\n- b\n\tFFF\n      hi\n\tFFF', 1, 'indent', '- a\n  - b\n  \tFFF\n      hi\n  \tFFF'],
+    // Code left of the fence still has to stay in the item.
+    ['- a\n- b\n\tFFF\n  hi\n\tFFF', 1, 'indent', '- a\n  - b\n  \tFFF\n    hi\n  \tFFF'],
+    ['- a\n- b\n  FFF\n      \n  FFF\n\tmore', 1, 'indent', '- a\n  - b\n    FFF\n        \n    FFF\n  \tmore'],
+  ] as const) {
+    const fenced = source.replaceAll('FFF', '`'.repeat(3))
+    const result = apply(fenced, listIndentEdits(fenced, line, direction)!)
+    assert.equal(result, expected.replaceAll('FFF', '`'.repeat(3)))
+    assert.equal(listContent(result), listContent(fenced))
+  }
+})
+
+test('a blank code line shorter than the removed indent keeps the edit in the line', () => {
+  const fence = '`'.repeat(3)
+  const source = `- a\n  - b\n\t  ${fence}\n    \n\t  ${fence}`
+  const edits = listIndentEdits(source, 1, 'outdent')!
+  for (const { range } of edits) assert.ok(range.end.character <= source.split('\n')[range.end.line]!.length)
+  assert.equal(listContent(apply(source, edits)), listContent(source))
+})
+
+test('a move that would change code is refused', () => {
+  const fence = '`'.repeat(3)
+  // The tab takes up the shift, so the code would lose it.
+  assert.equal(listIndentEdits(`- a\n- b\n  ${fence}\n\thi\n  ${fence}`, 1, 'indent'), null)
+  const source = `- a\n- b\n  ${fence}\n  \thi\n  \t\n  ${fence}`
+  assert.equal(apply(source, listIndentEdits(source, 1, 'indent')!), `- a\n  - b\n    ${fence}\n    \thi\n    \t\n    ${fence}`)
+})
+
+test('an item below a bare dot counts on', () => {
+  for (const [source, line, direction, expected] of [
+    ['1. a\n. p\n  1. x', 2, 'outdent', '1. a\n. p\n3. x'],
+    ['1. a\n   1. x\n   . y\n2. b', 3, 'indent', '1. a\n   1. x\n   . y\n   3. b'],
+    ['- p\n  1. a\n  . b\n  3. c', 1, 'outdent', '- p\n1. a\n   . b\n   2. c'],
+  ] as const) assert.equal(apply(source, listIndentEdits(source, line, direction)!), expected)
+})
+
+test('a selection gets one answer per line, each up to the next selected sibling that moves', () => {
+  const many = '- parent\n' + Array.from({ length: 180 }, (_, index) => `  ${index + 1}. item\n`).join('')
+  const answers = listIndentAnswers(many, Array.from({ length: 180 }, (_, index) => index + 1), 'outdent')
+  assert.deepEqual(answers.map((answer) => answer?.length), Array.from({ length: 180 }, () => 1))
+
+  const merged = (source: string, lines: number[]) => apply(source, listIndentAnswers(source, lines, 'outdent').flatMap((answer) => answer ?? []))
+  assert.equal(merged('- p\n  - a\n  - b\n  - c\n  - d\n', [1, 3]), '- p\n- a\n  - b\n- c\n  - d\n')
+  // A space before the quote marker puts the second item's marker further right; it is a sibling all the same.
+  assert.equal(merged('> - p\n>   1. a\n >   2. b\n>   3. c\n', [1, 2]), '> - p\n> 1. a\n > 2. b\n>    1. c\n')
+  // A selected sibling of another list kind moves on its own too.
+  assert.equal(merged('- p\n    - a\n  2. b\n  3. c\n', [1, 2]), '- p\n- a\n2. b\n   1. c\n')
+
+  // A selected sibling that cannot move goes along with the item above.
+  const held = '- p\n  1. a\n  2. b\n  +\n  para\n'
+  const [first, second] = listIndentAnswers(held, [1, 2], 'outdent')
+  assert.equal(second, null)
+  assert.deepEqual(first, listIndentEdits(held, 1, 'outdent'))
+  // The answers keep the order of the lines asked for.
+  const source = '- p\n  - a\n  - b\n'
+  assert.deepEqual(listIndentAnswers(source, [2, 1], 'outdent'), listIndentAnswers(source, [1, 2], 'outdent').reverse())
 })

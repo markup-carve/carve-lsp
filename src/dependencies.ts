@@ -40,6 +40,10 @@ export class DependencyIndex {
 export function watcherFor(target: string) {
   let base = path.dirname(target)
   while (!existsSync(base) && base !== path.dirname(base)) base = path.dirname(base)
+  return watcherBelow(base, target)
+}
+
+export function watcherBelow(base: string, target: string) {
   const pattern = path.relative(base, target).split(path.sep).map(escapeGlob).join('/')
   return {
     globPattern: {

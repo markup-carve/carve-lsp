@@ -12,6 +12,8 @@ import { render, lint, parse } from './engine.js'
 import { colonFenceStructure, type FenceSite } from './colon-fences.js'
 import { astColumnToCharacter, astOffsetToIndex, sourceLines } from './position.js'
 import { walkNodes } from './ast-walk.js'
+import { parsedSource, resolvedDocument } from './parse-cache.js'
+import { keepsLevels, keepsOtherLevels, listContent } from './list-move-content.js'
 import { attachedBlocks, bareMarkerItem, completedItem, listItems, listTree, markerAttachments, type ItemSite, type TreeItem } from './list-items.js'
 
 export function formatDocument(source: string): string {
@@ -119,12 +121,33 @@ function bodyInsideFence(completed: string, line: number, closerLine: number | n
   return inside
 }
 
+/** Where the code, raw or comment block holding a line opens: its first line, and the block's offset in it. */
+interface CodeSite { line: number; character: number }
+
+/** The lines from `from` to `to` in a code, raw or comment block whose text behind quote markers opens with a space or is blank. */
+export function spacedCodeLines(lines: string[], from: number, to: number): ReadonlyMap<number, CodeSite> {
+  const inside = new Map<number, CodeSite>()
+  const spaced = new Set<number>()
+  const tabs = lines.slice(from, to + 1).some((line) => TAB_LED.test(line))
+  // Without tabs a line with text moves as far as its block.
+  for (let line = from; line <= to; line++) if (/^[ >]*[ \t]+$/.test(lines[line]!) || (tabs && /^[ >]* [^ >\t]/.test(lines[line]!))) spaced.add(line)
+  if (spaced.size === 0) return inside
+  walkAst(lines.join('\n'), (node) => {
+    if (!isVerbatim(node)) return
+    const first = node.pos!.startLine! - 1
+    const start = astColumnToCharacter(lines[first]!, node.pos!.startColumn ?? 1)
+    const character = start + /^[ \t]*/.exec(lines[first]!.slice(start))![0].length
+    for (let line = first + 1; line < node.pos!.endLine!; line++) if (spaced.has(line)) inside.set(line, { line: first, character })
+  })
+  return inside
+}
+
 interface AstNode { type?: string; pos?: { startLine?: number; endLine?: number; startColumn?: number }; [key: string]: unknown }
 
 function walkAst(source: string, visit: (node: AstNode) => void): void {
   let document: unknown
   try {
-    document = parse(source, { positions: true })
+    document = resolvedDocument(source)
   } catch {
     return
   }
@@ -138,6 +161,12 @@ function walkAst(source: string, visit: (node: AstNode) => void): void {
 }
 
 const VERBATIM_TYPES = new Set(['code_block', 'raw_block', 'comment'])
+
+/** Only a `%%%` comment block is verbatim (C2-A-074); a `%%` or braced comment is inline. */
+function isVerbatim(node: AstNode): boolean {
+  return VERBATIM_TYPES.has(node.type ?? '') && (node.type !== 'comment' || node.form === 'block') &&
+    node.pos?.startLine !== undefined && node.pos.endLine !== undefined
+}
 
 /** The UTF-16 column where the code, raw or comment block holding zero-based `line` starts, or null. */
 function verbatimColumn(source: string, lines: string[], line: number): number | null {
@@ -234,7 +263,7 @@ const TASK = /^\[[ xX_>\/!?-]\]( [ \t]*|$)/
 // `-<tab>` or `iV.` is text and must not be deleted.
 // An ordered task box needs one space before it, two after an uppercase `A.`; with any other gap it is text.
 const BARE = String.raw`(?:[-*] [ \t]*(?:\[ \] [ \t]*)?|(?:\.|(?:[0-9]+|[a-z]|[ivxlcdm]+)[.)]|(?:[A-Z]|[IVXLCDM]+)\)) (?:\[ \] )?[ \t]*|(?:[A-Z]|[IVXLCDM]+)\. (?: \[ \] )?[ \t]*)`
-const BARE_MARKER = new RegExp(`^[ \\t]*${BARE}$`)
+export const BARE_MARKER = new RegExp(`^[ \\t]*${BARE}$`)
 
 /**
  * A content-less marker as the continuation writes it (`- `, `- [ ] `, `2. `,
@@ -373,7 +402,7 @@ function continuationLead(lead: string): string {
 export type ListIndentDirection = 'indent' | 'outdent'
 
 // A list marker and its separator, read at the column the parse puts the item.
-const ITEM_MARKER = /^([-*.]|(?:[0-9]+|[A-Za-z]+)[.)])((?:\{[^}\n]*\})?[ \t]+)/
+export const ITEM_MARKER = /^([-*.]|(?:[0-9]+|[A-Za-z]+)[.)])((?:\{[^}\n]*\})?[ \t]+)/
 // The part of a line's lead that belongs to containers (quotes, a footnote
 // label, a description colon), which indenting never touches.
 const CONTAINER_LEAD = /^(?:[ \t]*> ?)*(?:[ \t]*\[\^[^\]]*\]: +|[ \t]*: +)?/
@@ -384,8 +413,11 @@ const QUOTE_LEVEL = /^[ \t]*> ?/
  * sibling, at that sibling's content column; outdent moves it to its parent's
  * level. The item's own lines and children move with it. Returns null when
  * there is nothing to nest under or out of, so the host keeps its own Tab.
+ * `ordinal` is the number of the moved item in a selection that has counted it already.
  */
-export function listIndentEdits(source: string, line: number, direction: ListIndentDirection): ContinuationEdit[] | null {
+export function listIndentEdits(
+  source: string, line: number, direction: ListIndentDirection, ordinal?: string,
+): ContinuationEdit[] | null {
   const lines = sourceLines(source)
   const text = lines[line]
   if (text === undefined) return null
@@ -399,38 +431,21 @@ export function listIndentEdits(source: string, line: number, direction: ListInd
     item = tree?.get(line)
     if (!tree || !item || !BARE_MARKER.test(text.slice(item.character))) return null
   }
-  const own = ITEM_MARKER.exec(text.slice(item.character))
-  if (!own) return null
-  const lead = text.slice(0, item.character)
-  const fixed = CONTAINER_LEAD.exec(lead)![0].length
-  const indent = lead.slice(fixed)
-  if (/[^ \t]/.test(indent)) return null
-  const shape: Shape = { line, fixed, indent, marker: own[1]!, separator: own[2]!, quotes: (lead.slice(0, fixed).match(/>/g) ?? []).length }
+  const shape = shapeOf(completed, item, spacedCodeLines(completed, line + 1, (item.parent ?? item.list.items.at(-1)!).endLine))
+  if (!shape) return null
   const attached = attachedBlocks(completed.join('\n'))
-  const held = new Set<number>()
-  for (const [plus, { endLine }] of attached) for (let at = plus; at <= endLine; at++) held.add(at)
   const markerAttached = markerAttachments(completed.join('\n'))
-  const attachmentsKept = (text: string): boolean => {
-    // The line after an item that is a lone `+` could become its attached block.
-    if (markerAttachments(text).join() !== markerAttached.join()) return false
-    const after = attachedBlocks(text)
-    return after.size === attached.size && [...attached].every(([plus, { endLine, host }]) =>
-      after.get(plus)?.endLine === endLine && after.get(plus)?.host === host)
+  const attachmentsKept = (text: string): boolean => sameAttachments(text, attached, markerAttached)
+  if (plusHoldsItem(completed, item, shape, attached, markerAttached)) return null
+  const content = listContent(completed.join('\n'))
+  const bare = completed === lines ? undefined : new Set([line])
+  const holds = (text: string): boolean => {
+    if (!keepsLevels(tree!, listTree(text) ?? new Map(), new Set([line]), direction === 'indent' ? 1 : -1) || listContent(text) !== content) return false
+    // Without the text that completes a bare marker, the lines around it can read differently.
+    if (!bare) return true
+    const [written, result] = [lines.join('\n'), text.split('\n').map((entry, index) => (index === line ? entry.slice(0, -1) : entry)).join('\n')]
+    return listContent(result, bare) === listContent(written, bare) && keepsOtherLevels(written, result, bare)
   }
-  // A `+` on a marker line attaches a block at column zero, which moving the marker would detach.
-  if (markerAttached.some((at) => at > line && at <= item.endLine)) return null
-  // Any other lone `+` left of the item's marker column is text whose role a move could change.
-  if (indent && Array.from({ length: item.endLine - line }, (_, offset) => completed[line + offset + 1]!).some((entry, offset) => {
-    if (held.has(line + offset + 1)) return false
-    let at = 0
-    for (let level = 0; level < shape.quotes; level++) {
-      const quote = QUOTE_LEVEL.exec(entry.slice(at))
-      if (!quote) return false
-      at += quote[0].length
-    }
-    const plus = /^([ \t]*)\+[ \t]*$/.exec(entry.slice(at))
-    return plus !== null && columns(plus[1]!) < columns(indent)
-  })) return null
 
   if (direction === 'indent') {
     const index = item.list.items.indexOf(item)
@@ -438,12 +453,12 @@ export function listIndentEdits(source: string, line: number, direction: ListInd
     if (!previous) return null
     const width = ITEM_MARKER.exec(completed[previous.line]!.slice(previous.character))?.[0].length
     if (!width) return null
-    const marker = indentedMarker(completed, item, previous, shape.marker)
+    const marker = withOrdinal(shape.marker, ordinal ?? indentedOrdinal(completed, item, previous))
     for (const delta of unique([width, previous.character + width - item.character]).filter((value) => value > 0)) {
       const result = shiftItem(completed, item, shape, delta, marker, attached)
       const after = listTree(result.text)
       if (after?.get(line)?.parent?.key === previous.key && keepsDescendants(tree!, after, item) &&
-        attachmentsKept(result.text)) return result.edits
+        attachmentsKept(result.text) && holds(result.text)) return result.edits
     }
     return null
   }
@@ -452,51 +467,96 @@ export function listIndentEdits(source: string, line: number, direction: ListInd
   if (!parent) return null
   const parentMarker = ITEM_MARKER.exec(completed[parent.line]!.slice(parent.character))
   if (!parentMarker) return null
-  const marker = ordinalOf(shape.marker) && parent.list.ordered && ordinalOf(shape.marker)!.delim === parent.list.delim
-    ? nextOrdinal(completed, parent, parent.list) ?? shape.marker
-    : shape.marker
+  const marker = ordinal === undefined ? outdentedMarker(completed, item, shape.marker) : withOrdinal(shape.marker, ordinal)
   const widths = [item.character - parent.character, parentMarker[0].length]
-  for (let width = indent.length; width > 0; width--) widths.push(width)
-  for (const removed of unique(widths).filter((value) => value > 0 && value <= indent.length)) {
+  for (let width = shape.indent.length; width > 0; width--) widths.push(width)
+  for (const removed of unique(widths).filter((value) => value > 0 && value <= shape.indent.length)) {
     const result = shiftItem(completed, item, shape, -removed, marker, attached)
     const after = listTree(result.text)
     const moved = after?.get(line)
     if (moved && moved.parent?.key === parent.parent?.key && moved.container === parent.container && keepsDescendants(tree!, after!, item) &&
-      attachmentsKept(result.text) && !markerOffColumn(result.text, line)) {
-      const adopted = adoptSiblings(completed, tree!, item, shape, result, attached)
-      return adopted && attachmentsKept(adopted.text) ? adopted.edits : result.edits
+      attachmentsKept(result.text) && !markersOffColumn(result.text).has(line)) {
+      const end = parent.endLine + 1
+      const adopted = adoptSiblings(completed, tree!, item, shape, result, attached, end)
+      const plain = { ...result, tree: after! }
+      const move = adopted && attachmentsKept(adopted.text) ? adopted : plain
+      if (holds(move.text)) return move.edits
+      const changed = changedItem(tree!, move.tree, item, end)
+      const further = [
+        () => (changed === undefined ? null : adoptSiblings(completed, tree!, item, shape, result, attached, end, changed)),
+        () => adoptSiblings(completed, tree!, item, shape, result, attached, end, changed, true),
+        () => plain,
+      ]
+      for (const attempt of further) {
+        const other = attempt()
+        if (other && attachmentsKept(other.text) && holds(other.text)) return other.edits
+      }
     }
   }
   return null
 }
 
-/**
- * The siblings below an un-nested item become its children: they move to its new content
- * column, and ordered ones count from the start, since Carve reads `2.` below a paragraph line
- * as text. Returns null when nothing changes or the parser disagrees.
- */
+const TAB_LED = /^[ >]*\t/
+
+/** The last line below `item` and above `end` that opens an item only before or only after the move. */
+function changedItem(before: Map<number, TreeItem>, after: Map<number, TreeItem>, item: TreeItem, end: number): number | undefined {
+  for (let line = end - 1; line > item.line; line--) if (before.has(line) !== after.has(line)) return line
+  return undefined
+}
+
+/** The siblings below an un-nested item become its children. Returns null when nothing changes or the parser disagrees. */
 function adoptSiblings(
   lines: string[], before: Map<number, TreeItem>, item: TreeItem, shape: Shape, moved: { edits: ContinuationEdit[]; text: string },
-  attached: ReturnType<typeof attachedBlocks>,
-): { edits: ContinuationEdit[]; text: string } | null {
-  const siblings = item.list.items.slice(item.list.items.indexOf(item) + 1)
+  attached: ReturnType<typeof attachedBlocks>, end: number, through = -1, front = false,
+): { edits: ContinuationEdit[]; text: string; tree: Map<number, TreeItem> } | null {
   const own = listTree(moved.text)?.get(item.line)
-  if (!own || siblings.length === 0) return null
+  if (!own) return null
   const next = moved.text.split('\n')
-  const content = own.character + ITEM_MARKER.exec(next[item.line]!.slice(own.character))![0].length
+  const edits = [...moved.edits]
+  const siblings = shiftSiblings(lines, next, edits, item, shape, own.character, attached, end, through, front)
+  if (!siblings || edits.length === moved.edits.length) return null
+  const text = next.join('\n')
+  const after = listTree(text)
+  const parent = after?.get(item.line)
+  return parent && keepsDescendants(before, after!, item) && siblings.every((sibling) =>
+    after!.get(sibling.line)?.parent?.key === parent.key && keepsDescendants(before, after!, sibling)) ? { edits, text, tree: after! } : null
+}
+
+function tabLed(lines: string[], items: TreeItem[]): boolean {
+  return items.some((item) => lines.slice(item.line, item.endLine + 1).some((line) => TAB_LED.test(line)))
+}
+
+/**
+ * Moves the siblings below an un-nested item, now at `character`, to its content column, in place.
+ * Ordered ones count from the start, since Carve reads `2.` below a paragraph line
+ * as text. So do the items of the parent's further lists down to line `through`. It stops above
+ * line `end`, which the next selected item opens. Lines with tabs get their spaces behind the tabs, or at the `front`.
+ * Returns the siblings, or null when one of them cannot move.
+ */
+export function shiftSiblings(
+  lines: string[], next: string[], edits: ContinuationEdit[], item: TreeItem, shape: Shape, character: number,
+  attached: ReturnType<typeof attachedBlocks>, end: number, through = -1, front = false,
+): TreeItem[] | null {
+  const siblings = item.list.items.slice(item.list.items.indexOf(item) + 1)
+  const further = item.parent!.lists.slice(item.parent!.lists.indexOf(item.list) + 1).filter((list) => list.items[0]!.line <= through)
+  // Only the list right below the item's text has to count from the start.
+  const counted = siblings.length > 0 ? item.list : further[0]
+  for (const list of further) siblings.push(...list.items)
+  while (siblings.length > 0 && siblings.at(-1)!.line >= end) siblings.pop()
+  if (!counted || siblings.length === 0) return []
+  const content = character + ITEM_MARKER.exec(next[item.line]!.slice(character))![0].length
   // Behind the container's prefix, though tabs stop at columns of the whole line.
-  const width = (line: string, from: number, to: number) =>
-    columns(line.slice(0, to).replace(/[^\t]/g, ' ')) - columns(line.slice(0, from).replace(/[^\t]/g, ' '))
+  const width = (line: string, from: number, to: number) => columnAt(line, to) - columnAt(line, from)
   const column = width(next[item.line]!, shape.fixed, content)
   // Removing spaces around a tab does not move the text by as many columns, so nothing moves left.
-  const tabbed = siblings.some((sibling) => lines.slice(sibling.line, sibling.endLine + 1).some((line) => /^[ >]*\t/.test(line)))
+  const tabbed = !front && tabLed(lines, siblings)
   const child = item.lists.at(-1)
-  const joined = child?.ordered && child.delim === item.list.delim && child.olType === item.list.olType &&
+  const joined = child?.ordered && child.delim === counted.delim && child.olType === counted.olType &&
     child.items.at(-1)!.endLine === item.endLine ? child.items.at(-1) : undefined
-  let ordinal = joined && ordinalAt(lines, joined)
-  // A list that repeats one number keeps doing so.
-  const repeats = ordinalAt(lines, siblings[0]!) === ordinalAt(lines, item) || (joined !== undefined && ordinal === undefined)
-  const edits = [...moved.edits]
+  let ordinal = joined && ordinalIn(lines, joined)
+  const repeated = joined && repeatedNumber(lines, joined.list.items)
+  // A list that repeats one number keeps doing so, unless that number cannot open the child list or joins one that counts.
+  const repeats = !joined && through < 0 && repeatedNumber(lines, [item, siblings[0]!]) !== undefined
   for (const sibling of siblings) {
     const line = lines[sibling.line]!
     const parts = ITEM_MARKER.exec(line.slice(sibling.character))
@@ -504,8 +564,8 @@ function adoptSiblings(
     const indent = line.slice(fixed, sibling.character)
     if (!parts || /[^ \t]/.test(indent)) return null
     let marker = parts[1]!
-    if (!repeats && item.list.ordered) {
-      const count = ordinal === undefined ? item.list.olType ?? '1' : increment(ordinal, item.list.olType)
+    if (!repeats && sibling.list === counted && counted.ordered) {
+      const count: string | null = ordinal === undefined ? counted.olType ?? '1' : repeated ?? increment(ordinal, counted.olType)
       if (count === null) return null
       ordinal = count
       // A bare `.` counts too, but stays as written.
@@ -519,30 +579,91 @@ function adoptSiblings(
     if (tabbed && parts[2]!.includes('\t') && (delta !== 0 || marker.length !== parts[1]!.length)) return null
     shiftLines(next, edits, sibling, { ...shape, line: sibling.line, fixed, indent, marker: parts[1]!, separator: parts[2]! }, delta, marker, attached, tabbed)
   }
-  if (edits.length === moved.edits.length) return null
-  const text = next.join('\n')
-  const after = listTree(text)
-  const parent = after?.get(item.line)
-  // Spaces behind the tabs of a line in a code block would become part of the code.
-  if (tabbed && verbatimText(text) !== verbatimText(lines.join('\n'))) return null
-  return parent && keepsDescendants(before, after!, item) && siblings.every((sibling) =>
-    after!.get(sibling.line)?.parent?.key === parent.key && keepsDescendants(before, after!, sibling)) ? { edits, text } : null
+  return siblings
 }
 
-function verbatimText(source: string): string {
-  const values: unknown[] = []
-  walkNodes(parse(source), (node) => { if (node.type !== 'text' && typeof node.value === 'string') values.push([node.type, node.value]) })
-  return JSON.stringify(values)
-}
-
-function ordinalAt(lines: string[], item: TreeItem): string | undefined {
+export function ordinalAt(lines: string[], item: TreeItem): string | undefined {
   return ordinalOf(ITEM_MARKER.exec(lines[item.line]!.slice(item.character))?.[1] ?? '')?.ordinal
 }
 
-/** A partial outdent can land between two columns, which the engine reads but lints (PART 9 §24). */
-function markerOffColumn(text: string, line: number): boolean {
-  return lint(text).some((entry) => entry.code === 'list-marker-below-content-column' && entry.range !== undefined &&
-    lineOfIndex(text, astOffsetToIndex(text, entry.range.startOffset)) === line)
+/** The number that the first two written ones share, as in a list that has `1.` everywhere. */
+export function repeatedNumber(lines: string[], items: readonly TreeItem[]): string | undefined {
+  let first: string | undefined
+  for (const item of items) {
+    const ordinal = ordinalAt(lines, item)
+    if (ordinal !== undefined && first !== undefined) return ordinal === first ? first : undefined
+    first ??= ordinal
+  }
+  return undefined
+}
+
+/** The item's number in its list: as written, or counted for a bare `.`. Undefined where the style ends. */
+export function ordinalIn(lines: string[], item: TreeItem): string | undefined {
+  const { items, olType } = item.list
+  let from = items.indexOf(item)
+  while (from > 0 && ordinalAt(lines, items[from]!) === undefined) from--
+  let ordinal: string | null = ordinalAt(lines, items[from]!) ?? olType ?? '1'
+  for (let at = from; items[at] !== item && ordinal !== null; at++) ordinal = increment(ordinal, olType)
+  return ordinal ?? undefined
+}
+
+/** The item's marker line taken apart, or null when it cannot move. */
+export function shapeOf(lines: string[], item: TreeItem, code: Shape['code']): Shape | null {
+  const text = lines[item.line]!
+  const own = ITEM_MARKER.exec(text.slice(item.character))
+  if (!own) return null
+  const lead = text.slice(0, item.character)
+  const fixed = CONTAINER_LEAD.exec(lead)![0].length
+  const indent = lead.slice(fixed)
+  if (/[^ \t]/.test(indent)) return null
+  return { line: item.line, fixed, indent, marker: own[1]!, separator: own[2]!, quotes: (lead.slice(0, fixed).match(/>/g) ?? []).length, code }
+}
+
+/** A `+` in the item would attach something else, or nothing, once the item moves. */
+export function plusHoldsItem(
+  lines: string[], item: TreeItem, shape: Shape, attached: ReturnType<typeof attachedBlocks>, markerAttached: number[],
+): boolean {
+  // A `+` on a marker line attaches a block at column zero, which moving the marker would detach.
+  if (markerAttached.some((at) => at > item.line && at <= item.endLine)) return true
+  if (!shape.indent) return false
+  // Any other lone `+` left of the item's marker column is text whose role a move could change.
+  const held = Math.max(item.line, ...[...attached].filter(([plus]) => plus <= item.line).map(([, { endLine }]) => endLine))
+  for (let line = held + 1; line <= item.endLine; line++) {
+    const block = attached.get(line)
+    if (block) {
+      line = block.endLine
+      continue
+    }
+    const at = behindQuotes(lines[line]!, shape.quotes)
+    const plus = at === null ? null : /^([ \t]*)\+[ \t]*$/.exec(lines[line]!.slice(at))
+    if (plus && columns(plus[1]!) < columns(shape.indent)) return true
+  }
+  return false
+}
+
+/** Where a line's text starts behind `quotes` quote markers, or null for a lazy line with fewer. */
+function behindQuotes(text: string, quotes: number): number | null {
+  let at = 0
+  for (let level = 0; level < quotes; level++) {
+    const quote = QUOTE_LEVEL.exec(text.slice(at))
+    if (!quote) return null
+    at += quote[0].length
+  }
+  return at
+}
+
+export function sameAttachments(text: string, attached: ReturnType<typeof attachedBlocks>, markerAttached: number[]): boolean {
+  // The line after an item that is a lone `+` could become its attached block.
+  if (markerAttachments(text).join() !== markerAttached.join()) return false
+  const after = attachedBlocks(text)
+  return after.size === attached.size && [...attached].every(([plus, { endLine, host }]) =>
+    after.get(plus)?.endLine === endLine && after.get(plus)?.host === host)
+}
+
+/** The marker lines between two columns, which the engine reads but lints (PART 9 §24). A partial outdent can land there. */
+export function markersOffColumn(text: string): Set<number> {
+  const entries = lint(parsedSource(text)).filter((entry) => entry.code === 'list-marker-below-content-column' && entry.range !== undefined)
+  return new Set(entries.map((entry) => lineOfIndex(text, astOffsetToIndex(text, entry.range!.startOffset))))
 }
 
 /** Every item nested in `item` before the move is still nested in it, as deep as before. */
@@ -569,40 +690,62 @@ function levelsBelow(item: TreeItem, ancestor: string): number | null {
   return null
 }
 
-interface Shape { line: number; fixed: number; indent: string; marker: string; separator: string; quotes: number }
+export interface Shape { line: number; fixed: number; indent: string; marker: string; separator: string; quotes: number; code: ReturnType<typeof spacedCodeLines> }
 
 function unique(values: number[]): number[] {
   return [...new Set(values)]
 }
 
-function ordinalOf(marker: string): { ordinal: string; delim: string } | null {
+export function ordinalOf(marker: string): { ordinal: string; delim: string } | null {
   const match = /^([0-9]+|[A-Za-z]+)([.)])$/.exec(marker)
   return match ? { ordinal: match[1]!, delim: match[2]! } : null
 }
 
-/** The marker of the item after `last` in `list`, or null when it has no successor. */
-function nextOrdinal(lines: string[], last: TreeItem, list: { olType?: string }): string | null {
-  const current = ordinalOf(ITEM_MARKER.exec(lines[last.line]!.slice(last.character))?.[1] ?? '')
-  if (!current) return null
-  const next = increment(current.ordinal, list.olType)
-  return next === null ? null : next + current.delim
+/** An item outdented into an ordered parent list counts on from `parent`. */
+export function outdentedMarker(lines: string[], item: TreeItem, marker: string): string {
+  return withOrdinal(marker, joinsOnOutdent(item) ? nextOrdinal(lines, item.parent!) : null)
+}
+
+/** An outdented item becomes an item of its parent's list. */
+function joinsOnOutdent({ list, parent }: TreeItem): boolean {
+  return list.ordered && parent!.list.ordered && list.delim === parent!.list.delim
+}
+
+/** `marker` with another number; a bullet and a bare `.` stay as written. */
+export function withOrdinal(marker: string, ordinal: string | null): string {
+  const own = ordinalOf(marker)
+  return own && ordinal !== null ? ordinal + own.delim : marker
+}
+
+/** The number of an item added after `last` to its list, or null when it has no successor. */
+function nextOrdinal(lines: string[], last: TreeItem): string | null {
+  const repeated = repeatedNumber(lines, last.list.items)
+  if (repeated !== undefined) return repeated
+  const ordinal = ordinalIn(lines, last)
+  return ordinal === undefined ? null : increment(ordinal, last.list.olType)
 }
 
 /**
- * A bullet keeps its character. An ordered item joining the child list its new
+ * The number of an item nested under `parent`. One joining the child list its new
  * parent already ends with takes that list's next ordinal; one that starts a
  * child list restarts at the style's first ordinal.
  */
-function indentedMarker(lines: string[], item: TreeItem, parent: TreeItem, marker: string): string {
-  const own = ordinalOf(marker)
-  if (!own) return marker
+export function indentedOrdinal(lines: string[], item: TreeItem, parent: TreeItem): string {
+  const last = joinedOnIndent(item, parent)
+  return (last && nextOrdinal(lines, last)) ?? item.list.olType ?? '1'
+}
+
+/** The last item of the child list that an item nested under `parent` joins. */
+function joinedOnIndent(item: TreeItem, parent: TreeItem): TreeItem | undefined {
   const tail = parent.lists.at(-1)
   const last = tail?.items.at(-1)
-  if (tail && last && last.endLine === parent.endLine && tail.ordered && tail.delim === own.delim) {
-    const next = nextOrdinal(lines, last, tail)
-    if (next) return next
-  }
-  return (item.list.olType ?? '1') + own.delim
+  return tail && last && last.endLine === parent.endLine && tail.ordered && tail.delim === item.list.delim ? last : undefined
+}
+
+/** The list an item joins has no further number, as behind `z.`. `host` is the item it nests under, none when outdented. */
+export function joinsFullList(lines: string[], item: TreeItem, host?: TreeItem): boolean {
+  const last = host ? joinedOnIndent(item, host) : joinsOnOutdent(item) ? item.parent : undefined
+  return last !== undefined && nextOrdinal(lines, last) === null
 }
 
 /**
@@ -621,13 +764,14 @@ function shiftItem(
 }
 
 /** `shiftItem` in place, for several items of one document. `tabbed` lines only move right, by spaces behind their tabs. */
-function shiftLines(
+export function shiftLines(
   next: string[], edits: ContinuationEdit[], item: TreeItem, shape: Shape, delta: number, marker: string, attached: ReturnType<typeof attachedBlocks>,
   tabbed = false,
 ): void {
   const indent = delta > 0 ? shape.indent + ' '.repeat(delta) : shape.indent.slice(0, shape.indent.length + delta)
   const replacement = indent + marker + shape.separator
   const end = shape.fixed + shape.indent.length + shape.marker.length + shape.separator.length
+  const written = next.slice(item.line, item.endLine + 1)
   edits.push({ range: { start: { line: shape.line, character: shape.fixed }, end: { line: shape.line, character: end } }, newText: replacement })
   next[shape.line] = next[shape.line]!.slice(0, shape.fixed) + replacement + next[shape.line]!.slice(end)
   const shift = delta + marker.length - shape.marker.length
@@ -639,18 +783,34 @@ function shiftLines(
       continue
     }
     const text = next[line]!
-    let at = 0
-    let level = 0
-    while (level < shape.quotes) {
-      const quote = QUOTE_LEVEL.exec(text.slice(at))
-      if (!quote) break
-      at += quote[0].length
-      level++
+    let at = behindQuotes(text, shape.quotes)
+    // A lazy line (fewer quote markers) or a blank one outside code is left as written.
+    if (at === null) continue
+    // A tab can take up the shift, so a line in a block goes as far as the block did.
+    const site = shape.code.get(line)
+    const along = site ? movedColumns(written[site.line - item.line]!, next[site.line]!, site.character) : shift
+    const blank = text.slice(at).trim() === ''
+    if (blank && site && text.includes('\t', at) && columnAt(text, text.length) <= columnAt(written[site.line - item.line]!, site.character)) {
+      // Left of its fence such a line holds no code, and must not once the fence moves left.
+      if (along >= 0 || tabbed) continue
+      edits.push({ range: { start: { line, character: at }, end: { line, character: text.length } }, newText: '' })
+      next[line] = text.slice(0, at)
+      continue
     }
-    // A lazy line (fewer quote markers) or a blank one is left as written.
-    if (level < shape.quotes || text.slice(at).trim() === '') continue
+    if (blank && !(site && text.includes('\t', at))) {
+      // Spaces from the content column on move along; a shorter line is no code and stays so.
+      const spaces = site ? text.length - at : 0
+      const added = spaces >= content ? Math.max(0, along) : 0
+      const removed = tabbed ? 0 : Math.max(0, Math.min(-along, spaces - content - along, spaces))
+      if (added === 0 && removed === 0) continue
+      edits.push({ range: { start: { line, character: at }, end: { line, character: at + removed } }, newText: ' '.repeat(added) })
+      next[line] = text.slice(0, at) + ' '.repeat(spaces + added - removed)
+      continue
+    }
     // A lazy line left of the content column moves with the marker.
-    const width = columns(/^[ \t]*/.exec(text.slice(at))![0]) < content ? delta : shift
+    const column = columns(/^[ \t]*/.exec(text.slice(at))![0])
+    // Code stays right of the item's content column even where the block's fence did not move.
+    const width = column < content ? delta : site ? Math.max(along, content + shift - column) : shift
     if (width === 0 || (tabbed && width < 0)) continue
     if (width > 0) {
       if (tabbed) at += /^[ \t]*/.exec(text.slice(at))![0].length
@@ -702,7 +862,7 @@ function taskBox(body: string): string {
   return task ? `[ ]${task[1] || ' '}` : ''
 }
 
-function increment(ordinal: string, olType: string | undefined): string | null {
+export function increment(ordinal: string, olType: string | undefined): string | null {
   if (/^[0-9]+$/.test(ordinal)) return (BigInt(ordinal) + 1n).toString().padStart(ordinal.length, '0')
   if (olType === 'i' || olType === 'I') {
     const value = fromRoman(ordinal.toLowerCase())
@@ -740,6 +900,16 @@ function columns(run: string): number {
   let width = 0
   for (const char of run) width = char === '\t' ? width + 4 - (width % 4) : width + 1
   return width
+}
+
+/** How many columns the text at offset `character` of the line `before` moved to make it `after`. */
+function movedColumns(before: string, after: string, character: number): number {
+  return columnAt(after, character + after.length - before.length) - columnAt(before, character)
+}
+
+/** The column of a UTF-16 offset in its line, tabs included. */
+function columnAt(line: string, character: number): number {
+  return columns(line.slice(0, character).replace(/[^\t]/g, ' '))
 }
 
 function lineOfIndex(text: string, index: number): number {

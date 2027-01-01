@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { fileVersion } from './file-version.js'
 import type { WorkspaceIndex } from './workspace-index.js'
 
 export interface WorkspaceLoadResult {
@@ -37,7 +38,7 @@ export function indexWorkspace(
       try {
         const size = statSync(absolute).size
         if (bytes + size > maxBytes) { truncated = true; return { files, bytes, truncated } }
-        index.update(pathToFileURL(absolute).toString(), readFileSync(absolute, 'utf8'), `disk:${statSync(absolute).mtimeMs}`)
+        index.update(pathToFileURL(absolute).toString(), readFileSync(absolute, 'utf8'), `disk:${fileVersion(statSync(absolute))}`)
         files += 1
         bytes += size
       } catch { /* A racing file is simply absent from this snapshot. */ }

@@ -6,6 +6,7 @@ export interface CachedInclude {
 interface Entry extends CachedInclude {
   mtimeMs: number
   size: number
+  version: string | undefined
 }
 
 /** Bounded LRU cache for include source, validated by file metadata. */
@@ -14,9 +15,9 @@ export class IncludeSourceCache {
 
   constructor(readonly maxEntries = 128) {}
 
-  get(id: string, mtimeMs: number, size: number): CachedInclude | undefined {
+  get(id: string, mtimeMs: number, size: number, version?: string): CachedInclude | undefined {
     const entry = this.#entries.get(id)
-    if (!entry || entry.mtimeMs !== mtimeMs || entry.size !== size) {
+    if (!entry || entry.mtimeMs !== mtimeMs || entry.size !== size || entry.version !== version) {
       if (entry) this.#entries.delete(id)
       return undefined
     }
@@ -25,9 +26,9 @@ export class IncludeSourceCache {
     return { source: entry.source, bytes: entry.bytes }
   }
 
-  set(id: string, mtimeMs: number, size: number, value: CachedInclude): void {
+  set(id: string, mtimeMs: number, size: number, value: CachedInclude, version?: string): void {
     this.#entries.delete(id)
-    this.#entries.set(id, { ...value, mtimeMs, size })
+    this.#entries.set(id, { ...value, mtimeMs, size, version })
     while (this.#entries.size > this.maxEntries) {
       const oldest = this.#entries.keys().next().value as string | undefined
       if (oldest === undefined) break

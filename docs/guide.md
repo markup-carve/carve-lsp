@@ -256,8 +256,18 @@ it the Carve way, for a host to bind to Tab and Shift+Tab:
 - A bullet keeps its character. An ordered item that starts a child list
   restarts at the style's first ordinal (`1.`, `a.`, `i.`); joining an existing
   child list, or outdenting into an ordered parent list, takes the next ordinal.
+  A list that repeats one number, such as `1.` everywhere, keeps doing so.
 - Siblings below an outdented item become its children. They move to its content
   column, and ordered ones count from the start again.
+- Every item, its text and its code stay as they are, and items that do not
+  move keep their level. When no move does that, there is no edit, for example
+  when a tab in a code block would take up the shift.
+- For a selection, send `"lines": [4, 5, 6]` instead of `"line"`. The selected
+  items move as a group: siblings land at the same level and number on from each
+  other. The result has one answer per line, in that order. Apply all of them as
+  one edit: their ranges refer to the document as sent and never overlap. An
+  answer is `null` when the item cannot move, or moves with its selected parent.
+  All are `null` when a list they join has no further letter, as after `z.`.
 - It works on a content-less marker (`- ` right after Enter) and inside quotes,
   divs, footnote bodies and descriptions. Each edit is checked against the
   parser: the item must reparse at the intended depth.
@@ -364,7 +374,7 @@ re-publishes diagnostics for every open document.
 | Setting | Default | Meaning |
 |---|---|---|
 | `enabled` | `"auto"` | `"auto"` enables inclusion only for a workspace the client reports as trusted; `"on"` always; `"off"` never. A client that reports no trust gets inclusion off. |
-| `includeRoot` | workspace root | Containment root override. A relative path is resolved against the document's workspace folder; one that leaves that folder or names no directory there is ignored with a warning in the log. With no workspace, the document's own directory is used - never the server's working directory. Setting it also makes the preview expand includes, see below. |
+| `includeRoot` | workspace root | Containment root override. A relative path is resolved against the document's workspace folder; one that leaves that folder or names no directory there turns includes off for the documents of that folder, with a warning in the log, until the directory exists. The server watches for that, in clients that support file watching, and keeps the first directory it finds: a link put in its place later turns includes off. A blank value counts as not set. With no workspace, the document's own directory is used - never the server's working directory. Setting it also makes the preview expand includes, see below. |
 | `allowAbsolute` | `false` | Allow absolute include paths. They still have to canonicalize inside the root. |
 | `allowedRemoteHosts` | `[]` | Hosts a remote include may name. This server has no fetcher, so a remote target is refused either way; the list exists so the gate is explicit. |
 | `maxDepth` | `16` | Maximum transitive include depth. 16 is also the highest value. |
