@@ -206,3 +206,24 @@ test('siblings stay as written where a tab in code or behind the marker would no
     assert.ok(apply(source, listIndentEdits(source, 1, 'outdent')!).endsWith(sibling))
   }
 })
+
+test('outdenting one item keeps every item that was not selected an item', () => {
+  for (const [source, line, expected] of [
+    // Another list kind below the item: its `2.` would be text below the item's text.
+    ['1. a\n    - x\n   2. y', 1, '1. a\n- x\n  1. y'],
+    ['1. a\n      - x\n   2. y\n   3. z', 1, '1. a\n- x\n  1. y\n  2. z'],
+    ['1. a\n     - x\n   2. y\n      more\n4. b', 1, '1. a\n- x\n  1. y\n     more\n4. b'],
+    ['> 1. a\n>     - x\n>    2. y', 1, '> 1. a\n> - x\n>   1. y'],
+    // A list that repeats a number other than one.
+    ['1. a\n\n        2. x\n    2. y', 2, '1. a\n\n2. x\n   1. y'],
+    // Siblings at different columns.
+    ['- a\n    - b\n  - c\n   - d', 1, '- a\n- b\n  - c\n   - d'],
+  ] as const) {
+    const result = apply(source, listIndentEdits(source, line, 'outdent')!)
+    assert.equal(result, expected)
+    const items = (text: string) => text.split('\n').map((_, index) => depth(text, index) !== undefined)
+    assert.deepEqual(items(result), items(source))
+  }
+  // No single shift keeps all three items here, so the key stays with the host.
+  assert.equal(listIndentEdits('- a\n\n     1. x\n      . y\n     2) z', 2, 'outdent'), null)
+})
