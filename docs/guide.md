@@ -258,8 +258,9 @@ it the Carve way, for a host to bind to Tab and Shift+Tab:
   child list, or outdenting into an ordered parent list, takes the next ordinal.
 - Siblings below an outdented item become its children. They move to its content
   column, and ordered ones count from the start again.
-  An item that was not selected never turns into text: when no shift keeps it
-  an item, there is no edit, unless tabs indent the lines below.
+- Every item, its text and its code stay as they are, and items that do not
+  move keep their level. When no move does that, there is no edit, for example
+  when a tab in a code block would take up the shift.
 - For a selection, send `"lines": [4, 5, 6]` instead of `"line"`. The selected
   items move as a group: siblings land at the same level and number on from each
   other. The result has one answer per line, in that order. Apply all of them as

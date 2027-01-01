@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { parse } from './engine.js'
-import { listIndentEdits, verbatimText, type ContinuationEdit } from './format.js'
+import { listIndentEdits, type ContinuationEdit } from './format.js'
+import { listContent } from './list-move-content.js'
 import { listIndentAnswers } from './list-indent-group.js'
 import { LspStdioClient } from './lsp-stdio-client.js'
 
@@ -206,11 +207,15 @@ test('siblings indented with tabs become items below an un-nested item', () => {
   assert.deepEqual([2, 4].map((line) => depth(result, line)), [1, 1])
 })
 
-test('siblings stay as written where a tab in code or behind the marker would not move along', () => {
-  for (const [head, sibling] of [['9. a\n   1. b\n', '   2. c\n\n      ```\n      \tcode\n      ```\n'], ['99. a\n\t1. b\n', '\t2. \tc\n\t\t- child\n']] as const) {
-    const source = head + sibling
-    assert.ok(apply(source, listIndentEdits(source, 1, 'outdent')!).endsWith(sibling))
-  }
+test('siblings with a tab in code or behind the marker stay items', () => {
+  const code = '9. a\n   1. b\n   2. c\n\n      ```\n      \tcode\n      ```\n'
+  const result = apply(code, listIndentEdits(code, 1, 'outdent')!)
+  assert.equal(result, '9. a\n10. b\n    1. c\n\n       ```\n       \tcode\n       ```\n')
+  assert.equal(listContent(result), listContent(code))
+  const marker = '99. a\n\t1. b\n\t2. \tc\n\t\t- child\n'
+  const moved = apply(marker, listIndentEdits(marker, 1, 'outdent')!)
+  assert.equal(moved, '99. a\n100. b\n\t 1. \tc\n \t\t- child\n')
+  assert.deepEqual([2, 3].map((line) => depth(moved, line)), [1, 2])
 })
 
 test('outdenting one item keeps every item that was not selected an item', () => {
@@ -267,7 +272,7 @@ test('code lines go as far as their fence when a tab takes up the shift', () => 
     const fenced = source.replaceAll('FFF', '`'.repeat(3))
     const result = apply(fenced, listIndentEdits(fenced, line, direction)!)
     assert.equal(result, expected.replaceAll('FFF', '`'.repeat(3)))
-    assert.equal(verbatimText(result), verbatimText(fenced))
+    assert.equal(listContent(result), listContent(fenced))
   }
 })
 
@@ -276,7 +281,15 @@ test('a blank code line shorter than the removed indent keeps the edit in the li
   const source = `- a\n  - b\n\t  ${fence}\n    \n\t  ${fence}`
   const edits = listIndentEdits(source, 1, 'outdent')!
   for (const { range } of edits) assert.ok(range.end.character <= source.split('\n')[range.end.line]!.length)
-  assert.equal(verbatimText(apply(source, edits)), verbatimText(source))
+  assert.equal(listContent(apply(source, edits)), listContent(source))
+})
+
+test('a move that would change code is refused', () => {
+  const fence = '`'.repeat(3)
+  // The tab takes up the shift, so the code would lose it.
+  assert.equal(listIndentEdits(`- a\n- b\n  ${fence}\n\thi\n  ${fence}`, 1, 'indent'), null)
+  const source = `- a\n- b\n  ${fence}\n  \thi\n  \t\n  ${fence}`
+  assert.equal(apply(source, listIndentEdits(source, 1, 'indent')!), `- a\n  - b\n    ${fence}\n    \thi\n    \t\n    ${fence}`)
 })
 
 test('an item below a bare dot counts on', () => {

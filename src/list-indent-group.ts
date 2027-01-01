@@ -4,8 +4,9 @@
  */
 import {
   BARE_MARKER, increment, indentedOrdinal, ITEM_MARKER, listIndentEdits, markersOffColumn, ordinalAt, ordinalIn, outdentedMarker,
-  plusHoldsItem, repeatsOrdinal, sameAttachments, shapeOf, shiftLines, shiftSiblings, spacedCodeLines, withOrdinal, verbatimText, type ContinuationEdit, type ListIndentDirection, type Shape,
+  plusHoldsItem, repeatsOrdinal, sameAttachments, shapeOf, shiftLines, shiftSiblings, spacedCodeLines, withOrdinal, type ContinuationEdit, type ListIndentDirection, type Shape,
 } from './format.js'
+import { listContent } from './list-move-content.js'
 import { attachedBlocks, listTree, markerAttachments, type TreeItem } from './list-items.js'
 import { sourceLines } from './position.js'
 
@@ -135,8 +136,11 @@ class GroupMove {
       return this.#apply(settled, moves.filter((move) => !inner.has(move)))
     }
     // Lists of another kind below an outdented item stay at their column, unless that changes the tree.
-    const together = this.#together(state, moves) ?? (this.direction === 'outdent' ? this.#together(state, moves, Infinity) : null)
-    if (together) return together
+    const ways: Array<[number, boolean]> = this.direction === 'indent' ? [[-1, false]] : [[-1, false], [Infinity, false], [-1, true]]
+    for (const [through, front] of ways) {
+      const together = this.#together(state, moves, through, front)
+      if (together) return together
+    }
     if (moves.length === 1) return this.#single(state, moves[0]!)
     const half = moves.length >> 1
     const parts = [moves.slice(0, half), moves.slice(half)]
@@ -169,7 +173,7 @@ class GroupMove {
   }
 
   /** All moves in one step, or null when the parser does not read the result as exactly these moves. */
-  #together(state: State, moves: Move[], through = -1): State | null {
+  #together(state: State, moves: Move[], through: number, front: boolean): State | null {
     const { lines, tree } = state
     const attached = attachedBlocks(state.text)
     const markerAttached = markerAttachments(state.text)
@@ -183,12 +187,12 @@ class GroupMove {
       if (!shape || plusHoldsItem(lines, item, shape, attached, markerAttached)) return null
       const planned = this.direction === 'indent'
         ? planIndent(lines, item, shape, roots, last, attached, plan)
-        : planOutdent(lines, item, shape, roots, ordinal, attached, plan, through)
+        : planOutdent(lines, item, shape, roots, ordinal, attached, plan, through, front)
       if (!planned) return null
     }
     const after = stateOf(plan.next)
     if (!after || !sameTree(tree, after.tree, plan.parents) || !sameAttachments(after.text, attached, markerAttached)) return null
-    if (verbatimText(after.text) !== verbatimText(state.text)) return null
+    if (listContent(after.text) !== listContent(state.text)) return null
     if (moves.some(({ line }) => after.tree.get(line)!.container !== (tree.get(line)!.parent ?? tree.get(line)!).container)) return null
     if (this.direction === 'outdent') {
       const off = markersOffColumn(after.text)
@@ -246,7 +250,7 @@ function planIndent(
 
 /** Moves `item` to its parent's column, with the siblings below it up to the next one in `roots` as its children. */
 function planOutdent(
-  lines: string[], item: TreeItem, shape: Shape, roots: ReadonlySet<TreeItem>, ordinal: string | undefined, attached: Attached, plan: Plan, through: number,
+  lines: string[], item: TreeItem, shape: Shape, roots: ReadonlySet<TreeItem>, ordinal: string | undefined, attached: Attached, plan: Plan, through: number, front: boolean,
 ): boolean {
   const parent = item.parent!
   const removed = item.character - parent.character
@@ -255,7 +259,7 @@ function planOutdent(
   const marker = ordinal === undefined ? outdentedMarker(lines, item, shape.marker) : withOrdinal(shape.marker, ordinal)
   shiftLines(plan.next, plan.edits, item, shape, -removed, marker, attached)
   plan.parents.set(item, parent.parent)
-  const siblings = shiftSiblings(lines, plan.next, plan.edits, item, shape, parent.character, attached, end, through)
+  const siblings = shiftSiblings(lines, plan.next, plan.edits, item, shape, parent.character, attached, end, through, front)
   for (const sibling of siblings ?? []) plan.parents.set(sibling, item)
   return siblings !== null
 }

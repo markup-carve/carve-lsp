@@ -12,6 +12,7 @@ import { render, lint, parse } from './engine.js'
 import { colonFenceStructure, type FenceSite } from './colon-fences.js'
 import { astColumnToCharacter, astOffsetToIndex, sourceLines } from './position.js'
 import { walkNodes } from './ast-walk.js'
+import { keepsLevels, listContent } from './list-move-content.js'
 import { attachedBlocks, bareMarkerItem, completedItem, listItems, listTree, markerAttachments, type ItemSite, type TreeItem } from './list-items.js'
 
 export function formatDocument(source: string): string {
@@ -122,13 +123,13 @@ function bodyInsideFence(completed: string, line: number, closerLine: number | n
 /** Where the code, raw or comment block holding a line opens: its first line, and the block's offset in it. */
 interface CodeSite { line: number; character: number }
 
-/** The lines from `from` to `to` in a code, raw or comment block whose text behind quote markers opens with a space or is only spaces. */
+/** The lines from `from` to `to` in a code, raw or comment block whose text behind quote markers opens with a space or is blank. */
 export function spacedCodeLines(lines: string[], from: number, to: number): ReadonlyMap<number, CodeSite> {
   const inside = new Map<number, CodeSite>()
   const spaced = new Set<number>()
   const tabs = lines.slice(from, to + 1).some((line) => TAB_LED.test(line))
   // Without tabs a line with text moves as far as its block.
-  for (let line = from; line <= to; line++) if (/^[ >]* $/.test(lines[line]!) || (tabs && /^[ >]* [^ >\t]/.test(lines[line]!))) spaced.add(line)
+  for (let line = from; line <= to; line++) if (/^[ >]*[ \t]+$/.test(lines[line]!) || (tabs && /^[ >]* [^ >\t]/.test(lines[line]!))) spaced.add(line)
   if (spaced.size === 0) return inside
   walkAst(lines.join('\n'), (node) => {
     if (!isVerbatim(node)) return
@@ -435,6 +436,10 @@ export function listIndentEdits(
   const markerAttached = markerAttachments(completed.join('\n'))
   const attachmentsKept = (text: string): boolean => sameAttachments(text, attached, markerAttached)
   if (plusHoldsItem(completed, item, shape, attached, markerAttached)) return null
+  const content = listContent(completed.join('\n'))
+  const holds = (text: string): boolean => {
+    return keepsLevels(tree!, listTree(text) ?? new Map(), new Set([line]), direction === 'indent' ? 1 : -1) && listContent(text) === content
+  }
 
   if (direction === 'indent') {
     const index = item.list.items.indexOf(item)
@@ -447,7 +452,7 @@ export function listIndentEdits(
       const result = shiftItem(completed, item, shape, delta, marker, attached)
       const after = listTree(result.text)
       if (after?.get(line)?.parent?.key === previous.key && keepsDescendants(tree!, after, item) &&
-        attachmentsKept(result.text)) return result.edits
+        attachmentsKept(result.text) && holds(result.text)) return result.edits
     }
     return null
   }
@@ -467,13 +472,19 @@ export function listIndentEdits(
       attachmentsKept(result.text) && !markersOffColumn(result.text).has(line)) {
       const end = parent.endLine + 1
       const adopted = adoptSiblings(completed, tree!, item, shape, result, attached, end)
-      const move = adopted && attachmentsKept(adopted.text) ? adopted : { edits: result.edits, tree: after! }
+      const plain = { ...result, tree: after! }
+      const move = adopted && attachmentsKept(adopted.text) ? adopted : plain
+      if (holds(move.text)) return move.edits
       const changed = changedItem(tree!, move.tree, item, end)
-      if (changed === undefined) return move.edits
-      const wider = adoptSiblings(completed, tree!, item, shape, result, attached, end, changed)
-      if (wider && attachmentsKept(wider.text) && changedItem(tree!, wider.tree, item, end) === undefined) return wider.edits
-      // Lines behind a tab cannot always move by the columns they need, so they stay as written.
-      if (completed.slice(line + 1, end).some((entry) => TAB_LED.test(entry))) return move.edits
+      const further = [
+        () => (changed === undefined ? null : adoptSiblings(completed, tree!, item, shape, result, attached, end, changed)),
+        () => adoptSiblings(completed, tree!, item, shape, result, attached, end, changed, true),
+        () => plain,
+      ]
+      for (const attempt of further) {
+        const other = attempt()
+        if (other && attachmentsKept(other.text) && holds(other.text)) return other.edits
+      }
     }
   }
   return null
@@ -490,19 +501,17 @@ function changedItem(before: Map<number, TreeItem>, after: Map<number, TreeItem>
 /** The siblings below an un-nested item become its children. Returns null when nothing changes or the parser disagrees. */
 function adoptSiblings(
   lines: string[], before: Map<number, TreeItem>, item: TreeItem, shape: Shape, moved: { edits: ContinuationEdit[]; text: string },
-  attached: ReturnType<typeof attachedBlocks>, end: number, through = -1,
+  attached: ReturnType<typeof attachedBlocks>, end: number, through = -1, front = false,
 ): { edits: ContinuationEdit[]; text: string; tree: Map<number, TreeItem> } | null {
   const own = listTree(moved.text)?.get(item.line)
   if (!own) return null
   const next = moved.text.split('\n')
   const edits = [...moved.edits]
-  const siblings = shiftSiblings(lines, next, edits, item, shape, own.character, attached, end, through)
+  const siblings = shiftSiblings(lines, next, edits, item, shape, own.character, attached, end, through, front)
   if (!siblings || edits.length === moved.edits.length) return null
   const text = next.join('\n')
   const after = listTree(text)
   const parent = after?.get(item.line)
-  // Spaces behind the tabs of a line in a code block would become part of the code.
-  if (tabLed(lines, siblings) && verbatimText(text) !== verbatimText(lines.join('\n'))) return null
   return parent && keepsDescendants(before, after!, item) && siblings.every((sibling) =>
     after!.get(sibling.line)?.parent?.key === parent.key && keepsDescendants(before, after!, sibling)) ? { edits, text, tree: after! } : null
 }
@@ -515,12 +524,12 @@ function tabLed(lines: string[], items: TreeItem[]): boolean {
  * Moves the siblings below an un-nested item, now at `character`, to its content column, in place.
  * Ordered ones count from the start, since Carve reads `2.` below a paragraph line
  * as text. So do the items of the parent's further lists down to line `through`. It stops above
- * line `end`, which the next selected item opens.
+ * line `end`, which the next selected item opens. Lines with tabs get their spaces behind the tabs, or at the `front`.
  * Returns the siblings, or null when one of them cannot move.
  */
 export function shiftSiblings(
   lines: string[], next: string[], edits: ContinuationEdit[], item: TreeItem, shape: Shape, character: number,
-  attached: ReturnType<typeof attachedBlocks>, end: number, through = -1,
+  attached: ReturnType<typeof attachedBlocks>, end: number, through = -1, front = false,
 ): TreeItem[] | null {
   const siblings = item.list.items.slice(item.list.items.indexOf(item) + 1)
   const further = item.parent!.lists.slice(item.parent!.lists.indexOf(item.list) + 1).filter((list) => list.items[0]!.line <= through)
@@ -534,7 +543,7 @@ export function shiftSiblings(
   const width = (line: string, from: number, to: number) => columnAt(line, to) - columnAt(line, from)
   const column = width(next[item.line]!, shape.fixed, content)
   // Removing spaces around a tab does not move the text by as many columns, so nothing moves left.
-  const tabbed = tabLed(lines, siblings)
+  const tabbed = !front && tabLed(lines, siblings)
   const child = item.lists.at(-1)
   const joined = child?.ordered && child.delim === counted.delim && child.olType === counted.olType &&
     child.items.at(-1)!.endLine === item.endLine ? child.items.at(-1) : undefined
@@ -564,12 +573,6 @@ export function shiftSiblings(
     shiftLines(next, edits, sibling, { ...shape, line: sibling.line, fixed, indent, marker: parts[1]!, separator: parts[2]! }, delta, marker, attached, tabbed)
   }
   return siblings
-}
-
-export function verbatimText(source: string): string {
-  const values: unknown[] = []
-  walkNodes(parse(source), (node) => { if (node.type !== 'text' && typeof node.value === 'string') values.push([node.type, node.value]) })
-  return JSON.stringify(values)
 }
 
 export function ordinalAt(lines: string[], item: TreeItem): string | undefined {
@@ -764,7 +767,15 @@ export function shiftLines(
     // A tab can take up the shift, so a line in a block goes as far as the block did.
     const site = shape.code.get(line)
     const along = site ? movedColumns(written[site.line - item.line]!, next[site.line]!, site.character) : shift
-    if (text.slice(at).trim() === '') {
+    const blank = text.slice(at).trim() === ''
+    if (blank && site && text.includes('\t', at) && columnAt(text, text.length) <= columnAt(written[site.line - item.line]!, site.character)) {
+      // Left of its fence such a line holds no code, and must not once the fence moves left.
+      if (along >= 0 || tabbed) continue
+      edits.push({ range: { start: { line, character: at }, end: { line, character: text.length } }, newText: '' })
+      next[line] = text.slice(0, at)
+      continue
+    }
+    if (blank && !(site && text.includes('\t', at))) {
       // Spaces from the content column on move along; a shorter line is no code and stays so.
       const spaces = site ? text.length - at : 0
       const added = spaces >= content ? Math.max(0, along) : 0

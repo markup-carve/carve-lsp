@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { listIndentEdits, verbatimText, type ContinuationEdit, type ListIndentDirection } from './format.js'
+import { listIndentEdits, type ContinuationEdit, type ListIndentDirection } from './format.js'
 import { listIndentAnswers } from './list-indent-group.js'
 import { listTree, type TreeItem } from './list-items.js'
+import { listContent } from './list-move-content.js'
 
 /** Applies all answers as one edit, the way a host does: every range is against the same text. */
 function applyAll(source: string, answers: Array<ContinuationEdit[] | null>): string {
@@ -57,6 +58,14 @@ test('an item that cannot move stays while the rest of the selection moves', () 
   assert.deepEqual(answers.map((answer) => answer !== null), [true, false, true, true])
   const after = listTree(applyAll(source, answers))!
   assert.deepEqual([...after].map(([line, item]) => [line, item.parent?.line]), [[0, undefined], [1, 0], [2, undefined], [5, 2], [6, 5], [7, 2]])
+})
+
+test('a selection moves no item whose code would change', () => {
+  const fence = '`'.repeat(3)
+  const source = `9. a\n10. b\n11. c\n       ${fence}\n   \t  hi\n       ${fence}`
+  const answers = listIndentAnswers(source, [1, 2], 'indent')
+  assert.deepEqual(answers.map((answer) => answer !== null), [true, false])
+  assert.equal(listContent(applyAll(source, answers)), listContent(source))
 })
 
 test('a bare dot counts in a selection', () => {
@@ -179,7 +188,7 @@ test('the answers of a selection add up to the moves of the selected items', () 
     const after = listTree(result)!
     const shown = `${label} gave ${JSON.stringify(result)}`
     assert.deepEqual(parentsIn(after), parentsOf(roots), shown)
-    assert.equal(verbatimText(result), verbatimText(source), shown)
+    assert.equal(listContent(result), listContent(source), shown)
     for (const line of moved) {
       const item = after.get(line)!
       const above = item.list.items[item.list.items.indexOf(item) - 1]
