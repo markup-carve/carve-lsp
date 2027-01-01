@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import {
   includeOptionsFor,
   readIncludeSettings,
+  relativeRootPaths,
   readWorkspaceTrusted,
   type IncludeSettings,
   previewIncludeOptionsFor,
@@ -403,4 +404,13 @@ test('a relative includeRoot missing in one workspace folder turns includes off 
   assert.equal(logged.length, 1)
   assert.match(logged[0]!, /includes are off for the workspace folder/)
   assert.ok(!logged[0]!.includes('falling back'))
+})
+
+test('a relative includeRoot is watched with the folders above it, inside the workspace folder only', () => {
+  const dir = workspace()
+  const targets = (includeRoot: string) => relativeRootPaths(readIncludeSettings({ carve: { includes: { includeRoot } } }, undefined, [dir]))
+    .map(({ folder, target }) => path.relative(folder, target).split(path.sep).join('/'))
+  assert.deepEqual(targets('a/b'), ['a', 'a/b'])
+  assert.deepEqual(targets('docs/../c/'), ['c'])
+  for (const value of ['.', '..', '../x', '', dir]) assert.deepEqual(targets(value), [], value)
 })

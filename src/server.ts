@@ -54,6 +54,7 @@ import {
   fsPath,
   readIncludeSettings,
   readWorkspaceTrusted,
+  relativeRootPaths,
   type IncludeSettings,
 } from './include-settings.js'
 import { referencesRequest } from './references-request.js'
@@ -74,7 +75,7 @@ import { planUpgrade, reviewSummary, upgradeCodeAction, upgradeEdit, UPGRADE_COM
 import { lintCodeActions } from './lint-actions.js'
 import { prepareRenameRequest, renameRequest } from './rename-request.js'
 import { DiagnosticScheduler } from './diagnostic-scheduler.js'
-import { DependencyIndex, watcherFor } from './dependencies.js'
+import { DependencyIndex, watcherBelow, watcherFor } from './dependencies.js'
 import {
   buildSemanticTokens,
   buildSemanticTokensRange,
@@ -175,6 +176,8 @@ const analysisRunner = new AnalysisRunner({
 })
 let watcherRegistration: Disposable | undefined
 let watcherRefresh = Promise.resolve()
+let rootWatcherRegistration: Disposable | undefined
+let rootWatcherRefresh = Promise.resolve()
 
 function resolveCarveSettings(): CarveSettings {
   return mergeCarveSettings(clientCarveSection, readProjectSection(workspaceRoots) ?? undefined)
@@ -278,6 +281,7 @@ connection.onInitialized(() => {
   connection.client.register(DidChangeWatchedFilesNotification.type, {
     watchers: [{ globPattern: '**/*.crv' }, { globPattern: '**/.carverc.json' }],
   }).catch(warnUnregistered('file watchers'))
+  refreshRootWatchers()
   // Compiling the highlighting grammar takes about half a second; start before the first token request.
   void warmGrammar()
 })
@@ -290,6 +294,7 @@ connection.onDidChangeConfiguration((change) => {
   if (change.settings != null) {
     includeSettings = readIncludeSettings(change.settings, logIncludeSettings, workspaceRoots)
     includeRoots = folderRootState(includeSettings)
+    refreshRootWatchers()
     clientCarveSection = carveSection(change.settings)
     pdfOptions = readPdfOptions(clientCarveSection)
   }
@@ -425,12 +430,18 @@ connection.onDidChangeWatchedFiles((params) => {
     }
     for (const uri of dependencyIndex.documentsFor(target)) affected.add(uri)
   }
-  // A relative include root that appeared or went away turns includes on or off.
-  const roots = folderRootState(includeSettings)
-  if (roots !== includeRoots) {
-    includeRoots = roots
-    for (const document of documents.all()) affected.add(document.uri)
-  }
+  if (includeRootsChanged()) for (const document of documents.all()) affected.add(document.uri)
+  reanalyze(affected)
+})
+
+/** A relative include root that appeared or went away turns includes on or off. */
+function includeRootsChanged(): boolean {
+  const previous = includeRoots
+  includeRoots = folderRootState(includeSettings)
+  return includeRoots !== previous
+}
+
+function reanalyze(affected: ReadonlySet<string>): void {
   if (affected.size) workspaceIndex.touch()
   for (const uri of affected) {
     const document = documents.get(uri)
@@ -439,7 +450,7 @@ connection.onDidChangeWatchedFiles((params) => {
       void validate(document)
     }
   }
-})
+}
 
 connection.onRequest(DocumentSymbolRequest.type, async (params) => {
   const uri = params.textDocument.uri
@@ -1042,6 +1053,22 @@ function refreshWatchers(): void {
   }).catch((error: unknown) => {
     connection.console.warn(`Could not register include watchers: ${String(error)}`)
   })
+}
+
+/** Watches the relative include roots themselves: with none of them there, no file in one is watched either. */
+function refreshRootWatchers(): void {
+  const watchers = includesPossible(includeSettings, workspaceTrusted)
+    ? relativeRootPaths(includeSettings).map(({ folder, target }) => watcherBelow(folder, target))
+    : []
+  rootWatcherRefresh = rootWatcherRefresh.then(async () => {
+    const registration = watchers.length > 0
+      ? await connection.client.register(DidChangeWatchedFilesNotification.type, { watchers })
+      : undefined
+    rootWatcherRegistration?.dispose()
+    rootWatcherRegistration = registration
+    // One may have come or gone before the client was watching.
+    if (includeRootsChanged()) reanalyze(new Set(documents.all().map((document) => document.uri)))
+  }).catch(warnUnregistered('include root watchers'))
 }
 
 function flattenSymbols(symbols: DocumentSymbol[], uri: string): SymbolInformation[] {

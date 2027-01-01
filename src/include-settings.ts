@@ -153,6 +153,18 @@ function folderRoot(folder: string, { value, root }: { value: string; root?: str
   return root === undefined || current === root ? current : undefined
 }
 
+/**
+ * The paths that decide whether a relative root names a directory: the root and the folders above it,
+ * up to the workspace folder. A client may report only the topmost one that came or went.
+ */
+export function relativeRootPaths(settings: IncludeSettings): Array<{ folder: string; target: string }> {
+  return [...settings.folderRoots ?? []].flatMap(([folder, { value }]) => {
+    const names = path.relative(folder, path.resolve(folder, value)).split(path.sep)
+    if (names[0] === '' || names[0] === '..') return []
+    return names.map((_, index) => ({ folder, target: path.join(folder, ...names.slice(0, index + 1)) }))
+  })
+}
+
 /** Client-reported workspace trust. Absent means untrusted. */
 export function readWorkspaceTrusted(raw: unknown): boolean {
   return (raw as { workspaceTrusted?: unknown } | undefined)?.workspaceTrusted === true

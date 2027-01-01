@@ -270,3 +270,41 @@ test('a relative includeRoot that goes away stays off across a settings change, 
   assert.deepEqual([await target(0), await target(2)], [undefined, inside])
   assert.deepEqual(await codes(), ['include-denied'])
 })
+
+test('a relative includeRoot that is missing at the start is watched', async (context) => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'carve-lsp-root-')))
+  test.after(() => rmSync(dir, { recursive: true, force: true }))
+  const text = '{{ out.crv }}\n'
+  const uri = pathToFileURL(path.join(dir, 'main.crv')).href
+  writeFileSync(path.join(dir, 'main.crv'), text)
+  const client = LspStdioClient.spawnServer(serverPath)
+  context.after(() => client.stop())
+  await client.request('initialize', {
+    processId: null, capabilities: {}, rootUri: pathToFileURL(dir).href,
+    workspaceFolders: [{ uri: pathToFileURL(dir).href, name: 'ws' }],
+    initializationOptions: { carve: { includes: { enabled: 'on', includeRoot: 'parts/book' } } },
+  })
+  client.notify('initialized', {})
+  client.notify('textDocument/didOpen', { textDocument: { uri, languageId: 'carve', version: 1, text } })
+  const codes = async () => ((await client.request('textDocument/diagnostic', { textDocument: { uri } })) as { items: Array<{ code?: unknown }> })
+    .items.map((item) => String(item.code)).filter((code) => code.startsWith('include'))
+  assert.deepEqual(await codes(), [])
+
+  type Registration = { registrations: Array<{ registerOptions?: { watchers?: Array<{ globPattern: unknown }> } }> }
+  const watched = client.notifications.filter((item) => item.method === 'client/registerCapability')
+    .flatMap((item) => (item.params as Registration).registrations).flatMap((entry) => entry.registerOptions?.watchers ?? [])
+  const baseUri = pathToFileURL(dir).href
+  for (const pattern of ['parts', 'parts/book']) {
+    assert.ok(watched.some(({ globPattern }) => JSON.stringify(globPattern) === JSON.stringify({ baseUri, pattern })), pattern)
+  }
+  const changed = (name: string, type: number) =>
+    client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: pathToFileURL(path.join(dir, name)).href, type }] })
+
+  // An empty directory is enough: the include is now refused instead of ignored.
+  mkdirSync(path.join(dir, 'parts/book'), { recursive: true })
+  changed('parts', 1)
+  assert.deepEqual(await codes(), ['include-denied'])
+  renameSync(path.join(dir, 'parts'), path.join(dir, 'gone'))
+  changed('parts', 3)
+  assert.deepEqual(await codes(), [])
+})
