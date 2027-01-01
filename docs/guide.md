@@ -267,6 +267,7 @@ it the Carve way, for a host to bind to Tab and Shift+Tab:
   other. The result has one answer per line, in that order. Apply all of them as
   one edit: their ranges refer to the document as sent and never overlap. An
   answer is `null` when the item cannot move, or moves with its selected parent.
+  All are `null` when a list they join has no further letter, as after `z.`.
 - It works on a content-less marker (`- ` right after Enter) and inside quotes,
   divs, footnote bodies and descriptions. Each edit is checked against the
   parser: the item must reparse at the intended depth.

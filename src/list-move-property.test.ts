@@ -195,14 +195,14 @@ test('a move of any list keeps every item, its content and its level, or is refu
   assert.ok(moved.one > ROUNDS / 6 && moved.several > ROUNDS / 2, JSON.stringify(moved))
 })
 
-test('a selection that passes the last letter of a list moves as its items do one by one', () => {
+test('a selection that passes the last letter of a list does not move', () => {
   const ROUNDS = 400
   let seed = 20270103
   const random = (limit: number): number => {
     seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff
     return (seed >> 8) % limit
   }
-  // No bare dot that lands right behind a letter, where it starts a list of its own.
+  // The first two moved items have a number of their own, which a bare dot has not.
   const markers = (style: number, count: number): string[] => Array.from({ length: count }, (_, index) =>
     (style === 0 && index > 2 && random(3) === 0 ? '.' : style < 2 ? `${index + 1}.` : style === 2 ? '1.' : style === 3 ? `${ROMAN[index + 1]!}.` : `${String.fromCharCode(97 + index)}.`))
   for (let round = 0; round < ROUNDS; round++) {
@@ -228,16 +228,6 @@ test('a selection that passes the last letter of a list moves as its items do on
     const items = lines.flatMap((text, line) => (line >= first && MARKER.test(text) ? [line] : []))
     // The first two always join the lettered list.
     const selected = items.filter((_, index) => index < 2 || random(5) > 0)
-    const apply = (text: string, answers: Array<ContinuationEdit[] | null>): string => {
-      const result = text.split('\n')
-      for (const { range: { start, end }, newText } of answers.flatMap((answer) => answer ?? [])) {
-        result[start.line] = result[start.line]!.slice(0, start.character) + newText + result[start.line]!.slice(end.character)
-      }
-      return result.join('\n')
-    }
-    // Outdents go from the bottom, so that an item no longer takes the ones below along.
-    const order = direction === 'indent' ? selected : [...selected].reverse()
-    const expected = order.reduce((text, line) => apply(text, [listIndentEdits(text, line, direction)]), source)
-    assert.equal(apply(source, listIndentAnswers(source, selected, direction)), expected, `${direction} ${JSON.stringify(selected)} ${JSON.stringify(source)}`)
+    assert.deepEqual(listIndentAnswers(source, selected, direction), selected.map(() => null), `${direction} ${JSON.stringify(selected)} ${JSON.stringify(source)}`)
   }
 })

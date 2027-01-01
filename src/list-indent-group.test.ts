@@ -128,17 +128,24 @@ test('a repeated number goes on behind a bare dot', () => {
   }
 })
 
-test('a selection that passes the last letter of a list moves item by item', () => {
-  for (const [source, lines, direction, expected] of [
-    ['1. a\n\n   y. y\n2. b\n3. c', [3, 4], 'indent', '1. a\n\n   y. y\n   z. b\n   1. c'],
-    ['1. a\n\n   x. x\n2. b\n3. c\n4. d\n5. e', [3, 4, 5, 6], 'indent', '1. a\n\n   x. x\n   y. b\n   z. c\n   1. d\n   2. e'],
-    ['1. a\n\n   y. y\n1. b\n1. c\n1. d', [3, 4, 5], 'indent', '1. a\n\n   y. y\n   z. b\n   1. c\n   2. d'],
-    ['i. p\n\n   y. y\nii. b\niii. c\niv. d', [3, 4, 5], 'indent', 'i. p\n\n   y. y\n   z. b\n   i. c\n   j. d'],
-    ['1. a\n\n   z. z\n2. b\n3. c', [3, 4], 'indent', '1. a\n\n   z. z\n   1. b\n   2. c'],
+test('a selection that passes the last letter of a list does not move', () => {
+  for (const [source, lines, direction] of [
+    ['1. a\n\n   y. y\n2. b\n3. c', [3, 4], 'indent'],
+    ['1. a\n\n   x. x\n2. b\n3. c\n4. d\n5. e', [3, 4, 5, 6], 'indent'],
+    ['1. a\n\n   y. y\n1. b\n1. c\n1. d', [3, 4, 5], 'indent'],
+    ['i. p\n\n   y. y\nii. b\niii. c\niv. d', [3, 4, 5], 'indent'],
+    ['1. a\n\n   z. z\n2. b\n3. c', [3, 4], 'indent'],
+    ['y. a\n   a. b\n   b. c', [1, 2], 'outdent'],
+    // Nor does another list of the selection, even where the item under `z.` could not move anyway.
+    ['1. a\n   1. b\n   2. c\n\nz. d\n   1. +\n| t |', [1, 2, 5], 'outdent'],
   ] as const) {
-    assert.equal(move(source, [...lines], direction), expected, `${direction} ${JSON.stringify(source)}`)
-    assert.equal(lines.reduce((text, line) => applyAll(text, [listIndentEdits(text, line, direction)]), source as string), expected)
+    assert.deepEqual(listIndentAnswers(source, lines, direction), lines.map(() => null), `${direction} ${JSON.stringify(source)}`)
   }
+  // One that reaches it does, and so does a single item behind it.
+  assert.equal(move('1. a\n\n   x. x\n2. b\n3. c', [3, 4], 'indent'), '1. a\n\n   x. x\n   y. b\n   z. c')
+  const source = '1. a\n\n   z. z\n2. b\n   more'
+  assert.equal(applyAll(source, [listIndentEdits(source, 3, 'indent')]), '1. a\n\n   z. z\n   1. b\n      more')
+  assert.equal(move(source, [3, 4], 'indent'), '1. a\n\n   z. z\n   1. b\n      more')
 })
 
 test('a selection of several hundred items does not cost an analysis per line', () => {
@@ -150,6 +157,10 @@ test('a selection of several hundred items does not cost an analysis per line', 
     const parses = parsesOf(() => assert.equal(listIndentAnswers(source, lines, direction).filter(Boolean).length, 400))
     assert.ok(parses <= 10, `${direction}: ${parses} parses`)
   }
+  // No letter follows `z.`, which takes no more than finding that out.
+  const full = '1. parent\n\n   z. child\n' + lines.map((n) => `${n + 1}. item\n`).join('')
+  const refused = parsesOf(() => assert.equal(listIndentAnswers(full, lines.map((line) => line + 2), 'indent').filter(Boolean).length, 0))
+  assert.ok(refused <= 10, `${refused} parses`)
   // Items whose moves depend on each other, many times over.
   const source = '- p\n' + '  - a\n  - b\n    - c\n'.repeat(100)
   const selected = lines.filter((line) => line < 301 && line % 3 !== 2)
