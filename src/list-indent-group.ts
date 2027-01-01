@@ -3,7 +3,7 @@
  * move of the selected items, and no two answers touch the same line.
  */
 import {
-  BARE_MARKER, increment, indentedOrdinal, ITEM_MARKER, listIndentEdits, markersOffColumn, ordinalAt, ordinalIn, outdentedMarker,
+  BARE_MARKER, increment, indentedOrdinal, ITEM_MARKER, joinsFullList, listIndentEdits, markersOffColumn, ordinalAt, ordinalIn, outdentedMarker,
   plusHoldsItem, repeatedNumber, sameAttachments, shapeOf, shiftLines, shiftSiblings, spacedCodeLines, withOrdinal, type ContinuationEdit, type ListIndentDirection, type Shape,
 } from './format.js'
 import { keepsLevels, keepsOtherLevels, listContent } from './list-move-content.js'
@@ -36,14 +36,20 @@ const MOST_TRIES = 32
  * Where it does not, the markers are halved until only those that fail are left out.
  */
 function groupAnswers(source: string, lines: readonly number[], direction: ListIndentDirection): Map<number, ContinuationEdit[]> {
-  const move = (bare: readonly number[]) => new GroupMove(source, lines, direction, bare).answers()
+  let tries = 0
+  const move = (bare: readonly number[]) => {
+    const group = new GroupMove(source, lines, direction, bare)
+    const result = group.answers()
+    // Items that move one by one cost about a tenth of a try each.
+    tries += 1 + (group.ranOut ? (result?.size ?? lines.length) / 10 : 0)
+    return result
+  }
   const text = sourceLines(source)
   const markers = [...new Set(lines)].filter((line) => /(?:[-*.)]|\[ \])[ \t]+$/.test(text[line] ?? '')).sort((a, b) => a - b)
   let kept: number[] = []
   let answers: Map<number, ContinuationEdit[]> | null = null
-  let tries = 0
   const add = (more: number[]): void => {
-    if (tries++ >= MOST_TRIES) return
+    if (tries >= MOST_TRIES) return
     const result = move([...kept, ...more])
     if (result) {
       kept = [...kept, ...more]
@@ -67,6 +73,8 @@ class GroupMove {
   #edits = new Map<number, ContinuationEdit[]>()
   #moved = new Set<number>()
   #refused = new Set<number>()
+  /** A list ran out of numbers, as behind `z.`: no count holds, so the items move one by one. */
+  ranOut = false
 
   constructor(source: string, lines: readonly number[], readonly direction: ListIndentDirection, bare: readonly number[]) {
     this.#source = sourceLines(source)
@@ -86,10 +94,17 @@ class GroupMove {
       this.#moved = new Set()
       this.#refused = new Set()
       const moves = this.#moves(this.#start, refused, ordinals)
-      state = this.#apply(this.#start, moves)
+      const alone = this.ranOut
+      state = alone ? this.#oneByOne(this.#start, moves) : this.#apply(this.#start, moves)
+      // Each item took its number as if it moved alone; where they land tells how they count on.
+      const next = alone || counted || this.#refused.size > 0 ? null : this.#count(state)
+      if (this.ranOut && !alone) {
+        // What the group refused may still move by itself.
+        refused.clear()
+        ordinals = new Map()
+        continue
+      }
       if (this.#refused.size === 0) {
-        // Each item took its number as if it moved alone; where they land tells how they count on.
-        const next = counted ? null : this.#count(state)
         if (!next) break
         counted = true
         ordinals = next
@@ -163,26 +178,18 @@ class GroupMove {
       const before = this.#start!.tree.get(list.items[0]!.line)!.list.items
       const repeated = joined.length > 0 ? repeatedNumber(lines, joined)
         : repeatedNumber(this.#start!.lines, before) && list.items.map((item) => ordinalAt(lines, item)).find(Boolean)
-      let type = list.olType
       let last: string | null = null
-      for (const [index, item] of (list.ordered ? list.items : []).entries()) {
+      for (const item of list.ordered ? list.items : []) {
         const written = ordinalAt(lines, item)
-        const next: string | null = last === null ? null : increment(last, type)
-        if (written === undefined) {
-          last = index === 0 ? ordinalIn(lines, item) ?? null : next
-          continue
+        const next: string | null = last === null ? null : increment(last, list.olType)
+        const counts = written === undefined || (this.#moved.has(item.line) && repeated === undefined)
+        if (counts && last !== null && next === null) {
+          this.ranOut = true
+          return null
         }
-        if (!this.#moved.has(item.line)) {
-          last = written
-          continue
-        }
-        last = repeated ?? next
-        if (last === null && index > 0 && this.#moved.has(list.items[index - 1]!.line)) {
-          // No number follows, as behind `z.`: the item starts a list, as it does when moved alone.
-          type = this.#start!.tree.get(item.line)!.list.olType
-          last = type ?? '1'
-        }
-        last ??= written
+        if (written === undefined) last = next ?? ordinalIn(lines, item) ?? null
+        else last = (this.#moved.has(item.line) ? repeated ?? next : null) ?? written
+        if (!this.#moved.has(item.line) || written === undefined || last === null) continue
         ordinals.set(item.line, last)
         differs ||= last !== written
       }
@@ -214,7 +221,16 @@ class GroupMove {
     return parts.reduce((current, part) => this.#apply(current, part), state)
   }
 
+  /** Each move as `listIndentEdits` answers it, in the order `#apply` stands for. */
+  #oneByOne(start: State, moves: Move[]): State {
+    const ordered = this.direction === 'indent' ? moves : [...moves].reverse()
+    return ordered.reduce((state, move) => this.#single(state, move), start)
+  }
+
   #single(state: State, { line, ordinal }: Move): State {
+    const item = state.tree.get(line)!
+    const { items } = item.list
+    if (joinsFullList(state.lines, item, this.direction === 'indent' ? items[items.indexOf(item) - 1] : undefined)) this.ranOut = true
     const edits = listIndentEdits(state.text, line, this.direction, ordinal)
     const lines = [...state.lines]
     for (const { range, newText } of edits ?? []) {
@@ -250,6 +266,7 @@ class GroupMove {
       const item = tree.get(line)!
       const shape = shapeOf(lines, item, code)
       if (!shape || plusHoldsItem(lines, item, shape, attached, markerAttached)) return null
+      if (joinsFullList(lines, item, this.direction === 'indent' ? hostOf(item, roots) : undefined)) this.ranOut = true
       const planned = this.direction === 'indent'
         ? planIndent(lines, item, shape, roots, ordinal, attached, plan)
         : planOutdent(lines, item, shape, roots, ordinal, attached, plan, through, front)

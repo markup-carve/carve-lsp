@@ -194,3 +194,50 @@ test('a move of any list keeps every item, its content and its level, or is refu
   // A guard against a code path that refuses everything.
   assert.ok(moved.one > ROUNDS / 6 && moved.several > ROUNDS / 2, JSON.stringify(moved))
 })
+
+test('a selection that passes the last letter of a list moves as its items do one by one', () => {
+  const ROUNDS = 400
+  let seed = 20270103
+  const random = (limit: number): number => {
+    seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff
+    return (seed >> 8) % limit
+  }
+  // No bare dot that lands right behind a letter, where it starts a list of its own.
+  const markers = (style: number, count: number): string[] => Array.from({ length: count }, (_, index) =>
+    (style === 0 && index > 2 && random(3) === 0 ? '.' : style < 2 ? `${index + 1}.` : style === 2 ? '1.' : style === 3 ? `${ROMAN[index + 1]!}.` : `${String.fromCharCode(97 + index)}.`))
+  for (let round = 0; round < ROUNDS; round++) {
+    const direction = random(2) === 0 ? 'indent' : 'outdent'
+    const count = 2 + random(4)
+    const own = markers(random(5), count + 1)
+    // Ends at y or z, so two items are always one too many.
+    const letters = ['w.', 'x.', 'y.', 'z.'].slice(random(3), 3 + random(2))
+    const lines: string[] = []
+    const add = (column: number, marker: string): void => {
+      lines.push(' '.repeat(column) + `${marker} item`)
+      if (random(5) === 0) lines.push(' '.repeat(column + marker.length + 1) + 'more')
+    }
+    if (direction === 'indent') {
+      add(0, own[0]!)
+      lines.push('')
+      for (const letter of letters) add(own[0]!.length + 1, letter)
+    } else for (const letter of letters) add(0, letter)
+    const first = lines.length
+    if (direction === 'outdent') lines.push('')
+    for (const marker of own.slice(direction === 'indent' ? 1 : 0)) add(direction === 'indent' ? 0 : 3, marker)
+    const source = lines.join('\n')
+    const items = lines.flatMap((text, line) => (line >= first && MARKER.test(text) ? [line] : []))
+    // The first two always join the lettered list.
+    const selected = items.filter((_, index) => index < 2 || random(5) > 0)
+    const apply = (text: string, answers: Array<ContinuationEdit[] | null>): string => {
+      const result = text.split('\n')
+      for (const { range: { start, end }, newText } of answers.flatMap((answer) => answer ?? [])) {
+        result[start.line] = result[start.line]!.slice(0, start.character) + newText + result[start.line]!.slice(end.character)
+      }
+      return result.join('\n')
+    }
+    // Outdents go from the bottom, so that an item no longer takes the ones below along.
+    const order = direction === 'indent' ? selected : [...selected].reverse()
+    const expected = order.reduce((text, line) => apply(text, [listIndentEdits(text, line, direction)]), source)
+    assert.equal(apply(source, listIndentAnswers(source, selected, direction)), expected, `${direction} ${JSON.stringify(selected)} ${JSON.stringify(source)}`)
+  }
+})

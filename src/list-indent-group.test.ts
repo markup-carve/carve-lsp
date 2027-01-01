@@ -128,14 +128,15 @@ test('a repeated number goes on behind a bare dot', () => {
   }
 })
 
-test('items behind the last number of a list start one of their own', () => {
+test('a selection that passes the last letter of a list moves item by item', () => {
   for (const [source, lines, direction, expected] of [
     ['1. a\n\n   y. y\n2. b\n3. c', [3, 4], 'indent', '1. a\n\n   y. y\n   z. b\n   1. c'],
     ['1. a\n\n   x. x\n2. b\n3. c\n4. d\n5. e', [3, 4, 5, 6], 'indent', '1. a\n\n   x. x\n   y. b\n   z. c\n   1. d\n   2. e'],
+    ['1. a\n\n   y. y\n1. b\n1. c\n1. d', [3, 4, 5], 'indent', '1. a\n\n   y. y\n   z. b\n   1. c\n   2. d'],
+    ['i. p\n\n   y. y\nii. b\niii. c\niv. d', [3, 4, 5], 'indent', 'i. p\n\n   y. y\n   z. b\n   i. c\n   j. d'],
     ['1. a\n\n   z. z\n2. b\n3. c', [3, 4], 'indent', '1. a\n\n   z. z\n   1. b\n   2. c'],
   ] as const) {
     assert.equal(move(source, [...lines], direction), expected, `${direction} ${JSON.stringify(source)}`)
-    // One after the other gives the same.
     assert.equal(lines.reduce((text, line) => applyAll(text, [listIndentEdits(text, line, direction)]), source as string), expected)
   }
 })

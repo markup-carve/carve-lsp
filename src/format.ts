@@ -730,13 +730,21 @@ function nextOrdinal(lines: string[], last: TreeItem): string | null {
  * child list restarts at the style's first ordinal.
  */
 export function indentedOrdinal(lines: string[], item: TreeItem, parent: TreeItem): string {
+  const last = joinedOnIndent(item, parent)
+  return (last && nextOrdinal(lines, last)) ?? item.list.olType ?? '1'
+}
+
+/** The last item of the child list that an item nested under `parent` joins. */
+function joinedOnIndent(item: TreeItem, parent: TreeItem): TreeItem | undefined {
   const tail = parent.lists.at(-1)
   const last = tail?.items.at(-1)
-  if (tail && last && last.endLine === parent.endLine && tail.ordered && tail.delim === item.list.delim) {
-    const ordinal = nextOrdinal(lines, last)
-    if (ordinal) return ordinal
-  }
-  return item.list.olType ?? '1'
+  return tail && last && last.endLine === parent.endLine && tail.ordered && tail.delim === item.list.delim ? last : undefined
+}
+
+/** The list an item joins has no further number, as behind `z.`. `host` is the item it nests under, none when outdented. */
+export function joinsFullList(lines: string[], item: TreeItem, host?: TreeItem): boolean {
+  const last = host ? joinedOnIndent(item, host) : joinsOnOutdent(item) ? item.parent : undefined
+  return last !== undefined && nextOrdinal(lines, last) === null
 }
 
 /**
