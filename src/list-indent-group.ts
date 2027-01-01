@@ -6,7 +6,7 @@ import {
   BARE_MARKER, increment, indentedOrdinal, ITEM_MARKER, listIndentEdits, markersOffColumn, ordinalAt, ordinalIn, outdentedMarker,
   plusHoldsItem, repeatsOrdinal, sameAttachments, shapeOf, shiftLines, shiftSiblings, spacedCodeLines, withOrdinal, type ContinuationEdit, type ListIndentDirection, type Shape,
 } from './format.js'
-import { listContent } from './list-move-content.js'
+import { keepsLevels, keepsOtherLevels, listContent } from './list-move-content.js'
 import { attachedBlocks, listTree, markerAttachments, type TreeItem } from './list-items.js'
 import { sourceLines } from './position.js'
 
@@ -24,7 +24,8 @@ interface Move { line: number; ordinal?: string }
  */
 export function listIndentAnswers(source: string, lines: readonly number[], direction: ListIndentDirection): Array<ContinuationEdit[] | null> {
   if (lines.length === 1) return [listIndentEdits(source, lines[0]!, direction)]
-  const answers = new GroupMove(source, lines, direction).answers()
+  // A marker without content counts as an item only if the result reads right without the content, too.
+  const answers = new GroupMove(source, lines, direction).answers() ?? new GroupMove(source, lines, direction, false).answers()!
   return lines.map((line, index) => (lines.indexOf(line) === index ? answers.get(line) ?? null : null))
 }
 
@@ -38,13 +39,14 @@ class GroupMove {
   #moved = new Set<number>()
   #refused = new Set<number>()
 
-  constructor(source: string, lines: readonly number[], readonly direction: ListIndentDirection) {
+  constructor(source: string, lines: readonly number[], readonly direction: ListIndentDirection, complete = true) {
     this.#source = sourceLines(source)
     this.#selected = [...new Set(lines)].sort((a, b) => a - b)
-    this.#start = this.#complete()
+    this.#start = complete ? this.#complete() : stateOf(this.#source)
   }
 
-  answers(): Map<number, ContinuationEdit[]> {
+  /** The answers by line, or null when the result changes what the document holds. */
+  answers(): Map<number, ContinuationEdit[]> | null {
     const answers = new Map<number, ContinuationEdit[]>()
     if (!this.#start) return answers
     const refused = new Set<number>()
@@ -67,6 +69,7 @@ class GroupMove {
       // The items in a refused one, and the numbers of those behind it, were settled as if it moved.
       for (const line of this.#refused) refused.add(line)
     }
+    if (this.#completed.size > 0 && !this.#holds(state.lines)) return null
     const owners = [...this.#moved].sort((a, b) => a - b)
     for (const line of owners) answers.set(line, [])
     let owner = -1
@@ -75,6 +78,20 @@ class GroupMove {
       answers.get(owners[owner]!)!.push(...this.#edit(line, state.lines[line]!))
     }
     return answers
+  }
+
+  /** The result reads right as written, where a marker without content counts as an item only if it moved. */
+  #holds(result: string[]): boolean {
+    const bare = new Set([...this.#completed].filter((line) => this.#moved.has(line)))
+    const written = result.map((text, line) => this.#written(text, line))
+    const counted = (lines: string[]): Tree => listTree(lines.map((text, line) => (bare.has(line) ? `${text}x` : text)).join('\n')) ?? new Map()
+    const [source, after] = [this.#source.join('\n'), written.join('\n')]
+    return keepsLevels(counted(this.#source), counted(written), this.#moved, this.direction === 'indent' ? 1 : -1) &&
+      listContent(source, bare) === listContent(after, bare) && keepsOtherLevels(source, after, this.#moved)
+  }
+
+  #written(text: string, line: number): string {
+    return this.#completed.has(line) ? text.slice(0, -1) : text
   }
 
   /** The start text with an `x` behind each selected marker that has no content yet. */
@@ -215,7 +232,7 @@ class GroupMove {
     const edits = this.#edits.get(line)!
     if (edits.length === 1) return edits
     const old = this.#source[line]!
-    const text = this.#completed.has(line) ? result.slice(0, -1) : result
+    const text = this.#written(result, line)
     if (old === text) return []
     let start = 0
     while (start < old.length && start < text.length && old[start] === text[start]) start++

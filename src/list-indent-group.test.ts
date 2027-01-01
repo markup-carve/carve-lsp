@@ -68,6 +68,11 @@ test('a selection moves no item whose code would change', () => {
   assert.equal(listContent(applyAll(source, answers)), listContent(source))
 })
 
+test('a marker without content does not turn the items around it into text', () => {
+  assert.equal(move('1. a\n2. \n3. c', [1, 2], 'indent'), '1. a\n2. \n   1. c')
+  assert.equal(move('- a\n- \n- c', [1, 2], 'indent'), '- a\n  - \n  - c')
+})
+
 test('a bare dot counts in a selection', () => {
   assert.equal(move('- a\n  1. b\n  . c\n  3. d', [1, 2, 3], 'outdent'), '- a\n1. b\n. c\n3. d')
   assert.equal(move('1. a\n. b\n3. c\n4. d', [1, 2, 3], 'indent'), '1. a\n   . b\n   2. c\n   3. d')

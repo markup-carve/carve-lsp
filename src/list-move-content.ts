@@ -57,6 +57,13 @@ export function keepsLevels(before: Tree, after: Tree, moved: ReadonlySet<number
   })
 }
 
+/** Items that neither move nor lie in one that does keep their level, and stay items. */
+export function keepsOtherLevels(before: string, after: string, moved: ReadonlySet<number>): boolean {
+  const now = listTree(after)
+  return [...listTree(before) ?? []].every(([line, item]) =>
+    chainOf(item).some((entry) => moved.has(entry)) || (now?.has(line) === true && chainOf(now.get(line)!).length === chainOf(item).length))
+}
+
 function chainOf(item: TreeItem): number[] {
   const chain: number[] = []
   for (let entry: TreeItem | undefined = item; entry; entry = entry.parent) chain.push(entry.line)

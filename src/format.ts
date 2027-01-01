@@ -12,7 +12,7 @@ import { render, lint, parse } from './engine.js'
 import { colonFenceStructure, type FenceSite } from './colon-fences.js'
 import { astColumnToCharacter, astOffsetToIndex, sourceLines } from './position.js'
 import { walkNodes } from './ast-walk.js'
-import { keepsLevels, listContent } from './list-move-content.js'
+import { keepsLevels, keepsOtherLevels, listContent } from './list-move-content.js'
 import { attachedBlocks, bareMarkerItem, completedItem, listItems, listTree, markerAttachments, type ItemSite, type TreeItem } from './list-items.js'
 
 export function formatDocument(source: string): string {
@@ -437,8 +437,13 @@ export function listIndentEdits(
   const attachmentsKept = (text: string): boolean => sameAttachments(text, attached, markerAttached)
   if (plusHoldsItem(completed, item, shape, attached, markerAttached)) return null
   const content = listContent(completed.join('\n'))
+  const bare = completed === lines ? undefined : new Set([line])
   const holds = (text: string): boolean => {
-    return keepsLevels(tree!, listTree(text) ?? new Map(), new Set([line]), direction === 'indent' ? 1 : -1) && listContent(text) === content
+    if (!keepsLevels(tree!, listTree(text) ?? new Map(), new Set([line]), direction === 'indent' ? 1 : -1) || listContent(text) !== content) return false
+    // Without the text that completes a bare marker, the lines around it can read differently.
+    if (!bare) return true
+    const [written, result] = [lines.join('\n'), text.split('\n').map((entry, index) => (index === line ? entry.slice(0, -1) : entry)).join('\n')]
+    return listContent(result, bare) === listContent(written, bare) && keepsOtherLevels(written, result, bare)
   }
 
   if (direction === 'indent') {
