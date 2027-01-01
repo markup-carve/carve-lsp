@@ -399,12 +399,32 @@ const CONTAINER_LEAD = /^(?:[ \t]*> ?)*(?:[ \t]*\[\^[^\]]*\]: +|[ \t]*: +)?/
 const QUOTE_LEVEL = /^[ \t]*> ?/
 
 /**
+ * `listIndentEdits` for each line of a selection, against the same source. Each answer stops at
+ * the next selected sibling that has an answer of its own, so no sibling is in more than one.
+ */
+export function listIndentAnswers(source: string, lines: readonly number[], direction: ListIndentDirection): Array<ContinuationEdit[] | null> {
+  const moving = new Set<number>()
+  const answers = new Map<number, ContinuationEdit[] | null>()
+  // From the last line up: whether a sibling goes along depends on whether it can move on its own.
+  for (const line of [...new Set(lines)].sort((a, b) => b - a)) {
+    const edits = listIndentEdits(source, line, direction, moving)
+    answers.set(line, edits)
+    if (edits) moving.add(line)
+  }
+  return lines.map((line) => answers.get(line)!)
+}
+
+/**
  * Tab and Shift+Tab on a list line. Indent nests the item under its previous
  * sibling, at that sibling's content column; outdent moves it to its parent's
  * level. The item's own lines and children move with it. Returns null when
  * there is nothing to nest under or out of, so the host keeps its own Tab.
+ * An outdented item takes the siblings below it along, up to the first one in
+ * `moving`, whose line moves by its own answer.
  */
-export function listIndentEdits(source: string, line: number, direction: ListIndentDirection): ContinuationEdit[] | null {
+export function listIndentEdits(
+  source: string, line: number, direction: ListIndentDirection, moving: ReadonlySet<number> = new Set(),
+): ContinuationEdit[] | null {
   const lines = sourceLines(source)
   const text = lines[line]
   if (text === undefined) return null
@@ -483,14 +503,16 @@ export function listIndentEdits(source: string, line: number, direction: ListInd
     const moved = after?.get(line)
     if (moved && moved.parent?.key === parent.parent?.key && moved.container === parent.container && keepsDescendants(tree!, after!, item) &&
       attachmentsKept(result.text) && !markerOffColumn(result.text, line)) {
-      const adopted = adoptSiblings(completed, tree!, item, shape, result, attached)
+      const below = parent.lists.slice(parent.lists.indexOf(item.list)).flatMap((list) => list.items).filter((entry) => entry.line > line)
+      const end = below.find((entry) => moving.has(entry.line))?.line ?? parent.endLine + 1
+      const adopted = adoptSiblings(completed, tree!, item, shape, result, attached, end)
       const move = adopted && attachmentsKept(adopted.text) ? adopted : { edits: result.edits, tree: after! }
-      const changed = changedItem(tree!, move.tree, item, parent)
+      const changed = changedItem(tree!, move.tree, item, end)
       if (changed === undefined) return move.edits
-      const wider = adoptSiblings(completed, tree!, item, shape, result, attached, changed)
-      if (wider && attachmentsKept(wider.text) && changedItem(tree!, wider.tree, item, parent) === undefined) return wider.edits
+      const wider = adoptSiblings(completed, tree!, item, shape, result, attached, end, changed)
+      if (wider && attachmentsKept(wider.text) && changedItem(tree!, wider.tree, item, end) === undefined) return wider.edits
       // Lines behind a tab cannot always move by the columns they need, so they stay as written.
-      if (completed.slice(line + 1, parent.endLine + 1).some((entry) => TAB_LED.test(entry))) return move.edits
+      if (completed.slice(line + 1, end).some((entry) => TAB_LED.test(entry))) return move.edits
     }
   }
   return null
@@ -498,29 +520,32 @@ export function listIndentEdits(source: string, line: number, direction: ListInd
 
 const TAB_LED = /^[ >]*\t/
 
-/** The last line below `item`, within `parent`, that opens an item only before or only after the move. */
-function changedItem(before: Map<number, TreeItem>, after: Map<number, TreeItem>, item: TreeItem, parent: TreeItem): number | undefined {
-  for (let line = parent.endLine; line > item.line; line--) if (before.has(line) !== after.has(line)) return line
+/** The last line below `item` and above `end` that opens an item only before or only after the move. */
+function changedItem(before: Map<number, TreeItem>, after: Map<number, TreeItem>, item: TreeItem, end: number): number | undefined {
+  for (let line = end - 1; line > item.line; line--) if (before.has(line) !== after.has(line)) return line
   return undefined
 }
 
 /**
  * The siblings below an un-nested item become its children: they move to its new content
  * column, and ordered ones count from the start, since Carve reads `2.` below a paragraph line
- * as text. So do the items of the parent's further lists down to line `through`.
+ * as text. So do the items of the parent's further lists down to line `through`. It stops above
+ * line `end`, which the next selected item opens.
  * Returns null when nothing changes or the parser disagrees.
  */
 function adoptSiblings(
   lines: string[], before: Map<number, TreeItem>, item: TreeItem, shape: Shape, moved: { edits: ContinuationEdit[]; text: string },
-  attached: ReturnType<typeof attachedBlocks>, through = -1,
+  attached: ReturnType<typeof attachedBlocks>, end: number, through = -1,
 ): { edits: ContinuationEdit[]; text: string; tree: Map<number, TreeItem> } | null {
   const siblings = item.list.items.slice(item.list.items.indexOf(item) + 1)
   const further = item.parent!.lists.slice(item.parent!.lists.indexOf(item.list) + 1).filter((list) => list.items[0]!.line <= through)
   // Only the list right below the item's text has to count from the start.
   const counted = siblings.length > 0 ? item.list : further[0]
   for (const list of further) siblings.push(...list.items)
+  while (siblings.length > 0 && siblings.at(-1)!.line >= end) siblings.pop()
+  if (!counted || siblings.length === 0) return null
   const own = listTree(moved.text)?.get(item.line)
-  if (!own || !counted || siblings.length === 0) return null
+  if (!own) return null
   const next = moved.text.split('\n')
   const content = own.character + ITEM_MARKER.exec(next[item.line]!.slice(own.character))![0].length
   // Behind the container's prefix, though tabs stop at columns of the whole line.
