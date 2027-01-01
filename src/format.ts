@@ -411,10 +411,10 @@ const QUOTE_LEVEL = /^[ \t]*> ?/
  * sibling, at that sibling's content column; outdent moves it to its parent's
  * level. The item's own lines and children move with it. Returns null when
  * there is nothing to nest under or out of, so the host keeps its own Tab.
- * `outdented` is the marker an outdented item gets, when a selection has numbered it already.
+ * `ordinal` is the number of an outdented item in a selection that has counted it already.
  */
 export function listIndentEdits(
-  source: string, line: number, direction: ListIndentDirection, outdented?: string,
+  source: string, line: number, direction: ListIndentDirection, ordinal?: string,
 ): ContinuationEdit[] | null {
   const lines = sourceLines(source)
   const text = lines[line]
@@ -442,7 +442,7 @@ export function listIndentEdits(
     if (!previous) return null
     const width = ITEM_MARKER.exec(completed[previous.line]!.slice(previous.character))?.[0].length
     if (!width) return null
-    const marker = indentedMarker(completed, item, previous, shape.marker)
+    const marker = withOrdinal(shape.marker, indentedOrdinal(completed, item, previous).ordinal)
     for (const delta of unique([width, previous.character + width - item.character]).filter((value) => value > 0)) {
       const result = shiftItem(completed, item, shape, delta, marker, attached)
       const after = listTree(result.text)
@@ -456,7 +456,7 @@ export function listIndentEdits(
   if (!parent) return null
   const parentMarker = ITEM_MARKER.exec(completed[parent.line]!.slice(parent.character))
   if (!parentMarker) return null
-  const marker = outdented ?? outdentedMarker(completed, parent, shape.marker)
+  const marker = ordinal === undefined ? outdentedMarker(completed, item, shape.marker) : withOrdinal(shape.marker, ordinal)
   const widths = [item.character - parent.character, parentMarker[0].length]
   for (let width = shape.indent.length; width > 0; width--) widths.push(width)
   for (const removed of unique(widths).filter((value) => value > 0 && value <= shape.indent.length)) {
@@ -538,9 +538,9 @@ export function shiftSiblings(
   const child = item.lists.at(-1)
   const joined = child?.ordered && child.delim === counted.delim && child.olType === counted.olType &&
     child.items.at(-1)!.endLine === item.endLine ? child.items.at(-1) : undefined
-  let ordinal = joined && ordinalAt(lines, joined)
+  let ordinal = joined && ordinalIn(lines, joined)
   // A list that repeats one number keeps doing so, unless that number cannot open the child list.
-  const repeats = (through < 0 && ordinalAt(lines, siblings[0]!) === ordinalAt(lines, item)) || (joined !== undefined && ordinal === undefined)
+  const repeats = through < 0 && repeatsOrdinal(lines, item, siblings[0]!)
   for (const sibling of siblings) {
     const line = lines[sibling.line]!
     const parts = ITEM_MARKER.exec(line.slice(sibling.character))
@@ -574,6 +574,22 @@ export function verbatimText(source: string): string {
 
 export function ordinalAt(lines: string[], item: TreeItem): string | undefined {
   return ordinalOf(ITEM_MARKER.exec(lines[item.line]!.slice(item.character))?.[1] ?? '')?.ordinal
+}
+
+/** Both items have the same written number. */
+export function repeatsOrdinal(lines: string[], item: TreeItem, other: TreeItem | undefined): boolean {
+  const ordinal = ordinalAt(lines, item)
+  return ordinal !== undefined && other !== undefined && ordinalAt(lines, other) === ordinal
+}
+
+/** The item's number in its list: as written, or counted for a bare `.`. Undefined where the style ends. */
+export function ordinalIn(lines: string[], item: TreeItem): string | undefined {
+  const { items, olType } = item.list
+  let from = items.indexOf(item)
+  while (from > 0 && ordinalAt(lines, items[from]!) === undefined) from--
+  let ordinal: string | null = ordinalAt(lines, items[from]!) ?? olType ?? '1'
+  for (let at = from; items[at] !== item && ordinal !== null; at++) ordinal = increment(ordinal, olType)
+  return ordinal ?? undefined
 }
 
 /** The item's marker line taken apart, or null when it cannot move. */
@@ -671,39 +687,40 @@ export function ordinalOf(marker: string): { ordinal: string; delim: string } | 
 }
 
 /** An item outdented into an ordered parent list counts on from `parent`. */
-export function outdentedMarker(lines: string[], parent: TreeItem, marker: string): string {
-  return joinsOnOutdent(parent, marker) ? nextOrdinal(lines, parent, parent.list) ?? marker : marker
+export function outdentedMarker(lines: string[], item: TreeItem, marker: string): string {
+  return withOrdinal(marker, joinsOnOutdent(item) ? nextOrdinal(lines, item.parent!) : null)
 }
 
-/** An outdented item with this marker becomes an item of its parent's list. */
-export function joinsOnOutdent(parent: TreeItem, marker: string): boolean {
+/** An outdented item becomes an item of its parent's list. */
+function joinsOnOutdent({ list, parent }: TreeItem): boolean {
+  return list.ordered && parent!.list.ordered && list.delim === parent!.list.delim
+}
+
+/** `marker` with another number; a bullet and a bare `.` stay as written. */
+export function withOrdinal(marker: string, ordinal: string | null): string {
   const own = ordinalOf(marker)
-  return own !== null && parent.list.ordered && own.delim === parent.list.delim
+  return own && ordinal !== null ? ordinal + own.delim : marker
 }
 
-/** The marker of the item after `last` in `list`, or null when it has no successor. */
-function nextOrdinal(lines: string[], last: TreeItem, list: { olType?: string }): string | null {
-  const current = ordinalOf(ITEM_MARKER.exec(lines[last.line]!.slice(last.character))?.[1] ?? '')
-  if (!current) return null
-  const next = increment(current.ordinal, list.olType)
-  return next === null ? null : next + current.delim
+/** The number of the item after `last` in its list, or null when it has no successor. */
+function nextOrdinal(lines: string[], last: TreeItem): string | null {
+  const ordinal = ordinalIn(lines, last)
+  return ordinal === undefined ? null : increment(ordinal, last.list.olType)
 }
 
 /**
- * A bullet keeps its character. An ordered item joining the child list its new
+ * The number of an item nested under `parent`. One joining the child list its new
  * parent already ends with takes that list's next ordinal; one that starts a
  * child list restarts at the style's first ordinal.
  */
-export function indentedMarker(lines: string[], item: TreeItem, parent: TreeItem, marker: string): string {
-  const own = ordinalOf(marker)
-  if (!own) return marker
+export function indentedOrdinal(lines: string[], item: TreeItem, parent: TreeItem): { ordinal: string; olType?: string } {
   const tail = parent.lists.at(-1)
   const last = tail?.items.at(-1)
-  if (tail && last && last.endLine === parent.endLine && tail.ordered && tail.delim === own.delim) {
-    const next = nextOrdinal(lines, last, tail)
-    if (next) return next
+  if (tail && last && last.endLine === parent.endLine && tail.ordered && tail.delim === item.list.delim) {
+    const ordinal = nextOrdinal(lines, last)
+    if (ordinal) return { ordinal, olType: tail.olType }
   }
-  return (item.list.olType ?? '1') + own.delim
+  return { ordinal: item.list.olType ?? '1', olType: item.list.olType }
 }
 
 /**

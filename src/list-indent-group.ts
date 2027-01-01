@@ -3,8 +3,8 @@
  * move of the selected items, and no two answers touch the same line.
  */
 import {
-  BARE_MARKER, spacedCodeLines, indentedMarker, increment, ITEM_MARKER, joinsOnOutdent, listIndentEdits, markersOffColumn, ordinalOf, outdentedMarker,
-  ordinalAt, plusHoldsItem, sameAttachments, shapeOf, shiftLines, shiftSiblings, verbatimText, type ContinuationEdit, type ListIndentDirection, type Shape,
+  BARE_MARKER, increment, indentedOrdinal, ITEM_MARKER, listIndentEdits, markersOffColumn, ordinalAt, ordinalIn, outdentedMarker,
+  plusHoldsItem, repeatsOrdinal, sameAttachments, shapeOf, shiftLines, shiftSiblings, spacedCodeLines, withOrdinal, verbatimText, type ContinuationEdit, type ListIndentDirection, type Shape,
 } from './format.js'
 import { attachedBlocks, listTree, markerAttachments, type TreeItem } from './list-items.js'
 import { sourceLines } from './position.js'
@@ -14,8 +14,8 @@ type Tree = Map<number, TreeItem>
 /** A text on the way to the result. Lines never shift, so a line number names the same item throughout. */
 interface State { lines: string[]; text: string; tree: Tree }
 
-/** One selected item, with the marker it gets when it is outdented. */
-interface Move { line: number; marker?: string }
+/** One selected item, with its number in the result when it is known not to be the one it gets by itself. */
+interface Move { line: number; ordinal?: string }
 
 /**
  * One answer per line, in the order asked for: null where nothing moves, where the item moves with
@@ -30,7 +30,7 @@ export function listIndentAnswers(source: string, lines: readonly number[], dire
 class GroupMove {
   readonly #source: string[]
   /** Selected content-less markers, which count as the items they become. */
-  #completed = new Set<number>()
+  #completed: ReadonlySet<number> = new Set()
   readonly #start: State | null
   readonly #selected: number[]
   #edits = new Map<number, ContinuationEdit[]>()
@@ -47,14 +47,22 @@ class GroupMove {
     const answers = new Map<number, ContinuationEdit[]>()
     if (!this.#start) return answers
     const refused = new Set<number>()
+    let ordinals = new Map<number, string>()
     let state: State
-    for (;;) {
+    for (let counted = false; ; ) {
       this.#edits = new Map()
       this.#moved = new Set()
       this.#refused = new Set()
-      const moves = this.#moves(this.#start, refused)
+      const moves = this.#moves(this.#start, refused, ordinals)
       state = this.#apply(this.#start, moves)
-      if (this.#refused.size === 0) break
+      if (this.#refused.size === 0) {
+        // Each outdent took the number after the parent; where the items land tells how they count on.
+        const next = counted || this.direction === 'indent' ? ordinals : this.#count(state)
+        if (next.size === ordinals.size) break
+        counted = true
+        ordinals = next
+        continue
+      }
       // The items in a refused one, and the numbers of those behind it, were settled as if it moved.
       for (const line of this.#refused) refused.add(line)
     }
@@ -84,18 +92,35 @@ class GroupMove {
   }
 
   /** The selected items that can move by themselves. The first of a list has nothing to nest under, a top-level one no parent to leave. */
-  #moves({ lines, tree }: State, refused: ReadonlySet<number>): Move[] {
+  #moves({ tree }: State, refused: ReadonlySet<number>, ordinals: ReadonlyMap<number, string>): Move[] {
     const moving = new Set<TreeItem>()
-    const markers = new Map<string, string>()
     const moves: Move[] = []
     for (const line of this.#selected) {
       const item = tree.get(line)
       if (!item || refused.has(line) || ancestors(item).some((entry) => moving.has(entry))) continue
       if (this.direction === 'indent' ? item.list.items[0] === item : !item.parent) continue
       moving.add(item)
-      moves.push(this.direction === 'indent' ? { line } : { line, marker: markerOnOutdent(lines, item, markers) })
+      moves.push({ line, ordinal: ordinals.get(line) })
     }
     return moves
+  }
+
+  /** The numbers that moved items need to count on from the one above them, where they have another. */
+  #count({ lines, tree }: State): Map<number, string> {
+    const ordinals = new Map<number, string>()
+    for (const list of new Set([...this.#moved].map((line) => tree.get(line)!.list))) {
+      let last: string | null = null
+      for (const item of list.ordered ? list.items : []) {
+        const written = ordinalAt(lines, item)
+        const next: string | null = last === null ? null : increment(last, list.olType)
+        const source = this.#start!.tree.get(item.line)!.list.items
+        // Numbers that repeat in the source still do.
+        const counts = this.#moved.has(item.line) && !repeatsOrdinal(this.#start!.lines, source[0]!, source[1])
+        last = written === undefined || (counts && next !== null) ? next ?? ordinalIn(lines, item) ?? null : written
+        if (written !== undefined && last !== null && last !== written) ordinals.set(item.line, last)
+      }
+    }
+    return ordinals
   }
 
   /**
@@ -119,8 +144,8 @@ class GroupMove {
     return parts.reduce((current, part) => this.#apply(current, part), state)
   }
 
-  #single(state: State, { line, marker }: Move): State {
-    const edits = listIndentEdits(state.text, line, this.direction, marker)
+  #single(state: State, { line, ordinal }: Move): State {
+    const edits = listIndentEdits(state.text, line, this.direction, ordinal)
     const lines = [...state.lines]
     for (const { range, newText } of edits ?? []) {
       const text = lines[range.start.line]!
@@ -151,14 +176,14 @@ class GroupMove {
     const code = spacedCodeLines(lines, 0, lines.length - 1)
     const plan = { next: [...lines], edits: [] as ContinuationEdit[], parents: new Map<TreeItem, TreeItem | undefined>() }
     const roots = new Set(moves.map(({ line }) => tree.get(line)!))
-    const last = new Map<TreeItem, { marker: string; olType?: string }>()
-    for (const { line, marker } of moves) {
+    const last = new Map<TreeItem, { ordinal: string; olType?: string }>()
+    for (const { line, ordinal } of moves) {
       const item = tree.get(line)!
       const shape = shapeOf(lines, item, code)
       if (!shape || plusHoldsItem(lines, item, shape, attached, markerAttached)) return null
       const planned = this.direction === 'indent'
         ? planIndent(lines, item, shape, roots, last, attached, plan)
-        : planOutdent(lines, item, shape, roots, marker!, attached, plan, through)
+        : planOutdent(lines, item, shape, roots, ordinal, attached, plan, through)
       if (!planned) return null
     }
     const after = stateOf(plan.next)
@@ -196,70 +221,38 @@ class GroupMove {
   }
 }
 
-/**
- * The marker of an outdented item: items that leave one parent for one list count on, each from the
- * one above it in `last`. Numbers that repeat in the source do so in a list of their own, too.
- */
-function markerOnOutdent(lines: string[], item: TreeItem, last: Map<string, string>): string {
-  const parent = item.parent!
-  const written = ITEM_MARKER.exec(lines[item.line]!.slice(item.character))?.[1] ?? ''
-  const own = ordinalOf(written)
-  if (!own) return written
-  const joins = joinsOnOutdent(parent, written)
-  const list = joins ? parent.list : item.list
-  const group = `${parent.key} ${list.key}`
-  const above = ordinalOf(last.get(group) ?? '')
-  let marker = written
-  if (!above) marker = outdentedMarker(lines, parent, written)
-  else if (joins || ordinalAt(lines, list.items[0]!) !== ordinalAt(lines, list.items[1]!)) {
-    const next = increment(above.ordinal, list.olType)
-    if (next) marker = next + own.delim
-  }
-  last.set(group, marker)
-  return marker
-}
-
 interface Plan { next: string[]; edits: ContinuationEdit[]; parents: Map<TreeItem, TreeItem | undefined> }
 type Attached = ReturnType<typeof attachedBlocks>
 
 /** Nests `item` under the nearest sibling above that stays, behind the items of this group already there. */
 function planIndent(
-  lines: string[], item: TreeItem, shape: Shape, roots: ReadonlySet<TreeItem>, last: Map<TreeItem, { marker: string; olType?: string }>,
+  lines: string[], item: TreeItem, shape: Shape, roots: ReadonlySet<TreeItem>, last: Map<TreeItem, { ordinal: string; olType?: string }>,
   attached: Attached, plan: Plan,
 ): boolean {
   const host = hostOf(item, roots)
   if (!host) return false
   const width = ITEM_MARKER.exec(lines[host.line]!.slice(host.character))?.[0].length
   if (!width) return false
-  const own = ordinalOf(shape.marker)
   const above = last.get(host)
-  let marker = shape.marker
-  let olType = item.list.olType
-  if (own && above) {
-    const ordinal = ordinalOf(above.marker)
-    const next = ordinal && increment(ordinal.ordinal, above.olType)
-    if (!next) return false
-    marker = next + own.delim
-    olType = above.olType
-  } else if (own) {
-    marker = indentedMarker(lines, item, host, shape.marker)
-    const tail = host.lists.at(-1)
-    if (tail?.delim === own.delim && tail.items.at(-1)!.endLine === host.endLine) olType = tail.olType
+  const number = above ? { ordinal: increment(above.ordinal, above.olType), olType: above.olType } : indentedOrdinal(lines, item, host)
+  if (item.list.ordered) {
+    if (number.ordinal === null) return false
+    last.set(host, { ordinal: number.ordinal, olType: number.olType })
   }
-  last.set(host, { marker, olType })
-  shiftLines(plan.next, plan.edits, item, shape, width, marker, attached)
+  shiftLines(plan.next, plan.edits, item, shape, width, withOrdinal(shape.marker, number.ordinal), attached)
   plan.parents.set(item, host)
   return true
 }
 
 /** Moves `item` to its parent's column, with the siblings below it up to the next one in `roots` as its children. */
 function planOutdent(
-  lines: string[], item: TreeItem, shape: Shape, roots: ReadonlySet<TreeItem>, marker: string, attached: Attached, plan: Plan, through: number,
+  lines: string[], item: TreeItem, shape: Shape, roots: ReadonlySet<TreeItem>, ordinal: string | undefined, attached: Attached, plan: Plan, through: number,
 ): boolean {
   const parent = item.parent!
   const removed = item.character - parent.character
   if (removed <= 0 || removed > shape.indent.length) return false
   const end = endOfTaken(item, roots)
+  const marker = ordinal === undefined ? outdentedMarker(lines, item, shape.marker) : withOrdinal(shape.marker, ordinal)
   shiftLines(plan.next, plan.edits, item, shape, -removed, marker, attached)
   plan.parents.set(item, parent.parent)
   const siblings = shiftSiblings(lines, plan.next, plan.edits, item, shape, parent.character, attached, end, through)

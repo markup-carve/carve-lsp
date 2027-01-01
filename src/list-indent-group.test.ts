@@ -59,6 +59,12 @@ test('an item that cannot move stays while the rest of the selection moves', () 
   assert.deepEqual([...after].map(([line, item]) => [line, item.parent?.line]), [[0, undefined], [1, 0], [2, undefined], [5, 2], [6, 5], [7, 2]])
 })
 
+test('a bare dot counts in a selection', () => {
+  assert.equal(move('- a\n  1. b\n  . c\n  3. d', [1, 2, 3], 'outdent'), '- a\n1. b\n. c\n3. d')
+  assert.equal(move('1. a\n. b\n3. c\n4. d', [1, 2, 3], 'indent'), '1. a\n   . b\n   2. c\n   3. d')
+  assert.equal(move('1. a\n   1. b\n   . c\n   3. d', [1, 2, 3], 'outdent'), '1. a\n2. b\n. c\n4. d')
+})
+
 test('a selection of several hundred items does not cost an analysis per line', () => {
   const lines = Array.from({ length: 400 }, (_, index) => index + 1)
   for (const [source, direction] of [

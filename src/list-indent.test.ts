@@ -279,6 +279,14 @@ test('a blank code line shorter than the removed indent keeps the edit in the li
   assert.equal(verbatimText(apply(source, edits)), verbatimText(source))
 })
 
+test('an item below a bare dot counts on', () => {
+  for (const [source, line, direction, expected] of [
+    ['1. a\n. p\n  1. x', 2, 'outdent', '1. a\n. p\n3. x'],
+    ['1. a\n   1. x\n   . y\n2. b', 3, 'indent', '1. a\n   1. x\n   . y\n   3. b'],
+    ['- p\n  1. a\n  . b\n  3. c', 1, 'outdent', '- p\n1. a\n   . b\n   2. c'],
+  ] as const) assert.equal(apply(source, listIndentEdits(source, line, direction)!), expected)
+})
+
 test('a selection gets one answer per line, each up to the next selected sibling that moves', () => {
   const many = '- parent\n' + Array.from({ length: 180 }, (_, index) => `  ${index + 1}. item\n`).join('')
   const answers = listIndentAnswers(many, Array.from({ length: 180 }, (_, index) => index + 1), 'outdent')
