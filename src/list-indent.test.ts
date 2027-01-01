@@ -271,6 +271,14 @@ test('code lines go as far as their fence when a tab takes up the shift', () => 
   }
 })
 
+test('a blank code line shorter than the removed indent keeps the edit in the line', () => {
+  const fence = '`'.repeat(3)
+  const source = `- a\n  - b\n\t  ${fence}\n    \n\t  ${fence}`
+  const edits = listIndentEdits(source, 1, 'outdent')!
+  for (const { range } of edits) assert.ok(range.end.character <= source.split('\n')[range.end.line]!.length)
+  assert.equal(verbatimText(apply(source, edits)), verbatimText(source))
+})
+
 test('a selection gets one answer per line, each up to the next selected sibling that moves', () => {
   const many = '- parent\n' + Array.from({ length: 180 }, (_, index) => `  ${index + 1}. item\n`).join('')
   const answers = listIndentAnswers(many, Array.from({ length: 180 }, (_, index) => index + 1), 'outdent')

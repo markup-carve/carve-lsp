@@ -751,7 +751,7 @@ export function shiftLines(
       // Spaces from the content column on move along; a shorter line is no code and stays so.
       const spaces = site ? text.length - at : 0
       const added = spaces >= content ? Math.max(0, along) : 0
-      const removed = tabbed ? 0 : Math.max(0, Math.min(-along, spaces - content - along))
+      const removed = tabbed ? 0 : Math.max(0, Math.min(-along, spaces - content - along, spaces))
       if (added === 0 && removed === 0) continue
       edits.push({ range: { start: { line, character: at }, end: { line, character: at + removed } }, newText: ' '.repeat(added) })
       next[line] = text.slice(0, at) + ' '.repeat(spaces + added - removed)
