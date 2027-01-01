@@ -464,24 +464,43 @@ export function listIndentEdits(source: string, line: number, direction: ListInd
     if (moved && moved.parent?.key === parent.parent?.key && moved.container === parent.container && keepsDescendants(tree!, after!, item) &&
       attachmentsKept(result.text) && !markerOffColumn(result.text, line)) {
       const adopted = adoptSiblings(completed, tree!, item, shape, result, attached)
-      return adopted && attachmentsKept(adopted.text) ? adopted.edits : result.edits
+      const move = adopted && attachmentsKept(adopted.text) ? adopted : { edits: result.edits, tree: after! }
+      const changed = changedItem(tree!, move.tree, item, parent)
+      if (changed === undefined) return move.edits
+      const wider = adoptSiblings(completed, tree!, item, shape, result, attached, changed)
+      if (wider && attachmentsKept(wider.text) && changedItem(tree!, wider.tree, item, parent) === undefined) return wider.edits
+      // Lines behind a tab cannot always move by the columns they need, so they stay as written.
+      if (completed.slice(line + 1, parent.endLine + 1).some((entry) => TAB_LED.test(entry))) return move.edits
     }
   }
   return null
 }
 
+const TAB_LED = /^[ >]*\t/
+
+/** The last line below `item`, within `parent`, that opens an item only before or only after the move. */
+function changedItem(before: Map<number, TreeItem>, after: Map<number, TreeItem>, item: TreeItem, parent: TreeItem): number | undefined {
+  for (let line = parent.endLine; line > item.line; line--) if (before.has(line) !== after.has(line)) return line
+  return undefined
+}
+
 /**
  * The siblings below an un-nested item become its children: they move to its new content
  * column, and ordered ones count from the start, since Carve reads `2.` below a paragraph line
- * as text. Returns null when nothing changes or the parser disagrees.
+ * as text. So do the items of the parent's further lists down to line `through`.
+ * Returns null when nothing changes or the parser disagrees.
  */
 function adoptSiblings(
   lines: string[], before: Map<number, TreeItem>, item: TreeItem, shape: Shape, moved: { edits: ContinuationEdit[]; text: string },
-  attached: ReturnType<typeof attachedBlocks>,
-): { edits: ContinuationEdit[]; text: string } | null {
+  attached: ReturnType<typeof attachedBlocks>, through = -1,
+): { edits: ContinuationEdit[]; text: string; tree: Map<number, TreeItem> } | null {
   const siblings = item.list.items.slice(item.list.items.indexOf(item) + 1)
+  const further = item.parent!.lists.slice(item.parent!.lists.indexOf(item.list) + 1).filter((list) => list.items[0]!.line <= through)
+  // Only the list right below the item's text has to count from the start.
+  const counted = siblings.length > 0 ? item.list : further[0]
+  for (const list of further) siblings.push(...list.items)
   const own = listTree(moved.text)?.get(item.line)
-  if (!own || siblings.length === 0) return null
+  if (!own || !counted || siblings.length === 0) return null
   const next = moved.text.split('\n')
   const content = own.character + ITEM_MARKER.exec(next[item.line]!.slice(own.character))![0].length
   // Behind the container's prefix, though tabs stop at columns of the whole line.
@@ -489,13 +508,13 @@ function adoptSiblings(
     columns(line.slice(0, to).replace(/[^\t]/g, ' ')) - columns(line.slice(0, from).replace(/[^\t]/g, ' '))
   const column = width(next[item.line]!, shape.fixed, content)
   // Removing spaces around a tab does not move the text by as many columns, so nothing moves left.
-  const tabbed = siblings.some((sibling) => lines.slice(sibling.line, sibling.endLine + 1).some((line) => /^[ >]*\t/.test(line)))
+  const tabbed = siblings.some((sibling) => lines.slice(sibling.line, sibling.endLine + 1).some((line) => TAB_LED.test(line)))
   const child = item.lists.at(-1)
-  const joined = child?.ordered && child.delim === item.list.delim && child.olType === item.list.olType &&
+  const joined = child?.ordered && child.delim === counted.delim && child.olType === counted.olType &&
     child.items.at(-1)!.endLine === item.endLine ? child.items.at(-1) : undefined
   let ordinal = joined && ordinalAt(lines, joined)
-  // A list that repeats one number keeps doing so.
-  const repeats = ordinalAt(lines, siblings[0]!) === ordinalAt(lines, item) || (joined !== undefined && ordinal === undefined)
+  // A list that repeats one number keeps doing so, unless that number cannot open the child list.
+  const repeats = (through < 0 && ordinalAt(lines, siblings[0]!) === ordinalAt(lines, item)) || (joined !== undefined && ordinal === undefined)
   const edits = [...moved.edits]
   for (const sibling of siblings) {
     const line = lines[sibling.line]!
@@ -504,8 +523,8 @@ function adoptSiblings(
     const indent = line.slice(fixed, sibling.character)
     if (!parts || /[^ \t]/.test(indent)) return null
     let marker = parts[1]!
-    if (!repeats && item.list.ordered) {
-      const count = ordinal === undefined ? item.list.olType ?? '1' : increment(ordinal, item.list.olType)
+    if (!repeats && sibling.list === counted && counted.ordered) {
+      const count = ordinal === undefined ? counted.olType ?? '1' : increment(ordinal, counted.olType)
       if (count === null) return null
       ordinal = count
       // A bare `.` counts too, but stays as written.
@@ -526,7 +545,7 @@ function adoptSiblings(
   // Spaces behind the tabs of a line in a code block would become part of the code.
   if (tabbed && verbatimText(text) !== verbatimText(lines.join('\n'))) return null
   return parent && keepsDescendants(before, after!, item) && siblings.every((sibling) =>
-    after!.get(sibling.line)?.parent?.key === parent.key && keepsDescendants(before, after!, sibling)) ? { edits, text } : null
+    after!.get(sibling.line)?.parent?.key === parent.key && keepsDescendants(before, after!, sibling)) ? { edits, text, tree: after! } : null
 }
 
 function verbatimText(source: string): string {
