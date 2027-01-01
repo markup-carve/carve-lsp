@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { parse } from './engine.js'
-import { listIndentEdits, type ContinuationEdit } from './format.js'
+import { listIndentAnswers, listIndentEdits, type ContinuationEdit } from './format.js'
 import { LspStdioClient } from './lsp-stdio-client.js'
 
 function apply(source: string, edits: ContinuationEdit[]): string {
@@ -185,6 +185,11 @@ test('carve.listIndent returns the edits, or null for the host Tab', async (cont
   assert.equal(await run(1, 'outdent'), null)
   assert.equal(await run(1, 'sideways'), null)
   assert.equal(await run(1, 'indent', 'untitled:missing.crv'), null)
+  const select = (lines: unknown) =>
+    client.request('workspace/executeCommand', { command: 'carve.listIndent', arguments: [{ uri, lines, direction: 'indent' }] })
+  assert.deepEqual(await select([0, 1]), [null, await run(1, 'indent')])
+  assert.deepEqual(await select([]), [])
+  assert.equal(await select([1, 'x']), null)
   assert.equal(client.notifications.some((item) => item.method === 'workspace/applyEdit'), false)
 })
 
@@ -248,4 +253,26 @@ test('a line of only spaces in a code block moves with its item', () => {
     assert.equal(result, expected, JSON.stringify(source))
     if (source.includes('```')) assert.equal(code(result), code(source))
   }
+})
+
+test('a selection gets one answer per line, each up to the next selected sibling that moves', () => {
+  const many = '- parent\n' + Array.from({ length: 180 }, (_, index) => `  ${index + 1}. item\n`).join('')
+  const answers = listIndentAnswers(many, Array.from({ length: 180 }, (_, index) => index + 1), 'outdent')
+  assert.deepEqual(answers.map((answer) => answer?.length), Array.from({ length: 180 }, () => 1))
+
+  const merged = (source: string, lines: number[]) => apply(source, listIndentAnswers(source, lines, 'outdent').flatMap((answer) => answer ?? []))
+  assert.equal(merged('- p\n  - a\n  - b\n  - c\n  - d\n', [1, 3]), '- p\n- a\n  - b\n- c\n  - d\n')
+  // A space before the quote marker puts the second item's marker further right; it is a sibling all the same.
+  assert.equal(merged('> - p\n>   1. a\n >   2. b\n>   3. c\n', [1, 2]), '> - p\n> 1. a\n > 2. b\n>    1. c\n')
+  // A selected sibling of another list kind moves on its own too.
+  assert.equal(merged('- p\n    - a\n  2. b\n  3. c\n', [1, 2]), '- p\n- a\n2. b\n   1. c\n')
+
+  // A selected sibling that cannot move goes along with the item above.
+  const held = '- p\n  1. a\n  2. b\n  +\n  para\n'
+  const [first, second] = listIndentAnswers(held, [1, 2], 'outdent')
+  assert.equal(second, null)
+  assert.deepEqual(first, listIndentEdits(held, 1, 'outdent'))
+  // The answers keep the order of the lines asked for.
+  const source = '- p\n  - a\n  - b\n'
+  assert.deepEqual(listIndentAnswers(source, [2, 1], 'outdent'), listIndentAnswers(source, [1, 2], 'outdent').reverse())
 })

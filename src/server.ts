@@ -60,7 +60,7 @@ import { definitionRequest } from './definition-request.js'
 import { codeLenses } from './codelens.js'
 import { completionAt } from './completion.js'
 import { foldingRanges } from './folding.js'
-import { continuationEdits, formatDocument, formatRange, listContinuationEdits, listIndentEdits } from './format.js'
+import { continuationEdits, formatDocument, formatRange, listContinuationEdits, listIndentAnswers, listIndentEdits } from './format.js'
 import { alignTableCodeAction, alignTablesInDocument, tableAlignmentEdits } from './table-alignment.js'
 import { listIndentCodeActions } from './list-indent-actions.js'
 import { tableConversionCodeActions } from './table-conversion.js'
@@ -628,13 +628,16 @@ async function upgradeCommand(uri: string | undefined, options: unknown) {
 /**
  * `carve.listIndent` with `{ uri, line, direction }`: the edits for that
  * document, which the host applies (several lines as one undo step), or null
- * when there is nothing to do and the host should run its own Tab.
+ * when there is nothing to do and the host should run its own Tab. With `lines`
+ * instead of `line` it answers a whole selection: one such answer per line.
  */
-function listIndent(args: unknown): TextEdit[] | null {
-  const { uri, line, direction } = (args ?? {}) as { uri?: unknown; line?: unknown; direction?: unknown }
-  if (typeof uri !== 'string' || typeof line !== 'number' || (direction !== 'indent' && direction !== 'outdent')) return null
+function listIndent(args: unknown): TextEdit[] | Array<TextEdit[] | null> | null {
+  const { uri, line, lines, direction } = (args ?? {}) as { uri?: unknown; line?: unknown; lines?: unknown; direction?: unknown }
+  if (typeof uri !== 'string' || (direction !== 'indent' && direction !== 'outdent')) return null
   const document = documents.get(uri)
-  return document ? listIndentEdits(document.getText(), line, direction) : null
+  if (!document) return null
+  if (Array.isArray(lines)) return lines.every(Number.isInteger) ? listIndentAnswers(document.getText(), lines as number[], direction) : null
+  return typeof line === 'number' ? listIndentEdits(document.getText(), line, direction) : null
 }
 
 connection.onRequest(HoverRequest.type, (params) => {
