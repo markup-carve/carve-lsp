@@ -24,9 +24,38 @@ interface Move { line: number; ordinal?: string }
  */
 export function listIndentAnswers(source: string, lines: readonly number[], direction: ListIndentDirection): Array<ContinuationEdit[] | null> {
   if (lines.length === 1) return [listIndentEdits(source, lines[0]!, direction)]
-  // A marker without content counts as an item only if the result reads right without the content, too.
-  const answers = new GroupMove(source, lines, direction).answers() ?? new GroupMove(source, lines, direction, false).answers()!
+  const answers = groupAnswers(source, lines, direction)
   return lines.map((line, index) => (lines.indexOf(line) === index ? answers.get(line) ?? null : null))
+}
+
+// Bounds the time for a selection with many failing markers; those not tried by then stay text.
+const MOST_TRIES = 32
+
+/**
+ * A marker without content counts as an item only if the result reads right without the content, too.
+ * Where it does not, the markers are halved until only those that fail are left out.
+ */
+function groupAnswers(source: string, lines: readonly number[], direction: ListIndentDirection): Map<number, ContinuationEdit[]> {
+  const move = (bare: readonly number[]) => new GroupMove(source, lines, direction, bare).answers()
+  const text = sourceLines(source)
+  const markers = [...new Set(lines)].filter((line) => /(?:[-*.)]|\[ \])[ \t]+$/.test(text[line] ?? '')).sort((a, b) => a - b)
+  let kept: number[] = []
+  let answers: Map<number, ContinuationEdit[]> | null = null
+  let tries = 0
+  const add = (more: number[]): void => {
+    if (tries++ >= MOST_TRIES) return
+    const result = move([...kept, ...more])
+    if (result) {
+      kept = [...kept, ...more]
+      answers = result
+    } else if (more.length > 1) {
+      const half = more.length >> 1
+      add(more.slice(0, half))
+      add(more.slice(half))
+    }
+  }
+  add(markers)
+  return answers ?? move([])!
 }
 
 class GroupMove {
@@ -39,10 +68,10 @@ class GroupMove {
   #moved = new Set<number>()
   #refused = new Set<number>()
 
-  constructor(source: string, lines: readonly number[], readonly direction: ListIndentDirection, complete = true) {
+  constructor(source: string, lines: readonly number[], readonly direction: ListIndentDirection, bare: readonly number[]) {
     this.#source = sourceLines(source)
     this.#selected = [...new Set(lines)].sort((a, b) => a - b)
-    this.#start = complete ? this.#complete() : stateOf(this.#source)
+    this.#start = this.#complete(bare)
   }
 
   /** The answers by line, or null when the result changes what the document holds. */
@@ -96,10 +125,9 @@ class GroupMove {
     return this.#completed.has(line) ? text.slice(0, -1) : text
   }
 
-  /** The start text with an `x` behind each selected marker that has no content yet. */
-  #complete(): State | null {
-    const bare = this.#selected.filter((line) => /(?:[-*.)]|\[ \])[ \t]+$/.test(this.#source[line] ?? ''))
-    const complete = (lines: number[]): State | null => {
+  /** The start text with an `x` behind each marker in `bare`. */
+  #complete(bare: readonly number[]): State | null {
+    const complete = (lines: readonly number[]): State | null => {
       this.#completed = new Set(lines)
       return stateOf(this.#source.map((text, line) => (this.#completed.has(line) ? `${text}x` : text)))
     }

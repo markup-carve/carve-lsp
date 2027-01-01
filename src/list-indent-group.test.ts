@@ -73,6 +73,19 @@ test('a marker without content does not turn the items around it into text', () 
   assert.equal(move('- a\n- \n- c', [1, 2], 'indent'), '- a\n  - \n  - c')
 })
 
+test('a marker without content that cannot move leaves the others theirs', () => {
+  const source = '- a\n- \n\n1. a\n2. \n3. c'
+  assert.equal(move(source, [1, 5], 'indent'), '- a\n  - \n\n1. a\n2. \n   1. c')
+  assert.equal(move(source, [0, 1, 3, 4, 5], 'indent'), '- a\n  - \n\n1. a\n2. \n   1. c')
+  const both = `${source}\n\n* a\n* \n\n1) a\n2) \n3) c`
+  assert.equal(move(both, [1, 4, 5, 8, 11, 12], 'indent'), '- a\n  - \n\n1. a\n2. \n   1. c\n\n* a\n  * \n\n1) a\n2) \n   1) c')
+  // Many that fail do not hold up the answer.
+  const many = '1. a\n2. \n3. c\n\n- x\n\n'.repeat(100)
+  const start = performance.now()
+  listIndentAnswers(many, Array.from({ length: 600 }, (_, line) => line), 'indent')
+  assert.ok(performance.now() - start < 3000)
+})
+
 test('a bare dot counts in a selection', () => {
   assert.equal(move('- a\n  1. b\n  . c\n  3. d', [1, 2, 3], 'outdent'), '- a\n1. b\n. c\n3. d')
   assert.equal(move('1. a\n. b\n3. c\n4. d', [1, 2, 3], 'indent'), '1. a\n   . b\n   2. c\n   3. d')
