@@ -32,7 +32,8 @@ export interface IncludeSettings {
   /**
    * A relative `includeRoot` and the directory it named when the settings
    * arrived, for each workspace folder. Without a `root` it named none there, and
-   * the folder has no includes until it does. See {@link usableIncludeRoot}.
+   * the folder has no includes until it does; the first one is then kept as `root`.
+   * See {@link usableIncludeRoot}.
    */
   folderRoots?: Map<string, { value: string; root?: string }>
   /** Allow absolute include paths, still subject to root containment. */
@@ -142,15 +143,19 @@ export function ignoredIncludeRootMessage(value: string, reason: IgnoredRoot, fo
   return `Carve: ignoring carve.includes.includeRoot because ${because}; falling back to the workspace root.`
 }
 
-/** What each folder's relative root names now. A change means that includes went on, off or elsewhere. */
+/**
+ * What each folder's relative root names now. A change means that includes went on, off or elsewhere.
+ * Keeps a root seen for the first time, so call it before the settings are copied for a job.
+ */
 export function folderRootState(settings: IncludeSettings): string {
   return JSON.stringify([...settings.folderRoots ?? []].map(([folder, relative]) => folderRoot(folder, relative) ?? null))
 }
 
-/** A root that leads elsewhere than when the settings arrived is unusable, or it could widen the root unseen. */
-function folderRoot(folder: string, { value, root }: { value: string; root?: string }): string | undefined {
-  const current = usableIncludeRoot(value, folder).root
-  return root === undefined || current === root ? current : undefined
+/** A root that leads elsewhere than the first usable one is unusable, or it could widen the root unseen. */
+function folderRoot(folder: string, relative: { value: string; root?: string }): string | undefined {
+  const current = usableIncludeRoot(relative.value, folder).root
+  if (relative.root === undefined && current !== undefined) relative.root = current
+  return current === relative.root ? current : undefined
 }
 
 /**

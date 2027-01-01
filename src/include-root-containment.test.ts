@@ -20,7 +20,7 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -271,7 +271,7 @@ test('a relative includeRoot that goes away stays off across a settings change, 
   assert.deepEqual(await codes(), ['include-denied'])
 })
 
-test('a relative includeRoot that is missing at the start is watched', async (context) => {
+test('a relative includeRoot that is missing at the start is watched, and the first one that appears is kept', async (context) => {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'carve-lsp-root-')))
   test.after(() => rmSync(dir, { recursive: true, force: true }))
   const text = '{{ out.crv }}\n'
@@ -306,5 +306,10 @@ test('a relative includeRoot that is missing at the start is watched', async (co
   assert.deepEqual(await codes(), ['include-denied'])
   renameSync(path.join(dir, 'parts'), path.join(dir, 'gone'))
   changed('parts', 3)
+  assert.deepEqual(await codes(), [])
+  // Another directory under that name is not the root that was kept.
+  mkdirSync(path.join(dir, 'parts'))
+  symlinkSync(path.join(dir, 'gone'), path.join(dir, 'parts/book'))
+  changed('parts/book', 1)
   assert.deepEqual(await codes(), [])
 })

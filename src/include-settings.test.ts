@@ -406,6 +406,23 @@ test('a relative includeRoot missing in one workspace folder turns includes off 
   assert.ok(!logged[0]!.includes('falling back'))
 })
 
+test('the first directory a missing relative includeRoot names is kept as the root', () => {
+  const dir = workspace()
+  const later = {
+    uri: pathToFileURL(path.join(dir, 'docs/main.crv')).href, workspaceTrusted: true, workspaceRoots: [dir],
+    settings: readIncludeSettings({ carve: { includes: { enabled: 'on', includeRoot: 'book' } } }, undefined, [dir]),
+  }
+  assert.equal(includeOptionsFor(later), undefined)
+  mkdirSync(path.join(dir, 'book'))
+  assert.equal(includeOptionsFor(later)?.includeRoot, path.join(dir, 'book'))
+  rmSync(path.join(dir, 'book'), { recursive: true })
+  symlinkSync(path.join(dir, 'docs'), path.join(dir, 'book'))
+  assert.equal(includeOptionsFor(later), undefined)
+  rmSync(path.join(dir, 'book'))
+  mkdirSync(path.join(dir, 'book'))
+  assert.equal(includeOptionsFor(later)?.includeRoot, path.join(dir, 'book'))
+})
+
 test('a relative includeRoot is watched with the folders above it, inside the workspace folder only', () => {
   const dir = workspace()
   const targets = (includeRoot: string) => relativeRootPaths(readIncludeSettings({ carve: { includes: { includeRoot } } }, undefined, [dir]))

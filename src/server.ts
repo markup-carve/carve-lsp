@@ -972,6 +972,8 @@ function readStaleBuffers(analysis: Promise<Analysis>, dependencies: Analysis['d
 }
 
 function includeGate(withBuffers = true): IncludeGate {
+  // Keeps a root that has appeared; a worker only gets a copy of the settings.
+  folderRootState(includeSettings)
   return {
     settings: includeSettings,
     workspaceTrusted,
