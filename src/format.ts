@@ -119,15 +119,23 @@ function bodyInsideFence(completed: string, line: number, closerLine: number | n
   return inside
 }
 
-/** The lines of only spaces, behind quote markers or not, from `from` to `to` that lie in a code, raw or comment block. */
-export function blankCodeLines(lines: string[], from: number, to: number): ReadonlySet<number> {
-  const blank = new Set<number>()
-  for (let line = from; line <= to; line++) if (/^[ >]* $/.test(lines[line]!)) blank.add(line)
-  if (blank.size === 0) return blank
-  const inside = new Set<number>()
+/** Where the code, raw or comment block holding a line opens: its first line, and the block's offset in it. */
+interface CodeSite { line: number; character: number }
+
+/** The lines from `from` to `to` in a code, raw or comment block whose text behind quote markers opens with a space or is only spaces. */
+export function spacedCodeLines(lines: string[], from: number, to: number): ReadonlyMap<number, CodeSite> {
+  const inside = new Map<number, CodeSite>()
+  const spaced = new Set<number>()
+  const tabs = lines.slice(from, to + 1).some((line) => TAB_LED.test(line))
+  // Without tabs a line with text moves as far as its block.
+  for (let line = from; line <= to; line++) if (/^[ >]* $/.test(lines[line]!) || (tabs && /^[ >]* [^ >\t]/.test(lines[line]!))) spaced.add(line)
+  if (spaced.size === 0) return inside
   walkAst(lines.join('\n'), (node) => {
     if (!isVerbatim(node)) return
-    for (let line = node.pos!.startLine! - 1; line < node.pos!.endLine!; line++) if (blank.has(line)) inside.add(line)
+    const first = node.pos!.startLine! - 1
+    const start = astColumnToCharacter(lines[first]!, node.pos!.startColumn ?? 1)
+    const character = start + /^[ \t]*/.exec(lines[first]!.slice(start))![0].length
+    for (let line = first + 1; line < node.pos!.endLine!; line++) if (spaced.has(line)) inside.set(line, { line: first, character })
   })
   return inside
 }
@@ -421,7 +429,7 @@ export function listIndentEdits(
     item = tree?.get(line)
     if (!tree || !item || !BARE_MARKER.test(text.slice(item.character))) return null
   }
-  const shape = shapeOf(completed, item, blankCodeLines(completed, line + 1, (item.parent ?? item.list.items.at(-1)!).endLine))
+  const shape = shapeOf(completed, item, spacedCodeLines(completed, line + 1, (item.parent ?? item.list.items.at(-1)!).endLine))
   if (!shape) return null
   const attached = attachedBlocks(completed.join('\n'))
   const markerAttached = markerAttachments(completed.join('\n'))
@@ -651,7 +659,7 @@ function levelsBelow(item: TreeItem, ancestor: string): number | null {
   return null
 }
 
-export interface Shape { line: number; fixed: number; indent: string; marker: string; separator: string; quotes: number; code: ReturnType<typeof blankCodeLines> }
+export interface Shape { line: number; fixed: number; indent: string; marker: string; separator: string; quotes: number; code: ReturnType<typeof spacedCodeLines> }
 
 function unique(values: number[]): number[] {
   return [...new Set(values)]
@@ -721,6 +729,7 @@ export function shiftLines(
   const indent = delta > 0 ? shape.indent + ' '.repeat(delta) : shape.indent.slice(0, shape.indent.length + delta)
   const replacement = indent + marker + shape.separator
   const end = shape.fixed + shape.indent.length + shape.marker.length + shape.separator.length
+  const written = next.slice(item.line, item.endLine + 1)
   edits.push({ range: { start: { line: shape.line, character: shape.fixed }, end: { line: shape.line, character: end } }, newText: replacement })
   next[shape.line] = next[shape.line]!.slice(0, shape.fixed) + replacement + next[shape.line]!.slice(end)
   const shift = delta + marker.length - shape.marker.length
@@ -735,18 +744,23 @@ export function shiftLines(
     let at = behindQuotes(text, shape.quotes)
     // A lazy line (fewer quote markers) or a blank one outside code is left as written.
     if (at === null) continue
+    // A tab can take up the shift, so a line in a block goes as far as the block did.
+    const site = shape.code.get(line)
+    const along = site ? movedColumns(written[site.line - item.line]!, next[site.line]!, site.character) : shift
     if (text.slice(at).trim() === '') {
       // Spaces from the content column on move along; a shorter line is no code and stays so.
-      const spaces = shape.code.has(line) ? text.length - at : 0
-      const added = spaces >= content ? Math.max(0, shift) : 0
-      const removed = tabbed ? 0 : Math.max(0, Math.min(-shift, spaces - content - shift))
+      const spaces = site ? text.length - at : 0
+      const added = spaces >= content ? Math.max(0, along) : 0
+      const removed = tabbed ? 0 : Math.max(0, Math.min(-along, spaces - content - along))
       if (added === 0 && removed === 0) continue
       edits.push({ range: { start: { line, character: at }, end: { line, character: at + removed } }, newText: ' '.repeat(added) })
       next[line] = text.slice(0, at) + ' '.repeat(spaces + added - removed)
       continue
     }
     // A lazy line left of the content column moves with the marker.
-    const width = columns(/^[ \t]*/.exec(text.slice(at))![0]) < content ? delta : shift
+    const column = columns(/^[ \t]*/.exec(text.slice(at))![0])
+    // Code stays right of the item's content column even where the block's fence did not move.
+    const width = column < content ? delta : site ? Math.max(along, content + shift - column) : shift
     if (width === 0 || (tabbed && width < 0)) continue
     if (width > 0) {
       if (tabbed) at += /^[ \t]*/.exec(text.slice(at))![0].length
@@ -836,6 +850,11 @@ function columns(run: string): number {
   let width = 0
   for (const char of run) width = char === '\t' ? width + 4 - (width % 4) : width + 1
   return width
+}
+
+/** How many columns the text at offset `character` of the line `before` moved to make it `after`. */
+function movedColumns(before: string, after: string, character: number): number {
+  return columnAt(after, character + after.length - before.length) - columnAt(before, character)
 }
 
 /** The column of a UTF-16 offset in its line, tabs included. */

@@ -3,7 +3,7 @@
  * move of the selected items, and no two answers touch the same line.
  */
 import {
-  BARE_MARKER, blankCodeLines, indentedMarker, increment, ITEM_MARKER, joinsOnOutdent, listIndentEdits, markersOffColumn, ordinalOf, outdentedMarker,
+  BARE_MARKER, spacedCodeLines, indentedMarker, increment, ITEM_MARKER, joinsOnOutdent, listIndentEdits, markersOffColumn, ordinalOf, outdentedMarker,
   ordinalAt, plusHoldsItem, sameAttachments, shapeOf, shiftLines, shiftSiblings, verbatimText, type ContinuationEdit, type ListIndentDirection, type Shape,
 } from './format.js'
 import { attachedBlocks, listTree, markerAttachments, type TreeItem } from './list-items.js'
@@ -148,7 +148,7 @@ class GroupMove {
     const { lines, tree } = state
     const attached = attachedBlocks(state.text)
     const markerAttached = markerAttachments(state.text)
-    const code = blankCodeLines(lines, 0, lines.length - 1)
+    const code = spacedCodeLines(lines, 0, lines.length - 1)
     const plan = { next: [...lines], edits: [] as ContinuationEdit[], parents: new Map<TreeItem, TreeItem | undefined>() }
     const roots = new Set(moves.map(({ line }) => tree.get(line)!))
     const last = new Map<TreeItem, { marker: string; olType?: string }>()

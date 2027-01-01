@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { parse } from './engine.js'
-import { listIndentEdits, type ContinuationEdit } from './format.js'
+import { listIndentEdits, verbatimText, type ContinuationEdit } from './format.js'
 import { listIndentAnswers } from './list-indent-group.js'
 import { LspStdioClient } from './lsp-stdio-client.js'
 
@@ -253,6 +253,21 @@ test('a line of only spaces in a code block moves with its item', () => {
     const result = apply(source, listIndentEdits(source, line, direction)!)
     assert.equal(result, expected, JSON.stringify(source))
     if (source.includes('```')) assert.equal(code(result), code(source))
+  }
+})
+
+test('code lines go as far as their fence when a tab takes up the shift', () => {
+  for (const [source, line, direction, expected] of [
+    ['- a\n- b\n\tFFF\n\thi\n      \n\tFFF', 1, 'indent', '- a\n  - b\n  \tFFF\n  \thi\n      \n  \tFFF'],
+    ['- a\n- b\n\tFFF\n      hi\n\tFFF', 1, 'indent', '- a\n  - b\n  \tFFF\n      hi\n  \tFFF'],
+    // Code left of the fence still has to stay in the item.
+    ['- a\n- b\n\tFFF\n  hi\n\tFFF', 1, 'indent', '- a\n  - b\n  \tFFF\n    hi\n  \tFFF'],
+    ['- a\n- b\n  FFF\n      \n  FFF\n\tmore', 1, 'indent', '- a\n  - b\n    FFF\n        \n    FFF\n  \tmore'],
+  ] as const) {
+    const fenced = source.replaceAll('FFF', '`'.repeat(3))
+    const result = apply(fenced, listIndentEdits(fenced, line, direction)!)
+    assert.equal(result, expected.replaceAll('FFF', '`'.repeat(3)))
+    assert.equal(verbatimText(result), verbatimText(fenced))
   }
 })
 
