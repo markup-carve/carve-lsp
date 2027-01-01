@@ -4,6 +4,7 @@ import { listIndentEdits, type ContinuationEdit, type ListIndentDirection } from
 import { listIndentAnswers } from './list-indent-group.js'
 import { listTree, type TreeItem } from './list-items.js'
 import { listContent } from './list-move-content.js'
+import { clearParseCache, parseCount } from './parse-cache.js'
 
 /** Applies all answers as one edit, the way a host does: every range is against the same text. */
 function applyAll(source: string, answers: Array<ContinuationEdit[] | null>): string {
@@ -17,6 +18,14 @@ function applyAll(source: string, answers: Array<ContinuationEdit[] | null>): st
     lines[range.start.line] = text.slice(0, range.start.character) + newText + text.slice(range.end.character)
   }
   return lines.join('\n')
+}
+
+/** How many times the document is parsed for an answer. */
+function parsesOf(answer: () => void): number {
+  clearParseCache()
+  const before = parseCount()
+  answer()
+  return parseCount() - before
 }
 
 const move = (source: string, lines: number[], direction: ListIndentDirection) => applyAll(source, listIndentAnswers(source, lines, direction))
@@ -81,9 +90,8 @@ test('a marker without content that cannot move leaves the others theirs', () =>
   assert.equal(move(both, [1, 4, 5, 8, 11, 12], 'indent'), '- a\n  - \n\n1. a\n2. \n   1. c\n\n* a\n  * \n\n1) a\n2) \n   1) c')
   // Many that fail do not hold up the answer.
   const many = '1. a\n2. \n3. c\n\n- x\n\n'.repeat(100)
-  const start = performance.now()
-  listIndentAnswers(many, Array.from({ length: 600 }, (_, line) => line), 'indent')
-  assert.ok(performance.now() - start < 3000)
+  const parses = parsesOf(() => listIndentAnswers(many, Array.from({ length: 600 }, (_, line) => line), 'indent'))
+  assert.ok(parses <= 200, `${parses} parses`)
 })
 
 test('a bare dot counts in a selection', () => {
@@ -138,18 +146,14 @@ test('a selection of several hundred items does not cost an analysis per line', 
     ['- parent\n' + lines.map((n) => `  ${n}. item\n`).join(''), 'outdent'],
     ['1. parent\n' + lines.map((n) => `${n + 1}. item\n`).join(''), 'indent'],
   ] as const) {
-    const start = performance.now()
-    assert.equal(listIndentAnswers(source, lines, direction).filter(Boolean).length, 400)
-    // A tenth of a second here; an analysis per line took more than three.
-    const taken = performance.now() - start
-    assert.ok(taken < 1000, `${direction} took ${taken} ms`)
+    const parses = parsesOf(() => assert.equal(listIndentAnswers(source, lines, direction).filter(Boolean).length, 400))
+    assert.ok(parses <= 10, `${direction}: ${parses} parses`)
   }
   // Items whose moves depend on each other, many times over.
   const source = '- p\n' + '  - a\n  - b\n    - c\n'.repeat(100)
-  const start = performance.now()
-  const answers = listIndentAnswers(source, lines.filter((line) => line < 301 && line % 3 !== 2), 'outdent')
-  assert.equal(answers.filter(Boolean).length, 200)
-  assert.ok(performance.now() - start < 1000)
+  const selected = lines.filter((line) => line < 301 && line % 3 !== 2)
+  const parses = parsesOf(() => assert.equal(listIndentAnswers(source, selected, 'outdent').filter(Boolean).length, 200))
+  assert.ok(parses <= 10, `${parses} parses`)
 })
 
 // A list model of its own: what the moves mean, without columns or text.

@@ -9,6 +9,7 @@ type Parsed = ReturnType<typeof prepareLint>
  * read-only.
  */
 const LIMIT = 4
+let parses = 0
 const entries: Array<{ source: string; parsed: Parsed }> = []
 
 export function parsedSource(source: string): Parsed {
@@ -18,6 +19,7 @@ export function parsedSource(source: string): Parsed {
     entries.unshift(hit!)
     return hit!.parsed
   }
+  parses++
   const parsed = prepareLint(source)
   entries.unshift({ source, parsed })
   if (entries.length > LIMIT) entries.length = LIMIT
@@ -37,4 +39,9 @@ export function clearParseCache(): void {
 /** Test seam: how many trees are cached. */
 export function cachedSources(): number {
   return entries.length
+}
+
+/** Test seam: how many sources were parsed so far, which does not depend on the machine as time does. */
+export function parseCount(): number {
+  return parses
 }
