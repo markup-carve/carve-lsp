@@ -57,6 +57,7 @@ import {
   type IncludeSettings,
 } from './include-settings.js'
 import { referencesRequest } from './references-request.js'
+import { fileVersion } from './file-version.js'
 import { definitionRequest } from './definition-request.js'
 import { codeLenses } from './codelens.js'
 import { completionAt } from './completion.js'
@@ -366,7 +367,7 @@ documents.onDidClose((event) => {
     if (openDocument(target)) throw new Error('still open under another spelling')
     const saved = canonicalFileUri(event.document.uri)
     if (saved !== event.document.uri) workspaceIndex.remove(event.document.uri)
-    workspaceIndex.update(saved, readFileSync(target, 'utf8'), `disk:${statSync(target).mtimeMs}`)
+    workspaceIndex.update(saved, readFileSync(target, 'utf8'), `disk:${fileVersion(statSync(target))}`)
   } catch {
     workspaceIndex.remove(event.document.uri)
   }
@@ -389,7 +390,7 @@ connection.workspace.onDidRenameFiles((params) => {
     const document = openDocument(file)
     return document && { uri: document.uri, source: document.getText(), version: document.version }
   }, (file) => {
-    try { return { source: readFileSync(file, 'utf8'), version: `disk:${statSync(file).mtimeMs}` } } catch { return undefined }
+    try { return { source: readFileSync(file, 'utf8'), version: `disk:${fileVersion(statSync(file))}` } } catch { return undefined }
   })
   const edit = fileRenameEdits(workspaceIndex, unannounced, true, existsSync)
   if (edit) void connection.workspace.applyEdit({ label: 'Update Carve paths after rename', edit })
@@ -417,7 +418,7 @@ connection.onDidChangeWatchedFiles((params) => {
       if (change.type === FileChangeType.Deleted) workspaceIndex.remove(change.uri)
       else {
         try {
-          workspaceIndex.update(change.uri, readFileSync(target, 'utf8'), `disk:${statSync(target).mtimeMs}`)
+          workspaceIndex.update(change.uri, readFileSync(target, 'utf8'), `disk:${fileVersion(statSync(target))}`)
         } catch { workspaceIndex.remove(change.uri) }
       }
     }
