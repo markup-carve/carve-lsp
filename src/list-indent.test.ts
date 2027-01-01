@@ -227,3 +227,25 @@ test('outdenting one item keeps every item that was not selected an item', () =>
   // No single shift keeps all three items here, so the key stays with the host.
   assert.equal(listIndentEdits('- a\n\n     1. x\n      . y\n     2) z', 2, 'outdent'), null)
 })
+
+test('a line of only spaces in a code block moves with its item', () => {
+  const code = (source: string): string => JSON.stringify(parse(source), (key, value: unknown) => (key === 'pos' ? undefined : value)).match(/"type":"(?:code|raw)_block".*?"value":"(?:[^"\\]|\\.)*"/g)!.join()
+  for (const [source, line, direction, expected] of [
+    ['- a\n- b\n  ```\n  x\n      \n  y\n  ```', 1, 'indent', '- a\n  - b\n    ```\n    x\n        \n    y\n    ```'],
+    ['- a\n  - b\n    ```\n    x\n    \n      \n    y\n    ```', 1, 'outdent', '- a\n- b\n  ```\n  x\n  \n    \n  y\n  ```'],
+    ['> - a\n> - b\n>   ```\n>   x\n>      \n>   ```', 1, 'indent', '> - a\n>   - b\n>     ```\n>     x\n>        \n>     ```'],
+    // Siblings that the outdented item takes along.
+    ['1. p\n   - a\n   - b\n     ```\n     x\n     \n       \n     y\n     ```\n', 1, 'outdent', '1. p\n- a\n  - b\n    ```\n    x\n    \n      \n    y\n    ```\n'],
+    ['- p\n  1. a\n  2. b\n     ```\n     x\n       \n     y\n     ```\n', 1, 'outdent', '- p\n1. a\n   1. b\n      ```\n      x\n        \n      y\n      ```\n'],
+    ['- a\n- b\n  ```\n  x\n  \n  ```', 1, 'indent', '- a\n  - b\n    ```\n    x\n    \n    ```'],
+    // Fewer spaces than the content column are no code, before or after.
+    ['- a\n  - b\n    ```\n    x\n   \n    y\n    ```', 1, 'outdent', '- a\n- b\n  ```\n  x\n  \n  y\n  ```'],
+    ['- a\n- b\n  ```\n  x\n \n  y\n  ```', 1, 'indent', '- a\n  - b\n    ```\n    x\n \n    y\n    ```'],
+    // Outside a code block such a line is no content.
+    ['- a\n- b\n      \n  more', 1, 'indent', '- a\n  - b\n      \n    more'],
+  ] as const) {
+    const result = apply(source, listIndentEdits(source, line, direction)!)
+    assert.equal(result, expected, JSON.stringify(source))
+    if (source.includes('```')) assert.equal(code(result), code(source))
+  }
+})

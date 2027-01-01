@@ -119,6 +119,19 @@ function bodyInsideFence(completed: string, line: number, closerLine: number | n
   return inside
 }
 
+/** The lines of only spaces, behind quote markers or not, from `from` to `to` that lie in a code, raw or comment block. */
+function blankCodeLines(lines: string[], from: number, to: number): ReadonlySet<number> {
+  const blank = new Set<number>()
+  for (let line = from; line <= to; line++) if (/^[ >]* $/.test(lines[line]!)) blank.add(line)
+  if (blank.size === 0) return blank
+  const inside = new Set<number>()
+  walkAst(lines.join('\n'), (node) => {
+    if (!isVerbatim(node)) return
+    for (let line = node.pos!.startLine! - 1; line < node.pos!.endLine!; line++) if (blank.has(line)) inside.add(line)
+  })
+  return inside
+}
+
 interface AstNode { type?: string; pos?: { startLine?: number; endLine?: number; startColumn?: number }; [key: string]: unknown }
 
 function walkAst(source: string, visit: (node: AstNode) => void): void {
@@ -138,6 +151,12 @@ function walkAst(source: string, visit: (node: AstNode) => void): void {
 }
 
 const VERBATIM_TYPES = new Set(['code_block', 'raw_block', 'comment'])
+
+/** Only a `%%%` comment block is verbatim (C2-A-074); a `%%` or braced comment is inline. */
+function isVerbatim(node: AstNode): boolean {
+  return VERBATIM_TYPES.has(node.type ?? '') && (node.type !== 'comment' || node.form === 'block') &&
+    node.pos?.startLine !== undefined && node.pos.endLine !== undefined
+}
 
 /** The UTF-16 column where the code, raw or comment block holding zero-based `line` starts, or null. */
 function verbatimColumn(source: string, lines: string[], line: number): number | null {
@@ -405,7 +424,8 @@ export function listIndentEdits(source: string, line: number, direction: ListInd
   const fixed = CONTAINER_LEAD.exec(lead)![0].length
   const indent = lead.slice(fixed)
   if (/[^ \t]/.test(indent)) return null
-  const shape: Shape = { line, fixed, indent, marker: own[1]!, separator: own[2]!, quotes: (lead.slice(0, fixed).match(/>/g) ?? []).length }
+  const shape: Shape = { line, fixed, indent, marker: own[1]!, separator: own[2]!, quotes: (lead.slice(0, fixed).match(/>/g) ?? []).length,
+    code: blankCodeLines(completed, line + 1, (item.parent ?? item.list.items.at(-1)!).endLine) }
   const attached = attachedBlocks(completed.join('\n'))
   const held = new Set<number>()
   for (const [plus, { endLine }] of attached) for (let at = plus; at <= endLine; at++) held.add(at)
@@ -588,7 +608,7 @@ function levelsBelow(item: TreeItem, ancestor: string): number | null {
   return null
 }
 
-interface Shape { line: number; fixed: number; indent: string; marker: string; separator: string; quotes: number }
+interface Shape { line: number; fixed: number; indent: string; marker: string; separator: string; quotes: number; code: ReadonlySet<number> }
 
 function unique(values: number[]): number[] {
   return [...new Set(values)]
@@ -666,8 +686,18 @@ function shiftLines(
       at += quote[0].length
       level++
     }
-    // A lazy line (fewer quote markers) or a blank one is left as written.
-    if (level < shape.quotes || text.slice(at).trim() === '') continue
+    // A lazy line (fewer quote markers) or a blank one outside code is left as written.
+    if (level < shape.quotes) continue
+    if (text.slice(at).trim() === '') {
+      // Spaces from the content column on move along; a shorter line is no code and stays so.
+      const spaces = shape.code.has(line) ? text.length - at : 0
+      const added = spaces >= content ? Math.max(0, shift) : 0
+      const removed = tabbed ? 0 : Math.max(0, Math.min(-shift, spaces - content - shift))
+      if (added === 0 && removed === 0) continue
+      edits.push({ range: { start: { line, character: at }, end: { line, character: at + removed } }, newText: ' '.repeat(added) })
+      next[line] = text.slice(0, at) + ' '.repeat(spaces + added - removed)
+      continue
+    }
     // A lazy line left of the content column moves with the marker.
     const width = columns(/^[ \t]*/.exec(text.slice(at))![0]) < content ? delta : shift
     if (width === 0 || (tabbed && width < 0)) continue
