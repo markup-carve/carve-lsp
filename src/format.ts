@@ -12,6 +12,7 @@ import { render, lint, parse } from './engine.js'
 import { colonFenceStructure, type FenceSite } from './colon-fences.js'
 import { astColumnToCharacter, astOffsetToIndex, sourceLines } from './position.js'
 import { walkNodes } from './ast-walk.js'
+import { parsedSource, resolvedDocument } from './parse-cache.js'
 import { keepsLevels, keepsOtherLevels, listContent } from './list-move-content.js'
 import { attachedBlocks, bareMarkerItem, completedItem, listItems, listTree, markerAttachments, type ItemSite, type TreeItem } from './list-items.js'
 
@@ -146,7 +147,7 @@ interface AstNode { type?: string; pos?: { startLine?: number; endLine?: number;
 function walkAst(source: string, visit: (node: AstNode) => void): void {
   let document: unknown
   try {
-    document = parse(source, { positions: true })
+    document = resolvedDocument(source)
   } catch {
     return
   }
@@ -661,7 +662,7 @@ export function sameAttachments(text: string, attached: ReturnType<typeof attach
 
 /** The marker lines between two columns, which the engine reads but lints (PART 9 §24). A partial outdent can land there. */
 export function markersOffColumn(text: string): Set<number> {
-  const entries = lint(text).filter((entry) => entry.code === 'list-marker-below-content-column' && entry.range !== undefined)
+  const entries = lint(parsedSource(text)).filter((entry) => entry.code === 'list-marker-below-content-column' && entry.range !== undefined)
   return new Set(entries.map((entry) => lineOfIndex(text, astOffsetToIndex(text, entry.range!.startOffset))))
 }
 
