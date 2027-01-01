@@ -31,9 +31,10 @@ export interface IncludeSettings {
   includeRoot?: string
   /**
    * A relative `includeRoot` and the directory it named when the settings
-   * arrived, for each workspace folder where it is usable. See {@link usableIncludeRoot}.
+   * arrived, for each workspace folder. Without a `root` it named none there, and
+   * the folder has no includes until it does. See {@link usableIncludeRoot}.
    */
-  folderRoots?: Map<string, { value: string; root: string }>
+  folderRoots?: Map<string, { value: string; root?: string }>
   /** Allow absolute include paths, still subject to root containment. */
   allowAbsolute?: boolean
   /** Hosts a remote include may name. Empty means none; this server never fetches. */
@@ -64,7 +65,9 @@ export function readIncludeSettings(raw: unknown, log?: (message: string) => voi
     for (const folder of workspaceRoots.length > 0 ? new Set(workspaceRoots) : [undefined]) {
       const { root, ignored } = usableIncludeRoot(configuredRoot, folder)
       if (root === configuredRoot) settings.includeRoot = root
-      else if (root !== undefined && folder !== undefined) (settings.folderRoots ??= new Map()).set(folder, { value: configuredRoot, root })
+      else if (folder !== undefined && ignored !== 'blank') {
+        (settings.folderRoots ??= new Map()).set(folder, { value: configuredRoot, ...(root === undefined ? {} : { root }) })
+      }
       if (ignored) log?.(ignoredIncludeRootMessage(configuredRoot, ignored, folder))
       if (ignored === 'blank') break
     }
@@ -109,8 +112,9 @@ type IgnoredRoot = 'blank' | 'no-folder' | 'outside' | 'missing'
  *   leaves that folder, also through a symlink, would widen the root above the
  *   workspace, so only an absolute path can do that.
  *
- * An ignored value falls back to the workspace folder, then to the document's
- * own directory. A directory that disappears later turns includes off instead.
+ * A blank value counts as not set: the workspace folder is the root, then the
+ * document's own directory. A relative value that names no usable directory in
+ * its folder turns includes off there, as an absolute one that does not exist does.
  */
 export function usableIncludeRoot(
   value: string,
@@ -130,13 +134,23 @@ export function usableIncludeRoot(
 
 export function ignoredIncludeRootMessage(value: string, reason: IgnoredRoot, folder?: string): string {
   const relative = `it is relative (${JSON.stringify(value)}) and`
-  const because = {
-    blank: 'it is blank',
-    'no-folder': `${relative} there is no workspace folder to resolve it against`,
-    outside: `${relative} leaves the workspace folder ${folder}`,
-    missing: `${relative} names no directory in the workspace folder ${folder}`,
-  }[reason]
+  if (reason === 'outside' || reason === 'missing') {
+    const because = reason === 'outside' ? 'leaves' : 'names no directory in'
+    return `Carve: includes are off for the workspace folder ${folder} because of carve.includes.includeRoot: ${relative} ${because} the workspace folder ${folder}.`
+  }
+  const because = reason === 'blank' ? 'it is blank' : `${relative} there is no workspace folder to resolve it against`
   return `Carve: ignoring carve.includes.includeRoot because ${because}; falling back to the workspace root.`
+}
+
+/** What each folder's relative root names now. A change means that includes went on, off or elsewhere. */
+export function folderRootState(settings: IncludeSettings): string {
+  return JSON.stringify([...settings.folderRoots ?? []].map(([folder, relative]) => folderRoot(folder, relative) ?? null))
+}
+
+/** A root that leads elsewhere than when the settings arrived is unusable, or it could widen the root unseen. */
+function folderRoot(folder: string, { value, root }: { value: string; root?: string }): string | undefined {
+  const current = usableIncludeRoot(value, folder).root
+  return root === undefined || current === root ? current : undefined
 }
 
 /** Client-reported workspace trust. Absent means untrusted. */
@@ -211,10 +225,11 @@ export function includeOptionsFor(input: IncludeGateInput): IncludeOptions | und
 
   const folder = workspaceRootFor(documentPath, input.workspaceRoots)
   const relative = folder === undefined ? undefined : input.settings.folderRoots?.get(folder)
-  // Gone or leading elsewhere since the settings arrived: off, not a wider root.
-  if (relative && usableIncludeRoot(relative.value, folder).root !== relative.root) return undefined
-  // An unusable root counts as absent, so it takes the fallback of an omitted key.
-  const declared = usableIncludeRoot(input.settings.includeRoot ?? '').root ?? relative?.root ?? folder
+  const relativeRoot = relative && folderRoot(folder!, relative)
+  // A configured root that names nothing here: off, not a wider root.
+  if (relative && relativeRoot === undefined) return undefined
+  // A blank root counts as absent, so it takes the fallback of an omitted key.
+  const declared = usableIncludeRoot(input.settings.includeRoot ?? '').root ?? relativeRoot ?? folder
   const configured = declared ?? dirname(documentPath)
 
   // Canonicalize the root here as well as inside the resolver, so that the
