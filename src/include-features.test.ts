@@ -1,15 +1,19 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { analyzeCarve } from './analyze.js'
 import { DependencyIndex, watcherFor } from './dependencies.js'
 import { definitionAt } from './definition.js'
 import { IncludeSourceCache } from './include-cache.js'
 import { fileSystemResolver } from './include-path.js'
 import { parse } from './engine.js'
+import { LspStdioClient } from './lsp-stdio-client.js'
+import { diskChanged } from './reference-includes.js'
+import { WorkspaceIndex } from './workspace-index.js'
+import { indexWorkspace } from './workspace-loader.js'
 import { IncludeParseCache } from './include-cache.js'
 
 function fixture(): string {
@@ -51,6 +55,68 @@ test('filesystem cache invalidates after an included file changes', () => {
   utimesSync(child, new Date(), new Date(prior + 1000))
   const next = resolver('child.crv', context)
   assert.equal(next.ok && next.source, '# After!\n')
+})
+
+/** `book/child.crv` next to a `next/child.crv` of the same size and modification time. */
+function swappable(dir: string): { swap: () => void } {
+  const time = new Date(1_700_000_000_000)
+  for (const [folder, text] of [['book', '# Before\n'], ['next', '# After!\n']] as const) {
+    mkdirSync(path.join(dir, folder))
+    writeFileSync(path.join(dir, folder, 'child.crv'), text)
+    utimesSync(path.join(dir, folder, 'child.crv'), time, time)
+  }
+  return {
+    swap: () => {
+      renameSync(path.join(dir, 'book'), path.join(dir, 'old'))
+      renameSync(path.join(dir, 'next'), path.join(dir, 'book'))
+    },
+  }
+}
+
+test('a folder swapped for one with the same file sizes and times is read again', () => {
+  const dir = fixture()
+  const { swap } = swappable(dir)
+  const resolver = fileSystemResolver(dir, { cache: new IncludeSourceCache() })
+  const context = { stack: [path.join(dir, 'main.crv')], depth: 0 }
+  const first = resolver('book/child.crv', context)
+  const again = resolver('book/child.crv', context)
+  assert.equal(first.ok && first.source, '# Before\n')
+  assert.deepEqual(again.ok && again.version, first.ok && first.version)
+  swap()
+  const next = resolver('book/child.crv', context)
+  assert.equal(next.ok && next.source, '# After!\n')
+  // The parsed child is kept by this version.
+  assert.notEqual(next.ok && next.version, first.ok && first.version)
+})
+
+test('the workspace index notices a file swapped for one of the same size and time', () => {
+  const dir = fixture()
+  const { swap } = swappable(dir)
+  const uri = pathToFileURL(path.join(dir, 'book/child.crv')).toString()
+  const index = new WorkspaceIndex()
+  indexWorkspace(index, [dir])
+  const version = index.diskVersion(uri)
+  assert.equal(diskChanged(uri, version), false)
+  swap()
+  assert.equal(diskChanged(uri, version), true)
+})
+
+test('the server shows the new content of a swapped folder without a watcher event', async (context) => {
+  const dir = fixture()
+  const { swap } = swappable(dir)
+  const client = LspStdioClient.spawnServer(fileURLToPath(new URL('./server.js', import.meta.url)))
+  context.after(() => client.stop())
+  const uri = pathToFileURL(path.join(dir, 'main.crv')).href
+  await client.request('initialize', {
+    processId: null, capabilities: {}, rootUri: pathToFileURL(dir).href,
+    initializationOptions: { carve: { includes: { enabled: 'on', includeRoot: '.' } } },
+  })
+  client.notify('initialized', {})
+  client.notify('textDocument/didOpen', { textDocument: { uri, languageId: 'carve', version: 1, text: '{{ book/child.crv }}\n' } })
+  const preview = () => client.request('workspace/executeCommand', { command: 'carve.previewHtml', arguments: [uri] })
+  assert.match(String(await preview()), /Before/)
+  swap()
+  assert.match(String(await preview()), /After!/)
 })
 
 test('missing contained targets expose an absolute watch candidate', () => {

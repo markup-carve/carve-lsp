@@ -1,4 +1,5 @@
 import { statSync } from 'node:fs'
+import { fileVersion } from './file-version.js'
 import { sourcePosition, walkNodes, type AstNode } from './ast-walk.js'
 import { includeDependencies, parse, type Document } from './engine.js'
 import type { IncludeResolved } from './include-path.js'
@@ -179,7 +180,7 @@ export function mayInclude(source: string): boolean {
 export function diskChanged(uri: string, version: string | number | undefined): boolean | undefined {
   try {
     const stat = statSync(new URL(uri), { throwIfNoEntry: false })
-    if (stat) return version !== `disk:${stat.mtimeMs}`
+    if (stat) return version !== `disk:${fileVersion(stat)}`
   } catch {
     // A virtual resolver may own a path that cannot be inspected on disk.
   }

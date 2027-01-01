@@ -17,6 +17,7 @@
  */
 import { closeSync, fstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
+import { fileVersion } from './file-version.js'
 import type { IncludeSourceCache } from './include-cache.js'
 
 /**
@@ -204,8 +205,8 @@ export function fileSystemResolver(
       // Regular files only. A FIFO or a character device would block the read
       // or stream without end, and neither is a document.
       if (!stat.isFile()) return { ok: false, id: real, denial: 'not-a-file' }
-      const cached = opts.cache?.get(real, stat.mtimeMs, stat.size)
-      const version = `${stat.mtimeMs}:${stat.size}`
+      const version = fileVersion(stat)
+      const cached = opts.cache?.get(real, stat.mtimeMs, stat.size, version)
       if (cached) return { ok: true, id: real, watch: real, version, ...cached }
       const buffer = Buffer.allocUnsafe(stat.size)
       let read = 0
@@ -224,7 +225,7 @@ export function fileSystemResolver(
         // the include-bomb actually costs.
         bytes: read,
       } as const
-      opts.cache?.set(real, stat.mtimeMs, stat.size, value)
+      opts.cache?.set(real, stat.mtimeMs, stat.size, value, version)
       return value
     } finally {
       closeSync(fd)
