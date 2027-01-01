@@ -99,6 +99,8 @@ function check(source: string, lines: number[], answers: Array<ContinuationEdit[
       assert.equal(after.items.get(line)!.level, before.items.get(line)!.level, `line ${line} as written of ${shown}`)
     }
   }
+  // The lists as they are once every marker without content has some.
+  const filled = (text: string[]) => read(text.map((line) => (EMPTY.test(line) ? `${line}x` : line)).join('\n'), new Set()).items
   for (const line of moved) {
     assert.ok(end.has(line), `line ${line} is no item of ${shown}`)
     const { list, above } = end.get(line)!
@@ -116,7 +118,7 @@ function check(source: string, lines: number[], answers: Array<ContinuationEdit[
     const dot = MARKER.exec(complete(now)[line]!)![1] === '.'
     const number = repeats && !dot ? counted[list.indexOf([...joined, ...list].find((entry) => MARKER.exec(now[entry]!)![1] !== '.')!)] : counted[at - 1]! + 1
     // Whether a list repeats its number can hang on a marker without content, too.
-    if (now.some((text, index) => EMPTY.test(text) && !bare.has(index)) && counted[at] !== number) continue
+    if (counted[at] !== number && [filled(old).get(line), filled(now).get(line)].some((item) => item?.list.some((entry) => EMPTY.test(old[entry]!) && !bare.has(entry)))) continue
     assert.equal(counted[at], number, `number of line ${line} of ${shown}`)
   }
   return moved.length
