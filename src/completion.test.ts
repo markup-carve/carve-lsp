@@ -139,3 +139,33 @@ test('heading titles are not offered on a bare bracket or other bracket forms', 
     assert.deepEqual(labels(source + text, 2, 7), [], text)
   }
 })
+
+const accepted = (source: string, line: number, character: number, label: string): string => {
+  const edit = completionAt(source, { line, character }).find((item) => item.label === label)?.textEdit as
+    { range: { start: { character: number }, end: { character: number } }, newText: string } | undefined
+  assert.ok(edit, `${label} is offered`)
+  const text = source.split('\n')[line]!
+  return text.slice(0, edit.range.start.character) + edit.newText + text.slice(edit.range.end.character)
+}
+
+test('accepting a completion inside an existing name replaces the whole name', () => {
+  assert.equal(accepted('[^note]: July\n\nSee [^note]', 2, 8, 'note'), 'See [^note]')
+  assert.equal(accepted('[^a note]: July\n\nSee [^a note] here', 2, 9, 'a note'), 'See [^a note] here')
+  assert.equal(accepted('[site]: /s\n\nSee [x][site].', 2, 10, 'site'), 'See [x][site].')
+  assert.equal(accepted('= Park\n\nSee </#Park>.', 2, 9, 'Park'), 'See </#Park>.')
+  assert.equal(accepted('[@doe]: Entry\n\nSee [@doe; @x].', 2, 7, 'doe'), 'See [@doe; @x].')
+})
+
+test('a completion outside a closed name leaves the text after the cursor', () => {
+  assert.equal(accepted('[^note]: July\n\nSee [^no and [x](y)', 2, 8, 'note'), 'See [^note and [x](y)')
+  assert.equal(accepted('= Park\n\nSee </#Pa and', 2, 9, 'Park'), 'See </#Park and')
+})
+
+test('labels stay offered for letters of every script and for spaces a label holds', () => {
+  const source = '[^été]: July\n[^a note]: x\n[çà]: /u\n[@übel]: Entry\n\n'
+  assert.deepEqual(labels(source + 'See [^é', 5, 7), ['été', 'a note'])
+  assert.deepEqual(labels(source + 'See [^a n', 5, 9), ['été', 'a note'])
+  assert.deepEqual(labels(source + 'See [x][ç', 5, 9), ['çà', ' @übel'])
+  assert.deepEqual(labels(source + 'See [@ü', 5, 7), ['übel'])
+  assert.deepEqual(labels(source + 'See [^a b', 5, 9), [])
+})

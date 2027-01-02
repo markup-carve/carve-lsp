@@ -14,8 +14,12 @@ export function lintCodeActions(uri: string, source: string, diagnostics: Diagno
   const original = () => (rendered ??= render(lines.join('\n')))
   let keys: Map<string, string> | undefined
   const unresolved = (diagnostic: Diagnostic, what: 'link' | 'footnote') => (keys ??= referenceKeys(source)).get(siteKey(what, diagnostic.range.start))
-  let end: ReturnType<typeof sourceEnd> | undefined
-  const append = (block: string): TextEdit => ({ range: (end ??= sourceEnd(source)).range, newText: end.breaks + block })
+  const places = new Map<string, DefinitionPlace | null>()
+  const define = (kind: 'footnote' | 'link_reference_definition', definition: string): TextEdit | null => {
+    let place = places.get(kind)
+    if (place === undefined) places.set(kind, place = definitionPlace(source, kind))
+    return place && { range: place.range, newText: place.before + definition + place.after }
+  }
   const nearMissBudget = { lints: MAX_NEAR_MISS_LINTS }
   for (const diagnostic of diagnostics) {
     const code = String(diagnostic.code ?? '')
@@ -50,7 +54,7 @@ export function lintCodeActions(uri: string, source: string, diagnostics: Diagno
     } else if (code === 'unresolved-footnote') {
       const key = unresolved(diagnostic, 'footnote')
       if (key && defines(`[^${key}]: x`, 'footnote', key)) {
-        edit = append(`[^${key}]: `)
+        edit = define('footnote', `[^${key}]: `)
         title = `Create footnote definition “${key}”`
       }
     } else if (code === 'unresolved-reference-link') {
@@ -58,7 +62,7 @@ export function lintCodeActions(uri: string, source: string, diagnostics: Diagno
       // A label that opens with `^` needs a space, or it names a footnote.
       const label = key?.startsWith('^') ? ` ${key}` : key
       if (key && defines(`[${label}]: x`, 'link_reference_definition', key)) {
-        edit = append(`[${label}]: `)
+        edit = define('link_reference_definition', `[${label}]: `)
         title = `Create link definition “${key}”`
       }
     } else if (code === 'colon-fence-length-mismatch') {
@@ -226,15 +230,42 @@ function nearMissCandidates(lines: string[], diagnostic: Diagnostic, wrong: stri
   return hits
 }
 
-/** Where a block appended to the source goes, and the breaks before it, so it cannot join a trailing paragraph. */
-function sourceEnd(source: string): { range: TextEdit['range']; breaks: string } {
+interface DefinitionPlace { range: TextEdit['range']; before: string; after: string }
+
+/**
+ * Where a new definition goes: at the end, or before the last block when that one is open to the end, as an unclosed
+ * code fence is (C2-B-111). Null when neither place reads as a definition.
+ */
+function definitionPlace(source: string, kind: 'footnote' | 'link_reference_definition'): DefinitionPlace | null {
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
-  const line = lines.length - 1
   // The last break's spelling: a line feed after a lone carriage return would only complete it.
   const at = Math.max(source.lastIndexOf('\n'), source.lastIndexOf('\r'))
   const eol = at < 0 ? '\n' : source[at] === '\n' && source[at - 1] === '\r' ? '\r\n' : source[at]!
+  const line = lines.length - 1
   const blanks = lines.length > 1 && lines.at(-1) === '' ? (lines.length > 2 && lines.at(-2)!.trim() === '' ? 0 : 1) : 2
-  return { range: point(line, lines[line]!.length), breaks: eol.repeat(source === '' ? 0 : blanks) }
+  // Breaks keep the definition out of a trailing paragraph.
+  const end: DefinitionPlace = { range: point(line, lines[line]!.length), before: eol.repeat(source === '' ? 0 : blanks), after: '' }
+  if (placeDefines(lines, end, kind)) return end
+  const start = (resolvedDocument(source).children.at(-1) as { pos?: { startLine?: number } } | undefined)?.pos?.startLine
+  if (start === undefined) return null
+  const before: DefinitionPlace = {
+    range: point(start - 1, 0), before: start > 1 && lines[start - 2]!.trim() !== '' ? eol : '', after: eol + eol,
+  }
+  return placeDefines(lines, before, kind) ? before : null
+}
+
+const PROBE = 'definition-probe'
+
+function placeDefines(lines: readonly string[], { range, before, after }: DefinitionPlace, kind: string): boolean {
+  const { line, character } = range.start
+  const edited = [...lines]
+  edited[line] = `${edited[line]!.slice(0, character)}${before}[${kind === 'footnote' ? '^' : ''}${PROBE}]: x${after}${edited[line]!.slice(character)}`
+  let found = false
+  walkNodes(parse(edited.join('\n').replace(/\r\n?/g, '\n')), (node) => {
+    if (node.type === kind && node.key === PROBE) found = true
+    return !found
+  })
+  return found
 }
 
 /**

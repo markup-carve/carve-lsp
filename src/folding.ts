@@ -1,6 +1,6 @@
 import { type FoldingRange } from 'vscode-languageserver-types'
 import { type BlockNode, type Document, type Heading } from './engine.js'
-import { footnoteEntries, ownStartLine } from './tree.js'
+import { ownStartLine } from './tree.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { resolvedDocument } from './parse-cache.js'
 import { sourceLines } from './position.js'
@@ -20,12 +20,13 @@ const FOLDABLE = new Set<string>([
   // A composite figure is a fenced container like any other, and a long one is
   // exactly what a reader wants to collapse (PART 9 §4c).
   'figure_group',
+  'footnote',
 ])
 
 /**
  * Folding regions for a Carve document:
- *   - every multi-line block (code, admonition, div, list, table, …), at any
- *     depth, and every multi-line footnote body
+ *   - every multi-line block (code, admonition, div, list, table, footnote, …), at any
+ *     depth
  *   - each heading's section (see `headingSections`).
  */
 export function foldingRanges(source: string): FoldingRange[] {
@@ -46,14 +47,6 @@ export function foldingRanges(source: string): FoldingRange[] {
     if (FOLDABLE.has(node.type as BlockNode['type'])) fold(node.pos)
     return !INLINE_HOSTS.has(node.type!)
   })
-  for (const [label, body] of footnoteEntries(doc)) {
-    fold(footnotePos(doc, label))
-    walkNodes(body, (node) => {
-      if (FOLDABLE.has(node.type as BlockNode['type'])) fold(node.pos)
-      return !INLINE_HOSTS.has(node.type!)
-    })
-  }
-
   for (const section of headingSections(doc, sourceLines(source))) {
     if (section.endLine > section.startLine) {
       ranges.push({ startLine: section.startLine, endLine: section.endLine, kind: 'region' })
@@ -87,24 +80,12 @@ export interface HeadingSite { heading: Heading; ancestors: AstNode[] }
  */
 export function headingSections(doc: Document, lines: readonly string[], sites?: readonly HeadingSite[]): HeadingSection[] {
   const found: HeadingSite[] = sites ? [...sites] : []
-  const collect = (root: unknown, outer: AstNode[]): void => {
-    walkNodes(root, (node, ancestors) => {
-      if (node.type === 'heading' && node.pos?.startLine !== undefined) {
-        found.push({ heading: node as unknown as Heading, ancestors: [...outer, ...ancestors] })
-      }
-      return !INLINE_HOSTS.has(node.type!)
-    })
-  }
-  if (!sites) collect(doc.children, [])
-  for (const [label, body] of footnoteEntries(doc)) {
-    const footnote = doc.children.find((node) => node.type === 'footnote' && node.key === label)
-    const synthetic: AstNode = { type: 'footnote_definition', pos: footnotePos(doc, label) }
-    if (!sites) collect(body, [synthetic])
-    else for (const site of sites) {
-      const at = footnote ? site.ancestors.findIndex((ancestor) => Object.is(ancestor, footnote)) : -1
-      if (at >= 0) found.push({ heading: site.heading, ancestors: [synthetic, ...site.ancestors.slice(at + 1)] })
+  if (!sites) walkNodes(doc.children, (node, ancestors) => {
+    if (node.type === 'heading' && node.pos?.startLine !== undefined) {
+      found.push({ heading: node as unknown as Heading, ancestors: [...ancestors] })
     }
-  }
+    return !INLINE_HOSTS.has(node.type!)
+  })
   found.sort((a, b) => a.heading.pos!.startLine - b.heading.pos!.startLine)
 
   // The next heading of the same or shallower level, found in one backward pass.
@@ -148,10 +129,6 @@ const FENCE_CLOSER = /^[ \t>]*:{3,}[ \t]*$/
 // Only a colon-fenced container owns its last line as a closer; elsewhere that line may close a child.
 function isColonFenced(node: AstNode): boolean {
   return node.type === 'admonition' || node.type === 'div' || node.type === 'figure_group' || (node.type === 'block_quote' && node.fenced === true)
-}
-
-function footnotePos(doc: Document, label: string): AstNode['pos'] {
-  return doc.children.find((node) => node.type === 'footnote' && node.key === label)?.pos
 }
 
 export function lexicalFolds(source: string): FoldingRange[] {

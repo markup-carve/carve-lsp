@@ -210,3 +210,22 @@ test('replaces a near-miss consumed key with the key the engine suggests', () =>
   assert.equal(applyFirst(`{tabel title="a tabel b"}\n${csv}`, 'Change'), `{table title="a tabel b"}\n${csv}`)
   assert.deepEqual(analyzeCarve(`{table}\n${csv}`).diagnostics.filter((d) => d.code === 'consumed-key-near-miss'), [])
 })
+
+test('a created definition is never swallowed by a block that stays open to the end', () => {
+  for (const open of ['```js\nlet a = 1', '{.wide}\n```js\nlet a = 1\n', '- item\n\n  ```\n  code', '%%%\nhidden', '::: note\n```\ncode\n', '```\ncode\r\nmore']) {
+    for (const [use, definition] of [['See [^note].', '[^note]: '], ['See [x][note].', '[note]: ']] as const) {
+      for (const gap of ['\n\n', '\n\nText\n']) {
+        const source = use + gap + open
+        const actions = lintCodeActions('file:///a.crv', source, analyzeCarve(source).diagnostics)
+        const edit = actions.find((action) => action.title.startsWith('Create'))?.edit?.changes?.['file:///a.crv']?.[0]
+        assert.ok(edit, source)
+        assert.ok(edit.newText.includes(definition), source)
+        const lines = source.replace(/\r\n/g, '\n').split('\n')
+        const { line, character } = edit.range.start
+        lines[line] = lines[line]!.slice(0, character) + edit.newText.replace(definition, `${definition}/index`) + lines[line]!.slice(character)
+        const codes = analyzeCarve(lines.join('\n')).diagnostics.map((item) => item.code)
+        assert.ok(!codes.some((code) => String(code).startsWith('unresolved-')), lines.join('\n'))
+      }
+    }
+  }
+})
