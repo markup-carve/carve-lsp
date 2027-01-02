@@ -196,13 +196,11 @@ test('a parent competing for the original ID is not a second declaration (#773)'
   assert.deepEqual(found?.map((loc) => loc.uri.slice(8) + ' ' + loc.range.start.line).sort(), ['doc.crv 0', 'doc.crv 2', 'top.crv 4'])
 })
 
-test('renaming a heading never replaces a whole decoded link (#773)', () => {
+test('renaming a heading neither replaces nor breaks a decoded link (#773)', () => {
   const index = new WorkspaceIndex()
   index.update('file:///doc.crv', String.raw`[a](#he\(llo\))`, 1)
   index.update('file:///h.crv', '{id="he(llo)"}\n# Heading', 1)
-  const edits = index.rename('file:///h.crv', { line: 0, character: 6 }, 'new')
-  assert.ok(edits?.changes?.['file:///h.crv'])
-  assert.equal(edits.changes['file:///doc.crv'], undefined)
+  assert.equal(index.rename('file:///h.crv', { line: 0, character: 6 }, 'new'), null)
 })
 
 test('a deferred reader cannot supply a fragment bound to another host (#773)', () => {

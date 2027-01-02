@@ -336,3 +336,32 @@ test('a generated heading id is written with the line ending of its document', (
     assert.ok(beside('main.crv', 0, 2), JSON.stringify(eol))
   }
 })
+
+test('a label rename that makes another word of an included file the link is declined', () => {
+  for (const mark of ['', '!']) for (const gap of [' and ', '.\n\nAlso ']) {
+    const rename = book({ 'main.crv': '{{ child.crv }}\n\n[park]: /map\n', 'child.crv': `See ${mark}[park]${gap}${mark}[fresh].\n` })
+    assert.equal(rename('main.crv', 2, 2), null, mark + gap)
+  }
+  const own = book({ 'main.crv': '{{ child.crv }}\n\n[park] and [go][park]\n\n[park]: /map\n', 'child.crv': 'Text.\n' })
+  assert.equal(own('main.crv', 4, 2)?.changes?.['file:///book/main.crv']?.length, 3)
+})
+
+test('an encoded fragment that is the id of a span stays with the span', () => {
+  const edit = book({ 'main.crv': '= aA\n\n[A]{id="a%41"} and [go](#a%41) and [up](#aA)\n' })('main.crv', 0, 3)
+  assert.deepEqual(edit?.changes?.['file:///book/main.crv']?.map(change => [change.range.start.line, change.range.start.character]), [[0, 0], [2, 41]])
+})
+
+test('a rename is declined where a link writes the id with escapes', () => {
+  for (const link of ['[a](#he\\(llo\\))', '[a](#he\\(llo\\) "title #he(llo)")']) {
+    const heading = '{id="he(llo)"}\n== H\n'
+    assert.equal(book({ 'main.crv': `${heading}\n${link}\n` })('main.crv', 0, 6), null, link)
+    assert.equal(book({ 'main.crv': heading, 'other.crv': `${link}\n` })('main.crv', 0, 6), null, `other file: ${link}`)
+    assert.ok(book({ 'main.crv': `${heading}\n= B\n\n${link}\n` })('main.crv', 3, 2), `another heading: ${link}`)
+  }
+})
+
+test('a rename is declined where it changes what an encoded fragment names', () => {
+  const rename = book({ 'main.crv': '= B\n\n[x](#%41)\n', 'other.crv': '{id="%41"}\n== O\n' })
+  assert.equal(rename('main.crv', 0, 2, 'A'), null)
+  assert.ok(rename('main.crv', 0, 2, 'C'))
+})

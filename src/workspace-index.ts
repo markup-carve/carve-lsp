@@ -355,10 +355,11 @@ export class WorkspaceIndex {
     if (!target || !editable(target)) return null
     const tokens = this.tokens()
     const matches = anchorKind(target.kind)
-      ? new AnchorIdentity(tokens, target.key, merged).matches(tokens, uri, target.key, target)
+      ? new AnchorIdentity(tokens, target.key, merged).matches(this.#tokens().filter(token => !token.opaque || token.decoded), uri, target.key, target)
       : tokens.filter(token => sameIdentity(token, target.kind, target.key, uri) && editable(token))
     if (!matches.length || matches.some(token => merged?.unsafe(token))) return null
-    if (matches.some((token) => token.unsafeRename)) return null
+    // A fragment written with escapes has no range that an edit can replace.
+    if (matches.some((token) => token.unsafeRename || token.decoded)) return null
     const legacyCitation = target.kind === 'citation' && matches.some((token) =>
       isLegacyCitation(this.#documents.get(token.uri)?.source, token.range))
     if (!isValidName(target.kind, newName, legacyCitation)) return null

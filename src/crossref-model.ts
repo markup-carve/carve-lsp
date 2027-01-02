@@ -138,7 +138,7 @@ export class CrossrefModel {
   fragmentId(fragment: string): string {
     const ids = this.fragmentIds()
     const decoded = decodedFragment(fragment)
-    return !ids.has(fragment) && ids.has(decoded) ? decoded : fragment
+    return ids.has(decoded) && !ids.has(fragment) && !this.hasInlineId(fragment) ? decoded : fragment
   }
 
   /** The id a node's resolved `#` href names. Only a link's destination can be percent-encoded. */

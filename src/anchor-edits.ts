@@ -73,7 +73,7 @@ export class AnchorEdits {
       if (host.kind !== updated.kind || host.declaration !== updated.declaration || host.crossref !== updated.crossref) return false
       this.#after.set(host, updated)
       if (renamed.has(host)) return updated.crossref ? updated.key.normalize() === newName.normalize() : updated.key === newName
-      return !host.declaration || host.key === updated.key
+      return host.key === updated.key
     })
   }
 }

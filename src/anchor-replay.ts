@@ -100,7 +100,15 @@ export class AnchorReplay {
     if (!trees) return trees === undefined
     const before = labelTargets(trees.original)
     const next = labelTargets(trees.after)
-    return before.length === next.length && before.every((target, at) => target === next[at] || !defined && target === null)
+    // Only a file with edits can spell a use anew. Elsewhere another spelling is another use.
+    const respelled = (node: AstNode): boolean => {
+      const at = node.pos && trees.original.locate(this.file, node.pos as SourcePosition, this.source)
+      return !!at && changes.has(this.canonical(at.uri))
+    }
+    return before.length === next.length && before.every(({ node, label, target }, at) => {
+      const after = next[at]!
+      return (target === after.target || !defined && target === null) && (label === after.label || respelled(node))
+    })
   }
 
   preserves(changes: ReadonlyMap<string, TextEdit[]>): boolean {
