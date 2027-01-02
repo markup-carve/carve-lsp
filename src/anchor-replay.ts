@@ -6,6 +6,7 @@ import type { IncludeOptions } from './includes.js'
 import { walkNodes, type AstNode } from './ast-walk.js'
 import { normalizeLabel, referenceModel } from './reference-sites.js'
 import { ResolverRecord, withResolver } from './resolver-record.js'
+import { labelTargets } from './label-bindings.js'
 import { utf8Length, type Position as SourcePosition } from './engine.js'
 
 /** Apply disjoint source edits in one pass. Positions count UTF-16 code units. */
@@ -55,7 +56,7 @@ function bindings(tree: CrossrefModel, uri: string, source: string, lines: Reado
     if (node.type !== 'xref' && node.type !== 'link' && node.type !== 'image') return kind
     const href = tree.resolvedTarget(node).href
     if (typeof href === 'string' && !href.startsWith('#')) return kind + '\0href\0' + href
-    const id = typeof href === 'string' && href.startsWith('#') ? href.slice(1)
+    const id = typeof href === 'string' && href.startsWith('#') ? tree.hrefId(node, href)
       : node.type === 'xref' && node.namespace === 'heading' && typeof node.key === 'string' ? node.key : undefined
     const host = id && tree.target(id, node.type === 'xref', implicit(node))
     if (host) return `${kind}\0${order.get(host.pos)}`
@@ -69,10 +70,12 @@ export class AnchorReplay {
     private readonly reads: ResolverRecord, private readonly children: string[],
     private readonly canonical: (uri: string) => string) {}
 
-  preserves(changes: ReadonlyMap<string, TextEdit[]>): boolean {
-    if (!changes.has(this.file) && !this.children.some(uri => changes.has(this.canonical(uri)))) return true
+  /** The merge before and after the changes: undefined where they touch none of its files, null where one is missing. */
+  private trees(changes: ReadonlyMap<string, TextEdit[]>): { original: CrossrefModel, after: CrossrefModel, source: string } | null | undefined {
+    if (!changes.has(this.file) && !this.children.some(uri => changes.has(this.canonical(uri)))) return undefined
+    this.reads.rewind()
     const original = referenceModel(this.source, withResolver(this.options, this.reads.replay)).crossref
-    if (!original?.merged) return false
+    if (!original?.merged) return null
     this.reads.rewind()
     const paths = this.options.paths ?? portableIncludePaths
     const replay = withResolver(this.options, (path, context) => {
@@ -85,11 +88,30 @@ export class AnchorReplay {
     })
     const source = edited(this.source, changes.get(this.file))
     const after = referenceModel(source, replay).crossref
-    if (!after?.merged || introducesDuplicate(original, after)) return false
+    return after?.merged ? { original, after, source } : null
+  }
+
+  /**
+   * Whether every label of the merge keeps its definition. Where no definition is edited, a label that reached
+   * nothing may reach one afterwards.
+   */
+  preservesLabels(changes: ReadonlyMap<string, TextEdit[]>, defined: boolean): boolean {
+    const trees = this.trees(changes)
+    if (!trees) return trees === undefined
+    const before = labelTargets(trees.original)
+    const next = labelTargets(trees.after)
+    return before.length === next.length && before.every((target, at) => target === next[at] || !defined && target === null)
+  }
+
+  preserves(changes: ReadonlyMap<string, TextEdit[]>): boolean {
+    const trees = this.trees(changes)
+    if (!trees) return trees === undefined
+    const { original, after, source } = trees
+    if (introducesDuplicate(original, after)) return false
     const inserted = new Map<string, (line: number) => number>()
     const removed = new Map<string, (line: number) => number>()
     for (const [file, edits] of changes) {
-      const insertion = edits.find(edit => edit.newText.includes('\n'))
+      const insertion = edits.find(edit => /[\r\n]/.test(edit.newText))
       if (insertion) inserted.set(file, line => line > insertion.range.start.line ? line - 1 : line)
       else removed.set(file, editedLines(edits))
     }
@@ -118,10 +140,10 @@ export function implicitReference(tree: CrossrefModel): (node: AstNode) => boole
 
 function editedLines(edits: TextEdit[]): (line: number) => number {
   let shift = 0
-  const offsets = edits.filter(edit => edit.range.start.line !== edit.range.end.line || edit.newText.includes('\n'))
+  const offsets = edits.filter(edit => edit.range.start.line !== edit.range.end.line || /[\r\n]/.test(edit.newText))
     .sort((a, b) => a.range.start.line - b.range.start.line).map(({ range, newText }) => {
       const start = Math.max(range.start.line, range.end.line - 1)
-      shift += range.end.line - range.start.line - (newText.split('\n').length - 1)
+      shift += range.end.line - range.start.line - (newText.split(/\r\n?|\n/).length - 1)
       return { start, shift }
     })
   return line => {

@@ -87,7 +87,7 @@ function labelBindings(model: ReturnType<typeof referenceModel>): string {
     .map(site => {
       const href = site.node && tree.resolvedTarget(site.node).href
       if (typeof href !== 'string' || !href.startsWith('#')) return href
-      const host = tree.target(href.slice(1), false, site.implicit)
+      const host = tree.target(tree.hrefId(site.node!, href), false, site.implicit)
       return host ? order.get(host.pos) : href
     }))
 }

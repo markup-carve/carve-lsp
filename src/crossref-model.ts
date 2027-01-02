@@ -19,6 +19,11 @@ export type CrossrefTarget =
 // The anchor a crossref links, kept with its node so a lookup does not elect another host of the same spelling.
 type XrefWinner = { id: string, kind: 'heading', node: Heading } | { id: string, kind: 'caption', node: CaptionTarget }
 
+function decodedFragment(fragment: string): string {
+  if (!fragment.includes('%')) return fragment
+  try { return decodeURIComponent(fragment) } catch { return fragment }
+}
+
 /** A heading or numbered host competing for a crossref, by the id it carries. */
 export type XrefCandidate = { id: string, pos: SourcePosition, heading: boolean }
 
@@ -127,6 +132,18 @@ export class CrossrefModel {
     if (collapsed) return heading?.pos ? { kind: 'heading', node: heading, pos: heading.pos } : null
     const first = this.fragmentIds().get(id)
     return first && first.kind !== 'heading' ? { ...first, pos: this.authoredAt(first.pos) } : first ?? null
+  }
+
+  /** The id a `#fragment` destination names: percent-decoded where only that id exists, else as written. */
+  fragmentId(fragment: string): string {
+    const ids = this.fragmentIds()
+    const decoded = decodedFragment(fragment)
+    return !ids.has(fragment) && ids.has(decoded) ? decoded : fragment
+  }
+
+  /** The id a node's resolved `#` href names. Only a link's destination can be percent-encoded. */
+  hrefId(node: AstNode, href: string): string {
+    return node.type === 'link' ? this.fragmentId(href.slice(1)) : href.slice(1)
   }
 
   private inlineIds?: Set<string>

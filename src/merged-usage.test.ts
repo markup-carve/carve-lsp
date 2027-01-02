@@ -577,12 +577,14 @@ test('a definition miss skips unrelated include resolvers', () => {
   assert.deepEqual(reads, [root])
 })
 
-test('a fragment repeated in the title cannot produce a title-only edit', () => {
+test('a fragment repeated in the title is renamed in the destination only', () => {
   const index = new WorkspaceIndex()
   index.update(root, '# Café\n\n[go](#Café "title #Café")', 1)
   const contents = 'See </#Cafe\u0301>.'
   index.update(child, contents, 1)
-  assert.equal(renameRequest(index, child, contents, { line: 0, character: 7 }, 'Z'), null)
+  const edit = renameRequest(index, child, contents, { line: 0, character: 7 }, 'Z')
+  assert.deepEqual(edit?.changes?.[root]?.map(({ range, newText }) => [range.start.line, range.start.character, range.end.character, newText]),
+    [[0, 0, 0, '{#Z}\n'], [2, 6, 10, 'Z']])
 })
 
 test('a provisional listing with no other winner keeps its own crossref', () => {

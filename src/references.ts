@@ -517,7 +517,7 @@ function usedId(crossref: CrossrefModel, node: AstNode, authored: boolean): stri
   if (node.type !== 'xref' && node.type !== 'link' && node.type !== 'image') return undefined
   if (node.type === 'xref' && node.namespace !== 'heading') return undefined
   const href = authored && node.type === 'xref' ? `#${String(node.key)}` : crossref.resolvedTarget(node).href
-  return typeof href === 'string' && href.startsWith('#') ? href.slice(1) : undefined
+  return typeof href === 'string' && href.startsWith('#') ? crossref.hrefId(node, href) : undefined
 }
 
 function fileOf(node: AstNode): string | undefined {

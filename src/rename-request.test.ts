@@ -73,7 +73,7 @@ test('a legacy citation inside an include-resolved reference still renames (#772
   assert.equal(server.rename(2, 7)?.changes?.[ROOT]?.length, 2)
 })
 
-test('rename away from a reference does not merge the includes (#772)', () => {
+test('preparing a rename away from a reference reads no include, the rename reads each once (#772)', () => {
   let calls = 0
   const includes = includesOf({ '/book/child.crv': '# A\n' })
   const counting = { ...includes, resolver: (path: string) => { calls += 1; return includes.resolver(path, {} as never) } }
@@ -81,8 +81,9 @@ test('rename away from a reference does not merge the includes (#772)', () => {
   const index = new WorkspaceIndex()
   index.update(ROOT, source, 1)
   assert.ok(prepareRenameRequest(index, ROOT, source, { line: 2, character: 5 }, counting))
-  assert.ok(renameRequest(index, ROOT, source, { line: 2, character: 16 }, 'B', counting))
   assert.equal(calls, 0)
+  assert.ok(renameRequest(index, ROOT, source, { line: 2, character: 16 }, 'B', counting))
+  assert.equal(calls, 1)
 })
 
 test('an image rename leaves a label the include resolves to a heading alone (#772)', () => {
@@ -161,7 +162,7 @@ test('a citation pattern in the label of an include-resolved reference is headin
   }
 })
 
-test('an image rename does not merge the includes (#772)', () => {
+test('preparing an image rename reads no include, the rename reads each once (#772)', () => {
   let calls = 0
   const includes = includesOf({ '/book/child.crv': '# A\n' })
   const counting = { ...includes, resolver: (path: string) => { calls += 1; return includes.resolver(path, {} as never) } }
@@ -169,8 +170,9 @@ test('an image rename does not merge the includes (#772)', () => {
   const index = new WorkspaceIndex()
   index.update(ROOT, source, 1)
   assert.ok(prepareRenameRequest(index, ROOT, source, { line: 2, character: 7 }, counting))
-  assert.ok(renameRequest(index, ROOT, source, { line: 2, character: 7 }, 'B', counting))
   assert.equal(calls, 0)
+  assert.ok(renameRequest(index, ROOT, source, { line: 2, character: 7 }, 'B', counting))
+  assert.equal(calls, 1)
 })
 
 test('a citation rename edits a collapsed reference bound to a definition spelled as the citation', () => {
@@ -257,4 +259,80 @@ test('a rename reuses the model of the index scan and builds only the edited one
   assert.equal(builds(() => assert.equal(renameRequest(index, ROOT, source, heading, 'renamed')?.changes?.[ROOT]?.length, 2)), 1)
   assert.equal(builds(() => assert.equal(renameRequest(index, ROOT, source, heading, 'T'), null)), 0)
   assert.equal(builds(() => assert.equal(renameRequest(index, ROOT, source, note, 'taken')?.changes?.[ROOT]?.length, 2)), 1)
+})
+
+/** The book's files, each open and each merging with the same resolver. */
+function book(files: Record<string, string>) {
+  const index = new WorkspaceIndex()
+  const uri = (name: string) => `file:///book/${name}`
+  for (const [name, source] of Object.entries(files)) index.update(uri(name), source, 1)
+  const read = includesOf(Object.fromEntries(Object.entries(files).map(([name, source]) => [`/book/${name}`, source])))
+  const includesFor = (file: string) => ({ ...read, sourcePath: file.slice('file://'.length) })
+  return (name: string, line: number, character: number, newName = 'fresh') =>
+    renameRequest(index, uri(name), files[name]!, { line, character }, newName, includesFor(uri(name)), includesFor)
+}
+
+test('a label rename that changes what an included file inherits is declined', () => {
+  for (const use of ['[map][park]', '[park][]', '[park]', '![map][park]', '![park]']) {
+    const rename = book({ 'main.crv': '{{ child.crv }}\n\n[park]: /map\n', 'child.crv': `= park\n\nSee ${use}.\n` })
+    assert.equal(rename('main.crv', 2, 2), null, use)
+  }
+  const note = book({ 'main.crv': '{{ child.crv }}\n\n[^info]: July\n', 'child.crv': 'See [^info].\n' })
+  assert.equal(note('main.crv', 2, 3), null)
+  assert.equal(note('child.crv', 0, 7), null, 'the definition is in the including file')
+  const two = book({ 'main.crv': '{{ child.crv }}\n\n[^a]: One\n\n[^fresh]: Two\n', 'child.crv': 'See [^a].\n' })
+  assert.equal(two('child.crv', 0, 7), null, 'another note of the including file')
+  const deep = book({ 'main.crv': '{{ mid.crv }}\n\n[park]: /map\n', 'mid.crv': '{{ child.crv }}\n', 'child.crv': 'See [map][park].\n' })
+  assert.equal(deep('main.crv', 2, 2), null)
+  const capture = book({ 'main.crv': '{{ child.crv }}\n\n[x][park]\n\n[park]: /map\n', 'child.crv': '= fresh\n\nSee [fresh][].\n' })
+  assert.equal(capture('main.crv', 4, 2), null, 'the new name takes a heading reference of the included file')
+  assert.equal(capture('main.crv', 4, 2, 'other')?.changes?.['file:///book/main.crv']?.length, 2)
+  const nearer = book({ 'main.crv': '{{ mid.crv }}\n\n[^fresh]: outer\n', 'mid.crv': '{{ child.crv }}\n\nA[^a].\n\n[^a]: inner\n', 'child.crv': 'See [^fresh].\n' })
+  assert.equal(nearer('mid.crv', 4, 2), null, 'a note of a file further out is replaced')
+})
+
+test('a label rename that no other file inherits still works beside includes', () => {
+  const own = book({ 'main.crv': '{{ child.crv }}\n\n[go][park]\n\n[park]: /map\n', 'child.crv': 'See [map][park].\n\n[park]: /own\n' })
+  assert.equal(own('main.crv', 4, 2)?.changes?.['file:///book/main.crv']?.length, 2)
+  assert.equal(own('child.crv', 2, 2)?.changes?.['file:///book/child.crv']?.length, 2)
+  const code = book({ 'main.crv': '{{ child.crv code }}\n\n[go][park]\n\n[park]: /map\n', 'child.crv': '[map][park]\n' })
+  assert.equal(code('main.crv', 4, 2)?.changes?.['file:///book/main.crv']?.length, 2)
+  const dangling = book({ 'main.crv': '{{ child.crv }}\n', 'child.crv': 'See [^info].\n' })
+  assert.equal(dangling('child.crv', 0, 7)?.changes?.['file:///book/child.crv']?.length, 1)
+})
+
+test('a percent-encoded fragment link follows the renamed heading', () => {
+  const files = { 'main.crv': '= Café\n\nSee [map](#Caf%C3%A9) and [b](#Café).\n\n{{ child.crv }}\n', 'child.crv': '[up](#Caf%C3%A9)\n' }
+  const edit = book(files)('main.crv', 0, 3)
+  assert.equal(edit?.changes?.['file:///book/main.crv']?.length, 3)
+  assert.deepEqual(edit?.changes?.['file:///book/child.crv'], [
+    { range: { start: { line: 0, character: 6 }, end: { line: 0, character: 15 } }, newText: 'fresh' }])
+  for (const fragment of ['#Café', '#Caf%C3%A9']) {
+    const label = book({ 'main.crv': `= Café\n\n[x][go]\n\n[go]: ${fragment}\n` })('main.crv', 0, 3)
+    assert.equal(label, null, `a link definition is not edited: ${fragment}`)
+  }
+  const exact = book({ 'main.crv': '{id="a%41"}\n== One\n\n{#aA}\n== Two\n\n[x](#a%41)\n' })
+  assert.equal(exact('main.crv', 3, 3)?.changes?.['file:///book/main.crv']?.length ?? 0, 1, 'an id written with the percent sign wins')
+  const apart = book({ 'main.crv': '{id="a%41"}\n== One\n\n{#aA}\n== Two\n', 'other.crv': '[x](#a%41)\n' })
+  assert.equal(apart('main.crv', 3, 3)?.changes?.['file:///book/other.crv'], undefined)
+  assert.equal(apart('main.crv', 0, 6)?.changes?.['file:///book/other.crv']?.length, 1)
+  const twice = book({ 'main.crv': '= A\n\n[x](#%2541)\n' })('main.crv', 0, 2)
+  assert.equal(twice?.changes?.['file:///book/main.crv']?.length, 1, 'a fragment is decoded once')
+  assert.ok(book({ 'main.crv': '= A\n\n[x](#%zz) [y](#A)\n' })('main.crv', 0, 2))
+})
+
+test('a link attribute that repeats the id does not block the rename', () => {
+  for (const tail of ['{#park-link}', '{title="#park"}', '{title=(#park)}']) {
+    const edit = book({ 'main.crv': `= Title\n\n{#park}\n== Park\n\n[go](#park)${tail}\n` })('main.crv', 2, 3)
+    assert.deepEqual(edit?.changes?.['file:///book/main.crv']?.map(change => [change.range.start.line, change.range.start.character]), [[2, 2], [5, 6]], tail)
+  }
+})
+
+test('a generated heading id is written with the line ending of its document', () => {
+  for (const eol of ['\r\n', '\n', '\r']) {
+    const edit = book({ 'main.crv': ['= Café', '', 'See </#Café>.', ''].join(eol) })('main.crv', 0, 3)
+    assert.ok(edit?.changes?.['file:///book/main.crv']?.some(change => change.newText === `{#fresh}${eol}`))
+    const beside = book({ 'main.crv': ['= A', '', '{{ child.crv }}', ''].join(eol), 'child.crv': 'Text\n' })
+    assert.ok(beside('main.crv', 0, 2), JSON.stringify(eol))
+  }
 })

@@ -368,7 +368,7 @@ export class WorkspaceIndex {
       entries.push(token.generated && token.declaration
         ? {
             range: { start: { line: token.range.start.line, character: (token.prefix ?? '').length }, end: { line: token.range.start.line, character: (token.prefix ?? '').length } },
-            newText: `{#${newName}}\n${continuation(token.prefix ?? '')}`,
+            newText: `{#${newName}}${lineBreak(this.source(token.uri) ?? '')}${continuation(token.prefix ?? '')}`,
           }
         : { range: token.range, newText: newName })
       edits.set(token.uri, entries)
@@ -763,6 +763,10 @@ function imageAltEnd(source: string): number {
 const CITATION_SEPARATOR_LEAVES = new Set(['text', 'code', 'math', 'literal_inline', 'autolink'])
 const CODELIKE_CITATION = new Set(['code', 'math', 'literal_inline'])
 const UNSAFE_CITATION_MARKUP = new Set(['inline_extension', 'link', 'image', 'span'])
+
+function lineBreak(source: string): string {
+  return /\r\n?|\n/.exec(source)?.[0] ?? '\n'
+}
 
 function isLegacyCitation(source: string | undefined, range: Range): boolean {
   const line = source?.split(/\r?\n/)[range.start.line] ?? ''
