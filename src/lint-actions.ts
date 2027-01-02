@@ -258,7 +258,7 @@ function placeDefines(lines: readonly string[], { range, before, after }: Defini
   const { line, character } = range.start
   // A key the document already defines would answer for one that is not read.
   let probe = 'definition-probe'
-  while (lines.some((text) => text.includes(probe))) probe += 'x'
+  for (const text of lines) for (const [taken] of text.matchAll(/definition-probex*/gi)) if (taken.length >= probe.length) probe = `${taken.toLowerCase()}x`
   const edited = [...lines]
   edited[line] = `${edited[line]!.slice(0, character)}${before}[${kind === 'footnote' ? '^' : ''}${probe}]: x${after}${edited[line]!.slice(character)}`
   let found = false
