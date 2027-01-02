@@ -58,4 +58,13 @@ test('table alignment setting reaches document, range, on-type and action paths'
   assert.ok(mixedRange[0]?.newText.includes('| long'))
   assert.ok(mixedRange[0]?.newText.includes('Text'))
   assert.doesNotMatch(mixedRange[0]?.newText ?? '', /(?<!\r)\n/)
+
+  const below = 'Intro\n\n| a | b |\n| long | c |\n'
+  client.notify('textDocument/didChange', {
+    textDocument: { uri, version: 4 }, contentChanges: [{ text: below }],
+  })
+  const before = await client.request('textDocument/rangeFormatting', {
+    textDocument: { uri }, range: { start: { line: 0, character: 0 }, end: { line: 2, character: 0 } }, options,
+  }) as { range: unknown, newText: string }[]
+  assert.deepEqual(before, [{ range: { start: { line: 0, character: 0 }, end: { line: 1, character: 0 } }, newText: 'Intro\n' }])
 })
