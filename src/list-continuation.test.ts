@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { render } from './engine.js'
-import { BARE_CONTINUATION_MARKER, listContinuationEdits } from './format.js'
+import { BARE_CONTINUATION_MARKER, continuationEdits, listContinuationEdits } from './format.js'
 import { listDelim } from './list-items.js'
 import { LspStdioClient } from './lsp-stdio-client.js'
 
@@ -19,6 +19,11 @@ function inserted(before: string, indent = ''): string | null {
   if (!edits) return null
   assert.equal(edits.length, 1)
   return edits[0]!.newText
+}
+
+function pressed(before: string, indent = ''): ReturnType<typeof continuationEdits> {
+  const source = `${before}\n${indent}`
+  return continuationEdits(source, { line: source.split('\n').length - 1, character: indent.length })
 }
 
 test('Enter after a list item writes the next marker', () => {
@@ -332,6 +337,37 @@ test('Enter on a content-less quote line drops one quote level', () => {
 test('quote lines with content, or a bare `>`, are not ended', () => {
   // A quote line with content is continued by `continuationPrefix`.
   for (const before of ['> q', '> > q', '> q\n>', '```\n> ']) assert.equal(enter(before), null, JSON.stringify(before))
+})
+
+test('a literal `>` that a quote cannot open is left alone', () => {
+  for (const before of ['Score must be\n> ', '- Score must be\n  > ', '> a\n> > ']) assert.equal(enter(before), null, before)
+  // Nothing is added below it either, apart from the levels that are real.
+  for (const [before, next] of [['Score must be\n> ', []], ['Score must be\n> 5', []], ['> a\n> > b', ['> ']]] as const) {
+    assert.deepEqual(pressed(before).map((edit) => edit.newText), next, before)
+  }
+  assert.equal(enter('> a\n>\n> > ')?.length, 2)
+})
+
+test('a block that opens on a marker line gets its body, not another item', () => {
+  for (const [before, next] of [
+    ['- ```js', '  '],
+    ['1. ```js', '   '],
+    ['- - ```js', '    '],
+    ['- [ ] ```js', '  '],
+    ['-{.a} ```js', '  '],
+    ['- ```=html', '  '],
+    ['- %%%', '  '],
+    ['[^a]: ```js', '  '],
+    [':: t\n: ```js', '  '],
+    ['> - ```js', '>   '],
+  ] as const) {
+    for (const indent of ['', '  ']) {
+      assert.equal(enter(before, indent), null, before)
+      const line = before.split('\n').length
+      assert.deepEqual(pressed(before, indent), [{ range: { start: { line, character: 0 }, end: { line, character: indent.length } }, newText: next }], before)
+    }
+  }
+  assert.equal(inserted('- ```code``` text'), '- ')
 })
 
 test('the bare continuation marker covers list and definition markers', () => {

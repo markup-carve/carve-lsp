@@ -10,6 +10,12 @@ import { CarveOptionError, lint, type LintOptions } from './engine.js'
 
 // 0.2 C2-N-013: a target the resolver does not find reports `include-not-found` (0.1 `include-unresolved`).
 
+test('a heading over several lines keeps its words apart in the outline', () => {
+  for (const [source, name] of [['= Release\n  notes\n', 'Release notes'], ['= Café 🐈\r\n  menu\r\n', 'Café 🐈 menu'], ['= One\\\n  two\n', 'One two'], ['= 10\\ km\n', '10\u00a0km']] as const) {
+    assert.equal(analyzeCarve(source).symbols[0]!.name, name)
+  }
+})
+
 test('returns heading document symbols', () => {
   const result = analyzeCarve('# One\n\n## Two\n')
   assert.equal(result.symbols.length, 1)

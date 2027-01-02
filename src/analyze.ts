@@ -602,6 +602,8 @@ function plainText(nodes: InlineNode[]): string {
   let out = ''
   for (const node of nodes) {
     if (node.type === 'text') out += node.value
+    else if (node.type === 'soft_break' || node.type === 'hard_break') out += ' '
+    else if (node.type === 'non_breaking_space') out += '\u00a0'
     else if ('children' in node && Array.isArray(node.children)) {
       out += plainText(node.children as InlineNode[])
     } else if (node.type === 'code') out += node.value
