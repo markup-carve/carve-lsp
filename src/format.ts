@@ -202,10 +202,13 @@ function verbatimOpener(source: string, lines: string[], line: number): string |
     if (outer === prefix.length) return
     const quotes = new Set(ancestors.filter(({ type, pos }) => type === 'block_quote' && pos?.startLine === line + 1)
       .map(({ pos }) => astColumnToCharacter(text, pos!.startColumn ?? 1)))
-    lead = prefix.slice(0, outer) + Array.from({ length: prefix.length - outer }, (_, index) => {
-      const at = outer + index
-      return quotes.has(at) ? '>' : prefix[at] === '\t' ? '\t' : ' '
-    }).join('')
+    let at = outer
+    lead = prefix.slice(0, outer)
+    // A column is a code point.
+    for (const char of prefix.slice(outer)) {
+      lead += quotes.has(at) ? '>' : char === '\t' ? '\t' : ' '
+      at += char.length
+    }
   })
   return lead
 }

@@ -363,6 +363,8 @@ test('a block that opens on a marker line gets its body, not another item', () =
     ['- ```=html', '  '],
     ['- %%%', '  '],
     ['[^a]: ```js', '      '],
+    ['[^🐈]: ```js', '      '],
+    ['-{title="🐈"} > ```js', ' '.repeat(13) + '> '],
     [':: t\n: ```js', '  '],
     ['> - ```js', '>   '],
   ] as const) {
