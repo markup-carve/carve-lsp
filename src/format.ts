@@ -55,12 +55,16 @@ export function continuationPrefix(source: string, line: number): string {
     if (opener) return colonFenceContinuation(source, lines, line, opener)
   }
   if (/^\s*:{3,} [^\s]/.test(previous)) return ''
+  const body = cursorBlank ? verbatimBodyLead(source, lines, line) : null
+  if (body !== null) return body
   // Only a quote, table or description line continues; skip the parse for anything else.
   if (!/^[ \t]*(?:> |\||: +)/.test(previous)) return ''
   // In a code, raw or comment block only the container prefix before the block continues.
   const verbatim = verbatimColumn(source, lines, line - 1)
-  const quote = /^(\s*(?:> )+)/.exec(verbatim === null ? previous : previous.slice(0, verbatim))
-  if (quote) return quote[1]!
+  const quote = /^(\s*)((?:> )+)/.exec(verbatim === null ? previous : previous.slice(0, verbatim))
+  // Markers past the real levels are text of a paragraph that a quote cannot interrupt (C2-B-024).
+  const levels = quote ? Math.min(quote[2]!.length / 2, quoteLevels(lines, line - 1)) : 0
+  if (quote) return levels > 0 ? quote[1]! + '> '.repeat(levels) : ''
   if (verbatim !== null && !/^[ \t]*: +/.test(previous.slice(0, verbatim))) return ''
   const table = /^(\s*)\|/.exec(previous)
   if (table) return `${table[1]}| `
@@ -182,6 +186,63 @@ function verbatimColumn(source: string, lines: string[], line: number): number |
   return column
 }
 
+/**
+ * The text in front of a code, raw or comment block that opens on zero-based `line` behind a list marker or
+ * footnote label, with everything but the quote markers as spaces: code loses its indent up to the column of the
+ * fence. Null when no such block opens there.
+ */
+function verbatimOpener(source: string, lines: string[], line: number): string | null {
+  const text = lines[line] ?? ''
+  if (!text.includes('```') && !text.includes('%%%')) return null
+  let lead: string | null = null
+  walkNodes(documentOf(source), (node, ancestors) => {
+    if (lead !== null || !isVerbatim(node as AstNode) || node.pos!.startLine !== line + 1) return
+    const prefix = text.slice(0, astColumnToCharacter(text, node.pos!.startColumn ?? 1))
+    const outer = /^[ \t>]*/.exec(prefix)![0].length
+    if (outer === prefix.length) return
+    const quotes = new Set(ancestors.filter(({ type, pos }) => type === 'block_quote' && pos?.startLine === line + 1)
+      .map(({ pos }) => astColumnToCharacter(text, pos!.startColumn ?? 1)))
+    let at = outer
+    lead = prefix.slice(0, outer)
+    // A column is a code point.
+    for (const char of prefix.slice(outer)) {
+      lead += quotes.has(at) ? '>' : char === '\t' ? '\t' : ' '
+      at += char.length
+    }
+  })
+  return lead
+}
+
+function documentOf(source: string): unknown {
+  try {
+    return resolvedDocument(source)
+  } catch {
+    return null
+  }
+}
+
+/** The indent for the first line of a block that opens on the marker line above, or null when there is no such block. */
+function verbatimBodyLead(source: string, lines: string[], line: number): string | null {
+  const lead = verbatimOpener(source, lines, line - 1)
+  if (lead === null) return null
+  const completed = [...lines.slice(0, line), `${lead}x`, ...lines.slice(line + 1)].join('\n')
+  let inside = false
+  walkAst(completed, (node) => {
+    if (isVerbatim(node) && node.pos!.startLine === line && node.pos!.endLine! > line) inside = true
+  })
+  return inside ? lead : ''
+}
+
+/** How many block quotes hold zero-based `line`, read with text behind its markers. */
+function quoteLevels(lines: string[], line: number): number {
+  let levels = 0
+  walkAst(lines.map((text, index) => (index === line && /^[ \t>]*$/.test(text) ? `${text}x` : text)).join('\n'), (node) => {
+    const { startLine, endLine } = node.pos ?? {}
+    if (node.type === 'block_quote' && startLine !== undefined && endLine !== undefined && line + 1 >= startLine && line + 1 <= endLine) levels++
+  })
+  return levels
+}
+
 /** Zero-based `line` lies in a code, raw or comment block, fences included. */
 function inVerbatim(source: string, line: number): boolean {
   let found = false
@@ -238,13 +299,21 @@ export function continuationEdits(source: string, position: { line: number; char
   if (prefix === '') return []
   const at = { start: position, end: position }
   const newline = prefix.indexOf('\n')
-  if (newline < 0) return [{ range: at, newText: prefix }]
+  const lines = sourceLines(source)
+  // The prefix has the indent of the line above, so it takes the place of the indent the editor wrote.
+  const indented = newline !== 0 && position.character > 0 && (lines[position.line] ?? '').slice(0, position.character).trim() === ''
+  const lead = indented ? { start: { line: position.line, character: 0 }, end: position } : at
+  if (newline < 0) return [{ range: lead, newText: prefix }]
   const eol = source.includes('\r\n') ? '\r\n' : '\n'
   // On the last line nothing lies after the cursor, and LSP4IJ reverses two inserts at one offset.
-  if (position.line + 1 >= sourceLines(source).length) return [{ range: at, newText: prefix.replaceAll('\n', eol) }]
+  if (position.line + 1 >= lines.length) {
+    return indented
+      ? [{ range: lead, newText: prefix.slice(0, newline) }, { range: at, newText: prefix.slice(newline).replaceAll('\n', eol) }]
+      : [{ range: at, newText: prefix.replaceAll('\n', eol) }]
+  }
   const next = { line: position.line + 1, character: 0 }
   const closer: ContinuationEdit = { range: { start: next, end: next }, newText: `${prefix.slice(newline + 1).replaceAll('\n', eol)}${eol}` }
-  return newline > 0 ? [{ range: at, newText: prefix.slice(0, newline) }, closer] : [closer]
+  return newline > 0 ? [{ range: lead, newText: prefix.slice(0, newline) }, closer] : [closer]
 }
 
 export interface ContinuationEdit {
@@ -284,7 +353,8 @@ export function listContinuationEdits(source: string, position: { line: number; 
   const lines = sourceLines(source)
   const current = lines[position.line] ?? ''
   if (current.trim() !== '' || position.line === 0) return null
-  // A colon fence opened on a marker line is continued by `continuationPrefix`.
+  // A fence or comment block opened on a marker line is continued by `continuationPrefix`.
+  if (verbatimOpener(source, lines, position.line - 1) !== null) return null
   if (colonFenceStructure(source).openers.some((site) => site.range.start.line === position.line - 1)) return null
   return listEdits(source, lines, position) ?? descriptionEdits(source, lines, position) ?? quoteEndEdits(source, lines, position)
 }
@@ -385,6 +455,8 @@ function quoteEndEdits(source: string, lines: string[], position: { line: number
   const previous = lines[prevLine] ?? ''
   const quote = BARE_QUOTE.exec(previous)
   if (!quote || inVerbatim(source, prevLine)) return null
+  // A `>` past the real levels is text of the paragraph above (C2-B-024).
+  if (quoteLevels(lines, prevLine) < previous.replace(/[^>]/g, '').length) return null
   return endContainerLine(previous, quote[1]!, position)
 }
 
