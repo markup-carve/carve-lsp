@@ -183,6 +183,17 @@ test('continuationEdits keeps a closer off the cursor position', () => {
   assert.deepEqual(continuationEdits('plain\n', { line: 1, character: 0 }), [])
 })
 
+test('continuationEdits replaces the indent the editor wrote', () => {
+  const span = (line: number, from: number, to: number) => ({ start: { line, character: from }, end: { line, character: to } })
+  const enter = (before: string) => continuationEdits(`${before}\n  `, { line: before.split('\n').length, character: 2 })
+  assert.deepEqual(enter('- item\n\n  > Test'), [{ range: span(3, 0, 2), newText: '  > ' }])
+  assert.deepEqual(enter('- item\n\n  | One | Two |'), [{ range: span(3, 0, 2), newText: '  | ' }])
+  assert.deepEqual(enter('- item\n\n  ::: note'), [{ range: span(3, 0, 2), newText: '  ' }, { range: span(3, 2, 2), newText: '\n  :::' }])
+  assert.deepEqual(continuationEdits('- item\n\n  > Test\n  rest', { line: 3, character: 2 }), [{ range: span(3, 0, 2), newText: '  > ' }])
+  // A closer without a lead leaves the indent of the code line alone.
+  assert.deepEqual(enter('```js'), [{ range: span(1, 2, 2), newText: '\n```' }])
+})
+
 test('continuationEdits writes the closer with the document line ending', () => {
   const at = (line: number, character: number) => ({ start: { line, character }, end: { line, character } })
   assert.deepEqual(continuationEdits('::: note\r\n\r\nrest', { line: 1, character: 0 }), [{ range: at(2, 0), newText: ':::\r\n' }])
