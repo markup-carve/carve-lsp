@@ -81,8 +81,12 @@ export function completionAt(source: string, position: Position, context: Comple
     if (partial === undefined) return undefined
     const known = names()
     // A label may hold spaces, but past one an open bracket is more often plain text.
-    if (/\s/.test(partial.trim()) && !known.some((name) => name.startsWith(normalizeLabel(partial)))) return undefined
-    return known.map((name) => completion(name, CompletionItemKind.Reference, partial, position, detail, rest(LABEL_REST)))
+    if (/\s/.test(partial.trim())) {
+      const start = normalizeLabel(partial)
+      if (!known.some((name) => normalizeLabel(name).startsWith(start))) return undefined
+    }
+    const length = rest(LABEL_REST)
+    return known.map((name) => completion(name, CompletionItemKind.Reference, partial, position, detail, length))
   }
 
   let match: RegExpExecArray | null
@@ -113,6 +117,7 @@ export function completionAt(source: string, position: Position, context: Comple
     // Offering only heading ids said the others were not targets, which is the
     // reading that made a `</#fig>` naming a figure look like a typo.
     // With a resolver the merge reads normalized line endings: one parse serves both lookups.
+    const length = rest(CROSSREF_REST)
     const text = context.includes?.resolver ? source.replace(/\r\n?/g, '\n') : source
     const captions = resolvableCaptionIds(text, context.includes)
     // An id the merge resolved, or left unresolved, renders as it says, whatever else declares it (#745).
@@ -120,13 +125,13 @@ export function completionAt(source: string, position: Position, context: Comple
     const workspace = (context.workspaceTokens ?? [])
       // A bare block id is a fragment anchor; a crossref to it renders as literal text (#755).
       .filter((token) => token.declaration && (token.kind === 'heading' || token.xref === true) && open(token.key))
-      .map((token) => completion(token.key, CompletionItemKind.Reference, match![1], position, `${token.kind} in workspace`, rest(CROSSREF_REST)))
+      .map((token) => completion(token.key, CompletionItemKind.Reference, match![1], position, `${token.kind} in workspace`, length))
     return uniqueCompletions([
       ...headingIds(text).filter(open).map((id) =>
-        completion(id, CompletionItemKind.Reference, match![1], position, 'Heading id', rest(CROSSREF_REST)),
+        completion(id, CompletionItemKind.Reference, match![1], position, 'Heading id', length),
       ),
       ...captions.items.map(({ id, detail }) =>
-        completion(id, CompletionItemKind.Reference, match![1], position, detail, rest(CROSSREF_REST)),
+        completion(id, CompletionItemKind.Reference, match![1], position, detail, length),
       ),
       ...workspace,
     ])
@@ -136,11 +141,12 @@ export function completionAt(source: string, position: Position, context: Comple
   if (found) return found
   if ((match = /\[@([\p{L}\p{N}_:.+-]*)$/u.exec(prefix))) {
     const local = citationLabels(source)
+    const length = rest(CITATION_CLOSES) > 0 ? rest(CITATION_REST) : 0
     const workspace = (context.workspaceTokens ?? [])
       .filter((token) => token.declaration && token.kind === 'citation')
       .map((token) => token.key)
     return [...new Set([...local, ...workspace])].map((label) =>
-      completion(label, CompletionItemKind.Reference, match![1]!, position, 'Citation key', rest(/^[\p{L}\p{N}_:.+-]*/u)))
+      completion(label, CompletionItemKind.Reference, match![1]!, position, 'Citation key', length))
   }
   if (/\{\{ +\$[A-Za-z0-9_-]*$/.test(prefix)) return snippetCompletions(source, position, context.includes)
   // Inside `{{ ... }}` the include completions own the slot; nothing below applies.
@@ -183,6 +189,8 @@ export function completionAt(source: string, position: Position, context: Comple
 /** What is left of a closed label, and of a closed crossref id, after the cursor. */
 const LABEL_REST = /^(?:\\.|[^\\[\]])*(?=\])/u
 const CROSSREF_REST = /^[^\s<>]*(?=>)/u
+const CITATION_REST = /^[\p{L}\p{N}_:.+-]*/u
+const CITATION_CLOSES = /^[^[\]]*\]/
 
 function uniqueCompletions(items: CompletionItem[]): CompletionItem[] {
   const seen = new Set<string>()

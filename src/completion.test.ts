@@ -154,11 +154,13 @@ test('accepting a completion inside an existing name replaces the whole name', (
   assert.equal(accepted('[site]: /s\n\nSee [x][site].', 2, 10, 'site'), 'See [x][site].')
   assert.equal(accepted('= Park\n\nSee </#Park>.', 2, 9, 'Park'), 'See </#Park>.')
   assert.equal(accepted('[@doe]: Entry\n\nSee [@doe; @x].', 2, 7, 'doe'), 'See [@doe; @x].')
+  assert.equal(accepted('[ ^a note]: /url\n\n[x][ ^a note]', 2, 8, ' ^a note'), '[x][ ^a note]')
 })
 
 test('a completion outside a closed name leaves the text after the cursor', () => {
   assert.equal(accepted('[^note]: July\n\nSee [^no and [x](y)', 2, 8, 'note'), 'See [^note and [x](y)')
   assert.equal(accepted('= Park\n\nSee </#Pa and', 2, 9, 'Park'), 'See </#Park and')
+  assert.equal(accepted('[@doe]: Entry\n\nSee [@do. Next', 2, 8, 'doe'), 'See [@doe. Next')
 })
 
 test('labels stay offered for letters of every script and for spaces a label holds', () => {

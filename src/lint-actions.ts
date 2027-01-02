@@ -254,15 +254,16 @@ function definitionPlace(source: string, kind: 'footnote' | 'link_reference_defi
   return placeDefines(lines, before, kind) ? before : null
 }
 
-const PROBE = 'definition-probe'
-
 function placeDefines(lines: readonly string[], { range, before, after }: DefinitionPlace, kind: string): boolean {
   const { line, character } = range.start
+  // A key the document already defines would answer for one that is not read.
+  let probe = 'definition-probe'
+  while (lines.some((text) => text.includes(probe))) probe += 'x'
   const edited = [...lines]
-  edited[line] = `${edited[line]!.slice(0, character)}${before}[${kind === 'footnote' ? '^' : ''}${PROBE}]: x${after}${edited[line]!.slice(character)}`
+  edited[line] = `${edited[line]!.slice(0, character)}${before}[${kind === 'footnote' ? '^' : ''}${probe}]: x${after}${edited[line]!.slice(character)}`
   let found = false
   walkNodes(parse(edited.join('\n').replace(/\r\n?/g, '\n')), (node) => {
-    if (node.type === kind && node.key === PROBE) found = true
+    if (node.type === kind && node.key === probe) found = true
     return !found
   })
   return found

@@ -229,3 +229,10 @@ test('a created definition is never swallowed by a block that stays open to the 
     }
   }
 })
+
+test('a defined label spelled like the placement check does not vouch for a place inside a fence', () => {
+  const source = 'See [^note].\n\n[^definition-probe]: body\n\n```\nabc'
+  const actions = lintCodeActions('file:///a.crv', source, analyzeCarve(source).diagnostics)
+  const edit = actions.find((action) => action.title.startsWith('Create'))?.edit?.changes?.['file:///a.crv']?.[0]
+  assert.equal(edit?.range.start.line, 4)
+})
