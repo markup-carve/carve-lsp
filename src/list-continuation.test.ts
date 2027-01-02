@@ -353,11 +353,16 @@ test('a block that opens on a marker line gets its body, not another item', () =
     ['- ```js', '  '],
     ['1. ```js', '   '],
     ['- - ```js', '    '],
-    ['- [ ] ```js', '  '],
-    ['-{.a} ```js', '  '],
+    ['- [ ] ```js', '      '],
+    ['-{.a} ```js', '      '],
+    ['-{title="} test"} ```js', ' '.repeat(18)],
+    ['- [ ] - ```js', '        '],
+    ['- [ ] - [x] ```js', '            '],
+    ['- > ```js', '  > '],
+    ['> - > 1. ```js', '>   >    '],
     ['- ```=html', '  '],
     ['- %%%', '  '],
-    ['[^a]: ```js', '  '],
+    ['[^a]: ```js', '      '],
     [':: t\n: ```js', '  '],
     ['> - ```js', '>   '],
   ] as const) {
@@ -368,6 +373,11 @@ test('a block that opens on a marker line gets its body, not another item', () =
     }
   }
   assert.equal(inserted('- ```code``` text'), '- ')
+  // The line is read a fixed number of times, whatever its length.
+  const long = `${'word '.repeat(40_000)}\n`
+  const started = performance.now()
+  assert.deepEqual(continuationEdits(long, { line: 1, character: 0 }), [])
+  assert.ok(performance.now() - started < 5_000)
 })
 
 test('the bare continuation marker covers list and definition markers', () => {

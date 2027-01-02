@@ -186,23 +186,42 @@ function verbatimColumn(source: string, lines: string[], line: number): number |
   return column
 }
 
-/** The column where a code, raw or comment block opens on zero-based `line` behind a list marker or footnote label, or null. */
-function verbatimOpener(source: string, lines: string[], line: number): number | null {
+/**
+ * The text in front of a code, raw or comment block that opens on zero-based `line` behind a list marker or
+ * footnote label, with everything but the quote markers as spaces: code loses its indent up to the column of the
+ * fence. Null when no such block opens there.
+ */
+function verbatimOpener(source: string, lines: string[], line: number): string | null {
   const text = lines[line] ?? ''
-  if (!/[^ \t>].*(?:`{3}|%{3})/.test(text)) return null
-  let column: number | null = null
-  walkAst(source, (node) => {
-    if (isVerbatim(node) && node.pos!.startLine === line + 1) column ??= astColumnToCharacter(text, node.pos!.startColumn ?? 1)
+  if (!text.includes('```') && !text.includes('%%%')) return null
+  let lead: string | null = null
+  walkNodes(documentOf(source), (node, ancestors) => {
+    if (lead !== null || !isVerbatim(node as AstNode) || node.pos!.startLine !== line + 1) return
+    const prefix = text.slice(0, astColumnToCharacter(text, node.pos!.startColumn ?? 1))
+    const outer = /^[ \t>]*/.exec(prefix)![0].length
+    if (outer === prefix.length) return
+    const quotes = new Set(ancestors.filter(({ type, pos }) => type === 'block_quote' && pos?.startLine === line + 1)
+      .map(({ pos }) => astColumnToCharacter(text, pos!.startColumn ?? 1)))
+    lead = prefix.slice(0, outer) + Array.from({ length: prefix.length - outer }, (_, index) => {
+      const at = outer + index
+      return quotes.has(at) ? '>' : prefix[at] === '\t' ? '\t' : ' '
+    }).join('')
   })
-  return column !== null && /[^ \t>]/.test(text.slice(0, column)) ? column : null
+  return lead
+}
+
+function documentOf(source: string): unknown {
+  try {
+    return resolvedDocument(source)
+  } catch {
+    return null
+  }
 }
 
 /** The indent for the first line of a block that opens on the marker line above, or null when there is no such block. */
 function verbatimBodyLead(source: string, lines: string[], line: number): string | null {
-  const column = verbatimOpener(source, lines, line - 1)
-  if (column === null) return null
-  // The body lines up with the item's text column, which counts neither attributes nor a task box.
-  const lead = containerLead(lines[line - 1]!.slice(0, column).replace(/(?:(?<=[-*.)])\{[^}\n]*\})?( +)(?:\[[ xX_>\/!?-]\] +)?$/, '$1'))
+  const lead = verbatimOpener(source, lines, line - 1)
+  if (lead === null) return null
   const completed = [...lines.slice(0, line), `${lead}x`, ...lines.slice(line + 1)].join('\n')
   let inside = false
   walkAst(completed, (node) => {
