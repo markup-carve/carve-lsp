@@ -167,10 +167,19 @@ export class MergedAnchors {
   }
 
   preserves(edits: Map<string, TextEdit[]>): boolean {
-    if (!this.#built) this.build()
-    const changes = new Map<string, TextEdit[]>()
-    for (const [uri, entries] of edits) changes.set(this.file(uri), entries)
+    const changes = this.changes(edits)
     return this.#replays.every(replay => replay.preserves(changes))
+  }
+
+  /** Whether a label edit leaves every label of the including and included files on its definition. */
+  preservesLabels(edits: Map<string, TextEdit[]>, defined: boolean): boolean {
+    const changes = this.changes(edits)
+    return this.#replays.every(replay => replay.preservesLabels(changes, defined))
+  }
+
+  private changes(edits: Map<string, TextEdit[]>): Map<string, TextEdit[]> {
+    if (!this.#built) this.build()
+    return new Map([...edits].map(([uri, entries]) => [this.file(uri), entries]))
   }
 
   private file(uri: string): string {
@@ -337,7 +346,7 @@ export class MergedAnchors {
       if (!tree.rendered(node)) return
       const href = tree.resolvedTarget(node).href
       const authored = usage.crossref && ancestors.some(parent => parent.type === 'snippet_definition')
-      const id = typeof href === 'string' && href.startsWith('#') ? href.slice(1) : authored ? usage.key : undefined
+      const id = typeof href === 'string' && href.startsWith('#') ? tree.hrefId(node, href) : authored ? usage.key : undefined
       this.record(usage, tree, uri, source, id)
     })
   }

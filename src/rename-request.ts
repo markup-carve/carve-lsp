@@ -211,7 +211,7 @@ export function renameRequest(
   const anchor = cursor?.kind === 'heading' || cursor?.kind === 'caption'
   const focus = anchor && index.mayInclude ? anchorFiles(index, cursor, newName) : cursor?.kind === 'citation'
     ? new Set(index.tokens().filter(item => item.kind === 'citation' && item.key === cursor.key).map(item => item.uri))
-    : cursor?.kind === 'linkref' ? uri : undefined
+    : !cursor || cursor.kind === 'linkref' || cursor.kind === 'footnote' ? uri : undefined
   const merged = new MergedAnchors(index, file => file === uri ? includes : includesFor?.(file), canonical, true, openUris,
     undefined, focus, anchor)
   if (includesFor && index.mayInclude) {
@@ -224,7 +224,16 @@ export function renameRequest(
   }
   const edit = index.rename(uri, position, newName, editable, merged) ?? (fallback ? renameEdits(uri, source, position, newName, context?.plain) : null)
   const kept = edit && withoutHeadingLabels(context, uri, position, edit)
-  if (!kept?.changes || !cursor) return kept
+  if (!kept?.changes) return kept
+  const label = !cursor || cursor.kind === 'footnote' || cursor.kind === 'linkref'
+  if (label && index.mayInclude) {
+    const edits = kept.changes[uri] ?? []
+    const defined = (context?.plain ?? plainModel(source)).sites.some(site => site.declaration && site.keyRange !== null &&
+      (site.kind === 'footnote' || site.kind === 'linkref') && edits.some(edit => samePosition(edit.range.start, site.keyRange!.start)))
+    // Only the files this one includes inherit a definition, while a bare use can inherit one itself.
+    if ((!defined || source.includes('{{')) && !merged.preservesLabels(new Map([[uri, edits]]), defined)) return null
+  }
+  if (!cursor) return kept
   if (cursor.kind === 'footnote' || cursor.kind === 'linkref') {
     return labelRenamePreserves(source, () => context?.plain ?? plainModel(source), cursor.kind, kept.changes[uri] ?? [], newName) ? kept : null
   }
