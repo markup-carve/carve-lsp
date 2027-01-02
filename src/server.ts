@@ -741,11 +741,14 @@ connection.onRequest(DocumentRangeFormattingRequest.type, (params) => {
   const document = documents.get(params.textDocument.uri)
   if (!document) return []
   const text = document.getText()
+  const first = params.range.start.line
+  // The end is exclusive: a selection that stops before a line's first character does not hold that line.
+  const last = params.range.end.character === 0 && params.range.end.line > first ? params.range.end.line - 1 : params.range.end.line
   if (carveSettings.formatAlignTables) {
-    const edits = tableAlignmentEdits(text, params.range.start.line, params.range.end.line)
+    const edits = tableAlignmentEdits(text, first, last)
     if (edits.length > 0) {
-      const firstLine = Math.min(params.range.start.line, ...edits.map(edit => edit.startLine))
-      const lastLine = Math.max(params.range.end.line, ...edits.map(edit => edit.endLine))
+      const firstLine = Math.min(first, ...edits.map(edit => edit.startLine))
+      const lastLine = Math.max(last, ...edits.map(edit => edit.endLine))
       const lines = text.replace(/\r\n?/g, '\n').split('\n')
       return [{
         range: { start: { line: firstLine, character: 0 }, end: { line: lastLine, character: (lines[lastLine] ?? '').length } },
@@ -753,12 +756,12 @@ connection.onRequest(DocumentRangeFormattingRequest.type, (params) => {
       }]
     }
   }
-  const newText = formatRange(text, params.range.start.line, params.range.end.line)
+  const newText = formatRange(text, first, last)
   const lines = text.replace(/\r\n?/g, '\n').split('\n')
   return [{
     range: {
-      start: { line: params.range.start.line, character: 0 },
-      end: { line: params.range.end.line, character: (lines[params.range.end.line] ?? '').length },
+      start: { line: first, character: 0 },
+      end: { line: last, character: (lines[last] ?? '').length },
     },
     newText,
   }]
